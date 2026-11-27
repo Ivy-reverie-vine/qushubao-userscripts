@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         取数宝后台助手
 // @namespace    https://dep.ai-indeed.com/qushubao-userscripts
-// @version      1.5.3
-// @description  任务运行记录店铺筛选、异常外显与「机器人」自定义列 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
+// @version      1.6.0
+// @description  任务运行记录店铺筛选、异常外显与「机器人」自定义列 + 计划管理下载「在用连接器导出」与快速统计 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
 // @author       青藤
 // @icon         http://dep-cloud-fe-ops.ii-ai.tech/favicon.png
 // @match        https://dep.ai-indeed.com/*
@@ -19,8 +19,9 @@
   // 常量与配置
   // ═══════════════════════════════════════════════════════════════
   const LOG_TAG = '[qushubao-userscripts.user.js]';  // 控制台统一前缀，与脚本文件名一致
-  const VERSION = 'v1.5.3';            // 与头部 @version 保持一致，发版时同步修改
+  const VERSION = 'v1.6.0';            // 与头部 @version 保持一致，发版时同步修改
   const TASK_EXECUTE_ROUTE = /^\/mallQuan\/taskExecuteManagementV2/;  // 任务执行页路由，按此激活对应页面模块
+  const TASK_MANAGEMENT_ROUTE = /^\/mallQuan\/taskManagement(?:\/|$)/; // 计划管理页路由
   const DATA_CENTER_ROUTE = /^\/mallQuan\/dataCenter/;                // 数据中心页路由
   const ACCOUNT_STORE_ROUTE = /^\/mallQuan\/accountStoreManagement/;  // 店铺账号管理页路由
   const STORE_ACCOUNT_PAGE_SIZE = 500; // 店铺账号全量检索单页拉取条数
@@ -259,6 +260,35 @@
       body: JSON.stringify(body),
       signal
     }).then(r => r.json());
+  }
+
+  function getPageMenuCode() {
+    try {
+      return new URLSearchParams(location.search || '').get('code') || '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function portalPost(urlOrRelPath, body, { signal, withMenuCode = false } = {}) {
+    const token = getAuthToken();
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers['Auth_token'] = `Bearer ${token}`;
+    if (withMenuCode) {
+      const code = getPageMenuCode();
+      if (code) headers['menucode'] = code;
+    }
+    const url = urlOrRelPath.startsWith('/frameWorkPortal/') ? urlOrRelPath : (API_BASE + urlOrRelPath);
+    return fetch(url, {
+      method: 'POST',
+      headers,
+      credentials: 'same-origin',
+      body: JSON.stringify(body),
+      signal
+    }).then(r => {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.json();
+    });
   }
 
   // ═══════════════════════════════════════════════════════════════
@@ -616,6 +646,251 @@
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+      }
+
+      /* 计划管理：下载方式询问框、自定义字段设置与实时进度 */
+      .qsb-tm-mask {
+        position: fixed;
+        inset: 0;
+        z-index: 100000;
+        background: rgba(0, 0, 0, 0.45);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        box-sizing: border-box;
+      }
+      .qsb-tm-modal {
+        width: clamp(760px, 58vw, 1200px);
+        max-width: 92vw;
+        max-height: 90vh;
+        display: flex;
+        flex-direction: column;
+        background: #fff;
+        color: #262626;
+        border-radius: 10px;
+        box-shadow: 0 12px 40px rgba(0, 0, 0, 0.24);
+        font-size: 16px;
+        line-height: 1.55;
+        overflow: hidden;
+      }
+      .qsb-tm-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 20px 28px;
+        border-bottom: 1px solid #f0f0f0;
+      }
+      .qsb-tm-title {
+        font-size: 20px;
+        font-weight: 600;
+        color: #1f1f1f;
+      }
+      .qsb-tm-close {
+        border: none;
+        background: transparent;
+        color: #8c8c8c;
+        font-size: 26px;
+        line-height: 1;
+        cursor: pointer;
+        padding: 4px 10px;
+        border-radius: 4px;
+      }
+      .qsb-tm-close:hover { background: #f5f5f5; color: #262626; }
+      .qsb-tm-body {
+        padding: 22px 28px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+      }
+      .qsb-tm-card {
+        border: 1px solid #e8e8e8;
+        border-radius: 8px;
+        padding: 18px 22px;
+        background: #fafafa;
+      }
+      .qsb-tm-card--primary {
+        border-color: #91d5ff;
+        background: #f6fbff;
+      }
+      .qsb-tm-card-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+      }
+      .qsb-tm-card-title {
+        font-weight: 600;
+        color: #1f1f1f;
+        font-size: 17px;
+      }
+      .qsb-tm-card-desc {
+        color: #595959;
+        font-size: 14.5px;
+        margin-top: 6px;
+      }
+      .qsb-tm-options {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px 28px;
+        margin-top: 16px;
+        padding-top: 14px;
+        border-top: 1px dashed #d9e8f6;
+      }
+      .qsb-tm-check {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        cursor: pointer;
+        user-select: none;
+        color: #333;
+        font-size: 15px;
+      }
+      .qsb-tm-check input { width: 17px; height: 17px; margin: 0; cursor: pointer; flex: 0 0 auto; }
+      .qsb-tm-check--disabled { opacity: 0.5; cursor: not-allowed; }
+      .qsb-tm-check--disabled input { cursor: not-allowed; }
+      .qsb-tm-toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-top: 16px;
+        padding-top: 14px;
+        border-top: 1px dashed #d9e8f6;
+      }
+      .qsb-tm-link-btn {
+        border: 1px solid #d9d9d9;
+        background: #fff;
+        color: #262626;
+        border-radius: 5px;
+        padding: 6px 14px;
+        font-size: 14.5px;
+        cursor: pointer;
+        transition: all 0.15s;
+      }
+      .qsb-tm-link-btn:hover { border-color: #40a9ff; color: #1890ff; }
+      .qsb-tm-link-btn--active { border-color: #1890ff; color: #1890ff; background: #e6f7ff; }
+      .qsb-tm-presets { display: inline-flex; align-items: center; gap: 8px; }
+      .qsb-tm-settings {
+        margin-top: 14px;
+        padding: 16px 18px;
+        border: 1px solid #e6f0fa;
+        border-radius: 8px;
+        background: #fff;
+      }
+      .qsb-tm-settings-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px 18px;
+      }
+      .qsb-tm-settings-extra {
+        margin-top: 14px;
+        padding-top: 14px;
+        border-top: 1px solid #f0f0f0;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .qsb-tm-hint {
+        margin-top: 8px;
+        font-size: 13.5px;
+        line-height: 1.6;
+        color: #595959;
+        background: #f5f7fa;
+        padding: 10px 14px;
+        border-radius: 6px;
+      }
+      .qsb-tm-progress-box {
+        border: 1px solid #e8e8e8;
+        border-radius: 8px;
+        padding: 16px 18px;
+        background: #fff;
+      }
+      .qsb-tm-progress-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 15px;
+        margin-bottom: 10px;
+        color: #333;
+      }
+      .qsb-tm-progress-track {
+        height: 10px;
+        border-radius: 999px;
+        background: #f0f0f0;
+        overflow: hidden;
+      }
+      .qsb-tm-progress-bar {
+        height: 100%;
+        width: 0%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #1890ff, #52c41a);
+        transition: width 0.2s ease;
+      }
+      .qsb-tm-progress-sub {
+        margin-top: 10px;
+        font-size: 14px;
+        color: #666;
+      }
+      .qsb-tm-progress-sub--err { color: #cf1322; }
+      .qsb-tm-progress-sub--ok { color: #389e0d; }
+      .qsb-tm-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 18px 28px;
+        border-top: 1px solid #f0f0f0;
+        background: #fafafa;
+      }
+      .qsb-tm-footer-right {
+        display: inline-flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .qsb-tm-btn {
+        height: 40px;
+        padding: 0 20px;
+        border-radius: 6px;
+        font-size: 15px;
+        cursor: pointer;
+        border: 1px solid #d9d9d9;
+        background: #fff;
+        color: #262626;
+        transition: all 0.15s;
+      }
+      .qsb-tm-btn:hover:not([disabled]) { border-color: #40a9ff; color: #1890ff; }
+      .qsb-tm-btn[disabled] { opacity: 0.55; cursor: not-allowed; }
+      .qsb-tm-btn--primary {
+        background: #1890ff;
+        border-color: #1890ff;
+        color: #fff;
+      }
+      .qsb-tm-btn--primary:hover:not([disabled]) {
+        background: #40a9ff;
+        border-color: #40a9ff;
+        color: #fff;
+      }
+      .qsb-tm-btn--fast {
+        background: #f6ffed;
+        border-color: #b7eb8f;
+        color: #389e0d;
+      }
+      .qsb-tm-btn--fast:hover:not([disabled]) {
+        background: #d9f7be;
+        border-color: #95de64;
+        color: #237804;
+      }
+      .qsb-tm-btn--danger {
+        color: #cf1322;
+        border-color: #ffa39e;
+        background: #fff1f0;
+      }
+      .qsb-tm-btn--danger:hover:not([disabled]) {
+        color: #a8071a;
+        border-color: #ff4d4f;
       }
     `;
     document.head.appendChild(style);
@@ -1953,8 +2228,11 @@
 
   const XLSX_HEADER = ['字段英文名', '字段中文名', '数据类型', '长度'];
 
-  // 三个样式位：0=正文(宋体11) 1=标题(宋体12+浅蓝底) 2=表头(宋体11加粗)
-  // 1/2 都挂黑色细边框，让前四行（3 行标题 + 1 行表头）自成一个有框的表头区。
+  // 样式位（0-2 给数据中心 ETL 单表版式保留；3-5 给通用多列表格使用）：
+  // 0=正文(宋体11) 1=标题(宋体12+浅蓝底+边框) 2=表头(宋体11加粗+边框)
+  // 3=通用多行正文(宋体11+细边框+自动换行+顶对齐)
+  // 4=通用浅蓝加粗表头(宋体11加粗+浅蓝底+细边框+居中+自动换行)
+  // 5=通用数值正文(宋体11+细边框+顶右对齐)
   // cellStyles 那一段不能少，否则部分解析器报「缺少默认样式」
   // border 子元素顺序必须是 left/right/top/bottom，乱了 Excel 会拒开。
   const XLSX_STYLES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -1979,10 +2257,13 @@
     + '</border>'
     + '</borders>'
     + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-    + '<cellXfs count="3">'
+    + '<cellXfs count="6">'
     + '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
     + '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>'
     + '<xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1"/>'
+    + '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>'
+    + '<xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
+    + '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="top"/></xf>'
     + '</cellXfs>'
     + '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
     + '</styleSheet>';
@@ -1991,6 +2272,76 @@
     const ref = colLetter(col) + row;
     const text = (value == null ? '' : String(value)).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
     return `<c r="${ref}" t="inlineStr" s="${styleId}"><is><t xml:space="preserve">${esc(text)}</t></is></c>`;
+  }
+
+  function xlsxNumCell(col, row, value, styleId) {
+    const ref = colLetter(col) + row;
+    const num = Number(value);
+    if (!Number.isFinite(num)) return xlsxCell(col, row, value, styleId);
+    return `<c r="${ref}" s="${styleId}"><v>${num}</v></c>`;
+  }
+
+  /**
+   * 通用表格 Sheet：table = { headers, colWidths, rows, numCols, headerRows, freezeHeader, autoFilter, tabSelected }
+   * - 支持单元格内 \n 自动换行与行高估算
+   * - numCols（Set<number>）里的有限数字以纯数值类型写入，其余全部 inlineStr（保护 19 位 ID）
+   * - headerRows（Set<number>）可把多区块工作表中的小节表头行套用样式 4
+   */
+  function buildTableSheetXml(table) {
+    const headers = Array.isArray(table.headers) ? table.headers : [];
+    const widths = Array.isArray(table.colWidths) ? table.colWidths : [];
+    const rows = Array.isArray(table.rows) ? table.rows : [];
+    const numCols = table.numCols instanceof Set ? table.numCols : new Set(table.numCols || []);
+    const headerRows = table.headerRows instanceof Set ? table.headerRows : new Set(table.headerRows || []);
+    const lines = [];
+
+    if (headers.length) {
+      lines.push(`<row r="1" ht="24" customHeight="1">`
+        + headers.map((h, i) => xlsxCell(i, 1, h, 4)).join('')
+        + '</row>');
+    }
+
+    rows.forEach((row, idx) => {
+      const r = idx + (headers.length ? 2 : 1);
+      if (!Array.isArray(row) || !row.length) {
+        lines.push(`<row r="${r}" ht="12" customHeight="1"/>`);
+        return;
+      }
+      const isHeaderRow = headerRows.has(idx);
+      let maxLines = 1;
+      const cells = row.map((val, i) => {
+        if (isHeaderRow) return xlsxCell(i, r, val, 4);
+        if (numCols.has(i) && typeof val === 'number' && Number.isFinite(val)) {
+          return xlsxNumCell(i, r, val, 5);
+        }
+        const str = val == null ? '' : String(val);
+        const lineCount = str ? str.split('\n').length : 1;
+        if (lineCount > maxLines) maxLines = lineCount;
+        return xlsxCell(i, r, str, 3);
+      }).join('');
+      const ht = isHeaderRow ? 24 : Math.min(260, Math.max(20, maxLines * 16 + 6));
+      lines.push(`<row r="${r}" ht="${ht}" customHeight="1">${cells}</row>`);
+    });
+
+    const colCount = headers.length || widths.length;
+    const colsXml = colCount
+      ? `<cols>${Array.from({ length: colCount }, (_, i) => `<col min="${i + 1}" max="${i + 1}" width="${widths[i] || 18}" customWidth="1"/>`).join('')}</cols>`
+      : '';
+    const sheetViewsXml = table.freezeHeader !== false && headers.length
+      ? `<sheetViews><sheetView${table.tabSelected ? ' tabSelected="1"' : ''} workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>`
+      : '';
+    const autoFilterXml = table.autoFilter !== false && headers.length
+      ? `<autoFilter ref="A1:${colLetter(headers.length - 1)}1"/>`
+      : '';
+
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+      + sheetViewsXml
+      + '<sheetFormatPr defaultRowHeight="18"/>'
+      + colsXml
+      + `<sheetData>${lines.join('')}</sheetData>`
+      + autoFilterXml
+      + '</worksheet>';
   }
 
   /** block: { connectorName, tableNameCn, tableNameEn, rows: [[英文名, 中文名, 类型, 长度]] } */
@@ -2050,7 +2401,10 @@
         rels: `<Relationship Id="rId${no}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${no}.xml"/>`,
         type: `<Override PartName="/xl/worksheets/sheet${no}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`,
         sheet: `<sheet name="${esc(s.name)}" sheetId="${no}" r:id="rId${no}"/>`,
-        part: { name: `xl/worksheets/sheet${no}.xml`, data: buildSheetXml(s.block) }
+        part: {
+          name: `xl/worksheets/sheet${no}.xml`,
+          data: s.xml || (s.table ? buildTableSheetXml(s.table) : buildSheetXml(s.block))
+        }
       };
     });
     const styleRid = `rId${sheets.length + 1}`;
@@ -4998,6 +5352,1192 @@
       removeStoreColumns(getMainTable());
     }
   });
+
+  // ═══════════════════════════════════════════════════════════════
+  // 功能 6：计划管理页（拦截「下载」弹窗选导出方式：普通计划 / 在用连接器 Excel）
+  // ═══════════════════════════════════════════════════════════════
+  const TM_SETTINGS_KEY = 'qsb_tm_connector_export_v1';
+  const TM_DETAIL_CONCURRENCY = 5;
+  const TM_PROGRESS_UI_MIN_MS = 250;
+  const TM_PROGRESS_LOG_MIN_MS = 3000;
+  const TM_DATA_CYCLE_LABELS = { 0: '实时', 1: '日', 2: '周', 3: '月' };
+  const TM_JOB_TYPE_LABELS = { '1': '日常计划', '2': '回溯计划', '3': '实时计划' };
+
+  const TM_COLUMNS = [
+    { key: 'connectorName', label: '连接器名', width: 34, required: true },
+    { key: 'platformType', label: '平台类型', width: 14 },
+    { key: 'platformName', label: '平台名称', width: 18 },
+    { key: 'dataCycles', label: '数据周期', width: 12 },
+    { key: 'planCount', label: '关联计划数', width: 12, numeric: true },
+    { key: 'storeCount', label: '关联店铺数', width: 12, numeric: true },
+    { key: 'tableCount', label: '关联表数', width: 12, numeric: true, needsTables: true },
+    { key: 'planNames', label: '关联计划', width: 40 },
+    { key: 'storeNames', label: '关联店铺', width: 42, needsStores: true },
+    { key: 'tableNamesCn', label: '关联中文表名', width: 42, needsTables: true },
+    { key: 'tableNamesEn', label: '关联英文表名', width: 44, needsTables: true },
+    { key: 'botNames', label: '关联机器人', width: 26 },
+    { key: 'customParams', label: '自定义参数摘要', width: 34 },
+    { key: 'connectorCode', label: '连接器编码', width: 18 },
+    { key: 'connectorId', label: '连接器ID', width: 22 }
+  ];
+
+  const TM_PRESETS = {
+    full: {
+      cols: TM_COLUMNS.map(c => c.key),
+      overview: true
+    },
+    compact: {
+      cols: [
+        'connectorName', 'platformType', 'platformName',
+        'planCount', 'storeCount', 'tableCount',
+        'planNames', 'storeNames', 'tableNamesCn', 'tableNamesEn'
+      ],
+      overview: false
+    },
+    fast: {
+      cols: [
+        'connectorName', 'platformType', 'platformName',
+        'planCount', 'storeCount', 'connectorCode', 'connectorId'
+      ],
+      overview: false
+    }
+  };
+
+  let tmClickBound = false;
+  let tmBypassNativeDownload = false;
+  let tmModalMask = null;
+  let tmAbortController = null;
+  let tmElapsedTimer = null;
+  let tmRunning = false;
+
+  function isTaskManagementActive() {
+    return activePage?.def?.name === 'taskManagement';
+  }
+
+  function loadTmSettings() {
+    const validKeys = new Set(TM_COLUMNS.map(c => c.key));
+    const defaults = {
+      cols: [...TM_PRESETS.full.cols],
+      overview: true
+    };
+    try {
+      const raw = localStorage.getItem(TM_SETTINGS_KEY);
+      if (!raw) return defaults;
+      const parsed = JSON.parse(raw);
+      const cols = Array.isArray(parsed?.cols)
+        ? parsed.cols.filter(k => validKeys.has(k))
+        : defaults.cols;
+      if (!cols.includes('connectorName')) cols.unshift('connectorName');
+      return {
+        cols: Array.from(new Set(cols)),
+        overview: parsed?.overview !== false
+      };
+    } catch (_) {
+      return defaults;
+    }
+  }
+
+  function saveTmSettings(settings) {
+    try {
+      localStorage.setItem(TM_SETTINGS_KEY, JSON.stringify({
+        cols: Array.from(new Set(['connectorName', ...(settings.cols || [])])),
+        overview: settings.overview !== false
+      }));
+    } catch (_) { /* ignore */ }
+  }
+
+  function formatYmd(date = new Date()) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}${m}${d}`;
+  }
+
+  function formatIsoDate(date = new Date()) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  function findToolbarDownloadBtn(target) {
+    const btn = target?.closest?.('button.ant-btn');
+    if (!btn) return null;
+    if (btn.closest('.ant-modal, .ant-drawer, .qsb-tm-mask')) return null;
+    const text = (btn.textContent || '').replace(/\s+/g, '');
+    if (text === '下载') return btn;
+    const uses = btn.querySelectorAll ? btn.querySelectorAll('use') : [];
+    for (const u of uses) {
+      const href = u.getAttribute('xlink:href') || u.getAttribute('href') || '';
+      if (href === '#iconxiazai') return btn;
+    }
+    return null;
+  }
+
+  function detectActiveTaskTabType() {
+    const tabs = document.querySelectorAll('.ant-tabs-tab');
+    for (const tab of tabs) {
+      if (!tab.classList?.contains('ant-tabs-tab-active')) continue;
+      const t = (tab.textContent || '').trim();
+      if (t.includes('实时')) return '3';
+      if (t.includes('回溯')) return '2';
+      if (t.includes('日常')) return '1';
+    }
+    return '1';
+  }
+
+  function collectCheckedPlanIds() {
+    const ids = new Set();
+    const rows = document.querySelectorAll('.ant-table-tbody tr.ant-table-row');
+    for (const row of rows) {
+      if (row.closest?.('.ant-modal, .ant-drawer, .qsb-tm-mask')) continue;
+      const isChecked = row.classList?.contains('ant-table-row-selected')
+        || Boolean(row.querySelector?.('input[type="checkbox"]:checked'));
+      if (!isChecked) continue;
+      const key = row.getAttribute('data-row-key');
+      if (key && String(key).trim()) ids.add(String(key).trim());
+    }
+    return Array.from(ids);
+  }
+
+  function parseTenantFromTitle() {
+    const title = (document.title || '').trim();
+    if (!title || /取数宝|登录|dep\.ai-indeed/.test(title)) return '取数宝';
+    return title;
+  }
+
+  function tmEl(tag, opts = {}, children = []) {
+    const node = document.createElement(tag);
+    if (opts.className) node.className = opts.className;
+    if (opts.type) node.type = opts.type;
+    if (opts.text != null) node.textContent = String(opts.text);
+    if ('disabled' in opts) node.disabled = Boolean(opts.disabled);
+    if ('checked' in opts) node.checked = Boolean(opts.checked);
+    if (opts.attrs) {
+      for (const [k, v] of Object.entries(opts.attrs)) node.setAttribute(k, String(v));
+    }
+    if (opts.style) Object.assign(node.style, opts.style);
+    if (opts.on) {
+      for (const [ev, fn] of Object.entries(opts.on)) node.addEventListener(ev, fn);
+    }
+    for (const child of children) {
+      if (child != null) node.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
+    }
+    return node;
+  }
+
+  async function fetchPagedPortalList(url, baseBody, { pageSize = 500, signal, withMenuCode = false, onPage } = {}) {
+    let pageNo = 1;
+    let totalPages = 1;
+    const records = [];
+    let total = 0;
+
+    while (pageNo <= totalPages) {
+      if (signal?.aborted) throw new Error('已取消导出');
+      if (pageNo > 1) {
+        await sleep(REQUEST_INTERVAL_MS);
+        if (signal?.aborted) throw new Error('已取消导出');
+      }
+
+      const res = await portalPost(url, { ...baseBody, pageNo, pageSize }, { signal, withMenuCode });
+      if (!res || String(res.code) !== '10000' || !res.bizData) {
+        throw new Error((res && (res.msg || res.subMsg)) || `${url} 请求失败`);
+      }
+
+      const biz = res.bizData;
+      const list = Array.isArray(biz.records) ? biz.records : [];
+      records.push(...list);
+
+      const totalNum = parseInt(biz.total, 10);
+      if (Number.isFinite(totalNum) && totalNum >= 0) total = totalNum;
+      const pagesNum = parseInt(biz.pages, 10);
+      if (Number.isFinite(pagesNum) && pagesNum >= 1) {
+        totalPages = pagesNum;
+      } else if (Number.isFinite(totalNum) && totalNum >= 0) {
+        totalPages = Math.max(1, Math.ceil(totalNum / pageSize));
+      }
+      onPage?.(pageNo, totalPages, records.length, total || records.length);
+      if (!list.length) break;
+      pageNo++;
+    }
+    return { records, total: total || records.length };
+  }
+
+  async function runWithConcurrency(items, concurrency, worker, signal) {
+    if (!items.length) return;
+    let cursor = 0;
+    const n = Math.min(concurrency, items.length);
+    const workers = Array.from({ length: n }, async () => {
+      while (cursor < items.length) {
+        if (signal?.aborted) return;
+        const idx = cursor++;
+        await worker(items[idx], idx);
+      }
+    });
+    await Promise.all(workers);
+  }
+
+  function buildChannelPlatformMaps(dictBizData) {
+    const channelMap = new Map();
+    const platformMap = new Map();
+    if (!Array.isArray(dictBizData)) return { channelMap, platformMap };
+    for (const ch of dictBizData) {
+      if (!ch) continue;
+      const chKey = ch.key != null ? String(ch.key).trim() : '';
+      const chVal = ch.value != null ? String(ch.value).trim() : '';
+      if (chKey && chVal) channelMap.set(chKey, chVal);
+      if (chVal) channelMap.set(chVal, chVal);
+      if (Array.isArray(ch.subList)) {
+        for (const p of ch.subList) {
+          if (!p) continue;
+          const pKey = p.key != null ? String(p.key).trim() : '';
+          const pVal = p.value != null ? String(p.value).trim() : '';
+          if (pKey && pVal) platformMap.set(pKey, pVal);
+          if (pVal) platformMap.set(pVal, pVal);
+        }
+      }
+    }
+    return { channelMap, platformMap };
+  }
+
+  function formatCustomParamSummary(connItem) {
+    const list = Array.isArray(connItem?.showCustomParamList) ? connItem.showCustomParamList : [];
+    const parts = [];
+    for (const item of list) {
+      if (!item || !item.showMap || typeof item.showMap !== 'object') continue;
+      const kv = Object.entries(item.showMap)
+        .filter(([, v]) => v != null && String(v).trim() !== '')
+        .map(([k, v]) => `${k}:${String(v).trim()}`);
+      if (!kv.length) continue;
+      const prefix = item.paramTypeName && item.paramTypeName !== connItem.connectorName
+        ? `[${item.paramTypeName}] `
+        : '';
+      parts.push(prefix + kv.join(', '));
+    }
+    return parts.join('; ');
+  }
+
+  function resolvePlanCycleLabel(plan, detail) {
+    const raw = detail?.dataTimeType ?? plan?.dataTimeType ?? plan?.dataCycle;
+    if (raw == null || raw === '') return '';
+    const num = Number(raw);
+    return Number.isFinite(num) && TM_DATA_CYCLE_LABELS[num] ? TM_DATA_CYCLE_LABELS[num] : '';
+  }
+
+  function splitCommaTokens(raw) {
+    if (!raw) return [];
+    return String(raw).split(/[,，]/).map(s => s.trim()).filter(Boolean);
+  }
+
+  function pickConnectorTablesFromFm(fmRec) {
+    const subs = Array.isArray(fmRec?.subResultList) ? fmRec.subResultList : [];
+    if (!subs.length) return [];
+    const enabled = subs.filter(s => s && Number(s.fileMapperSwitch) === 1);
+    const chosen = enabled.length ? enabled : subs;
+    const seen = new Set();
+    const out = [];
+    for (const s of chosen) {
+      if (!s) continue;
+      const cn = s.tableNameCn != null ? String(s.tableNameCn).trim() : '';
+      const en = s.tableNameEn != null ? String(s.tableNameEn).trim() : '';
+      if (!cn && !en) continue;
+      const dedupKey = `${en}::${cn}`;
+      if (seen.has(dedupKey)) continue;
+      seen.add(dedupKey);
+      out.push({ cn, en });
+    }
+    return out;
+  }
+
+  function isLoginConnector(connectorName, infoBiz = null) {
+    if (/登录/.test(connectorName || '')) return true;
+    if (!infoBiz) return false;
+    if (/登录/.test(infoBiz.connectorModule || '')) return true;
+    if (Array.isArray(infoBiz.tagList) && infoBiz.tagList.some(t => /登录/.test(t?.tagName || ''))) {
+      return true;
+    }
+    return false;
+  }
+
+  function pickTablesFromConnectorInfo(infoBiz) {
+    if (!infoBiz) return [];
+    const clean = v => String(v || '').split(';').map(s => s.trim()).filter(s => s && s !== '-');
+    const cns = clean(infoBiz.reportName);
+    const ens = clean(infoBiz.reportTableName);
+    const len = Math.max(cns.length, ens.length);
+    const out = [];
+    const seen = new Set();
+    for (let i = 0; i < len; i++) {
+      const cn = cns[i] || '';
+      const en = ens[i] || '';
+      if (!cn && !en) continue;
+      const key = `${en}::${cn}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ cn, en });
+    }
+    return out;
+  }
+
+  async function executeConnectorExport({ scope, settings, mode, signal, onProgress }) {
+    const startedAt = Date.now();
+    const selectedColSet = new Set(['connectorName', ...(settings.cols || [])]);
+    const activeCols = TM_COLUMNS.filter(c => selectedColSet.has(c.key));
+    const includeOverview = Boolean(settings.overview);
+    const needsStores = selectedColSet.has('storeNames');
+    const needsTables = includeOverview || activeCols.some(c => c.needsTables);
+
+    console.log(LOG_TAG, '[在用连接器导出] 开始', {
+      mode,
+      scope: {
+        baseJobType: scope.baseJobType,
+        includeDisabled: scope.includeDisabled,
+        includeOtherType: scope.includeOtherType,
+        selectedOnly: scope.selectedOnly,
+        checkedCount: scope.checkedIds.length
+      },
+      cols: activeCols.map(c => c.label),
+      includeOverview,
+      needsStores,
+      needsTables
+    });
+
+    onProgress(5, '正在获取租户与平台字典…', '读取当前登录租户信息');
+
+    const [userRes, dictRes] = await Promise.all([
+      portalPost('/frameWorkPortal/uc/user/1.0.0/get-user-info', {}, { signal }).catch(() => null),
+      portalPost('/frameWorkPortal/uc/uc/1.0.0/sys/dict', {
+        dictType: 'qymall-channel-platform',
+        industryProducts: ['1']
+      }, { signal }).catch(() => null)
+    ]);
+    if (signal?.aborted) throw new Error('已取消导出');
+
+    const userBiz = userRes?.code === '10000' ? userRes.bizData : null;
+    const tenantName = (userBiz?.tenantName && String(userBiz.tenantName).trim()) || parseTenantFromTitle();
+    const { channelMap, platformMap } = buildChannelPlatformMaps(dictRes?.code === '10000' ? dictRes.bizData : null);
+
+    // 1. 确定要扫描的计划列表
+    const jobTypes = [scope.baseJobType];
+    if (scope.includeOtherType) {
+      if (scope.baseJobType === '1') jobTypes.push('3');
+      else if (scope.baseJobType === '3') jobTypes.push('1');
+      else jobTypes.push('1', '3');
+    }
+
+    onProgress(10, '正在拉取计划列表…', `范围：${jobTypes.map(t => TM_JOB_TYPE_LABELS[t] || t).join(' + ')}`);
+
+    const planMap = new Map();
+    const checkedSet = new Set(scope.checkedIds || []);
+
+    for (const jt of jobTypes) {
+      if (signal?.aborted) throw new Error('已取消导出');
+      const body = { jobName: '', jobType: jt, industryProducts: ['1'] };
+      if (!scope.includeDisabled && !scope.selectedOnly) body.planStatus = true;
+
+      const { records } = await fetchPagedPortalList('/schedule/page', body, {
+        pageSize: 500,
+        signal,
+        onPage: (p, tp, loaded, total) => {
+          onProgress(12, `正在拉取${TM_JOB_TYPE_LABELS[jt] || ''}列表 (${p}/${tp})…`, `已获取 ${loaded} / ${total} 条`);
+        }
+      });
+
+      for (const rec of records) {
+        if (!rec || rec.id == null) continue;
+        const pid = String(rec.id).trim();
+        if (!pid) continue;
+        if (scope.selectedOnly && !checkedSet.has(pid)) continue;
+        if (!scope.includeDisabled && !scope.selectedOnly && !rec.planStatus) continue;
+        if (!planMap.has(pid)) planMap.set(pid, rec);
+      }
+    }
+
+    if (scope.selectedOnly) {
+      for (const pid of checkedSet) {
+        if (!planMap.has(pid)) planMap.set(pid, { id: pid, jobName: `计划_${pid}` });
+      }
+    }
+
+    const plans = Array.from(planMap.values());
+    console.log(LOG_TAG, '[在用连接器导出] 计划清单就绪', { totalPlans: plans.length });
+    if (!plans.length) {
+      throw new Error('当前筛选范围内没有可导出的计划');
+    }
+
+    // 2. 可选并行拉取 store-account 与 file_mapper（仅当选中了依赖列时请求）
+    const storePromise = needsStores
+      ? fetchPagedPortalList('/store-account/page', { accountType: 1 }, { pageSize: 500, signal })
+        .catch(err => { console.warn(LOG_TAG, '[在用连接器导出] 店铺账号列表拉取失败，将回退计划店铺名:', err); return { records: [] }; })
+      : Promise.resolve({ records: [] });
+
+    const fmPromise = needsTables
+      ? fetchPagedPortalList('/file_mapper/list', { connectorName: '', tableNameEnOrCn: '', industryProducts: '1' }, { pageSize: 500, signal })
+        .catch(err => { console.warn(LOG_TAG, '[在用连接器导出] file_mapper/list 拉取失败:', err); return { records: [] }; })
+      : Promise.resolve({ records: [] });
+
+    // 3. 拉取每个计划的 job/detail（映射计划 -> 连接器）
+    const detailResults = new Array(plans.length);
+    let doneCount = 0;
+    let failedPlans = 0;
+    let lastUiAt = 0;
+    let lastLogAt = Date.now();
+
+    const reportDetailProgress = force => {
+      const now = Date.now();
+      if (!force && now - lastUiAt < TM_PROGRESS_UI_MIN_MS) return;
+      lastUiAt = now;
+      const pct = 15 + Math.round((doneCount / plans.length) * 65);
+      onProgress(
+        pct,
+        `正在解析计划明细 ${doneCount} / ${plans.length}…`,
+        `并发 ${TM_DETAIL_CONCURRENCY}${failedPlans ? ` · 失败 ${failedPlans} 条` : ''}`
+      );
+      if (force || now - lastLogAt >= TM_PROGRESS_LOG_MIN_MS) {
+        lastLogAt = now;
+        const pctRaw = Math.round((doneCount / plans.length) * 100);
+        console.log(LOG_TAG, `[在用连接器导出] 明细进度 ${doneCount}/${plans.length} (${pctRaw}%)`);
+      }
+    };
+
+    reportDetailProgress(true);
+
+    await runWithConcurrency(plans, TM_DETAIL_CONCURRENCY, async (plan, idx) => {
+      if (signal?.aborted) return;
+      const pid = String(plan.id).trim();
+      let detail = null;
+      let lastErr = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const res = await portalPost('/job/detail', { id: pid }, { signal, withMenuCode: true });
+          if (res && String(res.code) === '10000' && res.bizData) {
+            detail = res.bizData;
+            break;
+          }
+          lastErr = (res && (res.msg || res.subMsg || `code=${res.code}`)) || 'empty bizData';
+        } catch (err) {
+          if (signal?.aborted) return;
+          lastErr = err?.message || String(err);
+          if (attempt === 0) await sleep(120);
+        }
+      }
+      if (!detail) {
+        failedPlans++;
+        if (failedPlans <= 3) console.warn(LOG_TAG, `[在用连接器导出] 计划明细拉取失败 id=${pid}:`, lastErr);
+      }
+      detailResults[idx] = detail;
+      doneCount++;
+      reportDetailProgress(doneCount === plans.length);
+    }, signal);
+
+    if (signal?.aborted) throw new Error('已取消导出');
+
+    onProgress(84, '正在等待表与店铺映射完成…', '整理连接器聚合关系');
+    const [storeRes, fmRes] = await Promise.all([storePromise, fmPromise]);
+    if (signal?.aborted) throw new Error('已取消导出');
+
+    // 4. 构建店铺 ID -> 店铺名 映射
+    const storeNameById = new Map();
+    for (const s of (storeRes?.records || [])) {
+      if (!s || s.id == null) continue;
+      const sid = String(s.id).trim();
+      const sname = s.storeName != null ? String(s.storeName).trim() : '';
+      if (sid && sname) storeNameById.set(sid, sname);
+    }
+
+    // 5. 构建 file_mapper 连接器索引
+    const fmById = new Map();
+    const fmByName = new Map();
+    for (const fm of (fmRes?.records || [])) {
+      if (!fm) continue;
+      const fid = fm.id != null ? String(fm.id).trim() : '';
+      const fname = fm.connectorName != null ? String(fm.connectorName).trim() : '';
+      if (fid && !fmById.has(fid)) fmById.set(fid, fm);
+      if (fname && !fmByName.has(fname)) fmByName.set(fname, fm);
+    }
+
+    // 6. 聚合连接器维度数据
+    const connMap = new Map();
+    const totalDistinctPlans = new Set();
+    const totalDistinctStoreKeys = new Set();
+    const matchedFmRecordKeys = new Set();
+
+    for (let i = 0; i < plans.length; i++) {
+      const plan = plans[i];
+      const detail = detailResults[i];
+      if (!detail) continue;
+
+      const planId = String(plan.id).trim();
+      const planName = (detail.jobName || plan.jobName || `计划_${planId}`).trim();
+      const cycleLabel = resolvePlanCycleLabel(plan, detail);
+
+      const rawChannel = (detail.channel ?? plan.channel ?? '').toString().trim();
+      const rawPlatform = (detail.platform ?? plan.platform ?? '').toString().trim();
+      const platformType = (plan.platformTypeName || detail.platformTypeName || channelMap.get(rawChannel) || rawChannel || '').trim();
+      const platformName = (plan.platformName || detail.platformName || platformMap.get(rawPlatform) || rawPlatform || '').trim();
+
+      const bots = splitCommaTokens(plan.botName || detail.botName || '');
+      const storeIds = (Array.isArray(detail.storeIdList) ? detail.storeIdList : [])
+        .map(s => (s && s.id != null ? String(s.id).trim() : ''))
+        .filter(Boolean);
+      const fallbackStoreNames = splitCommaTokens(plan.storeName);
+
+      // 计算当前计划解析出的店铺名列表（优先按 19 位 ID 从 store-account 反查，缺失再回退 plan.storeName）
+      let planResolvedStoreNames = [];
+      if (needsStores) {
+        if (storeIds.length) {
+          const allMatched = storeIds.every(sid => storeNameById.has(sid));
+          if (allMatched) {
+            planResolvedStoreNames = storeIds.map(sid => storeNameById.get(sid));
+          } else if (storeIds.length === 1 && plan.storeName) {
+            planResolvedStoreNames = [String(plan.storeName).trim()];
+          } else if (fallbackStoreNames.length) {
+            planResolvedStoreNames = fallbackStoreNames;
+          } else {
+            planResolvedStoreNames = storeIds.map(sid => storeNameById.get(sid) || `ID:${sid}`);
+          }
+        } else {
+          planResolvedStoreNames = fallbackStoreNames;
+        }
+      }
+
+      const connectors = Array.isArray(detail.connectorList) ? detail.connectorList : [];
+      if (!connectors.length) continue;
+      totalDistinctPlans.add(planId);
+
+      for (const sid of storeIds) totalDistinctStoreKeys.add(`id:${sid}`);
+      if (!storeIds.length) {
+        for (const sn of fallbackStoreNames) totalDistinctStoreKeys.add(`name:${sn}`);
+      }
+
+      for (const c of connectors) {
+        if (!c) continue;
+        const connectorId = c.connectorId != null ? String(c.connectorId).trim() : '';
+        const connectorCode = c.connectorCode != null ? String(c.connectorCode).trim() : '';
+        const connectorName = c.connectorName != null ? String(c.connectorName).trim() : '';
+        if (!connectorId && !connectorName) continue;
+
+        const key = connectorId ? `id:${connectorId}` : `name:${connectorName}`;
+        let entry = connMap.get(key);
+        if (!entry) {
+          entry = {
+            key,
+            connectorId,
+            connectorCode,
+            connectorName: connectorName || connectorCode || connectorId,
+            isLogin: isLoginConnector(connectorName),
+            platformType,
+            platformName,
+            planIds: new Set(),
+            planNames: new Set(),
+            storeIds: new Set(),
+            fallbackStoreNames: new Set(),
+            resolvedStoreNames: new Set(),
+            cycles: new Set(),
+            bots: new Set(),
+            customParams: new Set(),
+            tables: []
+          };
+          connMap.set(key, entry);
+        }
+
+        if (!entry.platformType && platformType) entry.platformType = platformType;
+        if (!entry.platformName && platformName) entry.platformName = platformName;
+        if (!entry.connectorCode && connectorCode) entry.connectorCode = connectorCode;
+
+        entry.planIds.add(planId);
+        entry.planNames.add(planName);
+        if (cycleLabel) entry.cycles.add(cycleLabel);
+        for (const b of bots) entry.bots.add(b);
+        const paramSummary = formatCustomParamSummary(c);
+        if (paramSummary) entry.customParams.add(paramSummary);
+
+        for (const sid of storeIds) entry.storeIds.add(sid);
+        if (!storeIds.length) {
+          for (const sn of fallbackStoreNames) entry.fallbackStoreNames.add(sn);
+        }
+        for (const sn of planResolvedStoreNames) entry.resolvedStoreNames.add(sn);
+      }
+    }
+
+    const entries = Array.from(connMap.values());
+
+    // 7. 补齐表名映射（file_mapper/list 优先，缺失者按 connector/info 兜底）
+    if (needsTables && entries.length) {
+      const missingInfoEntries = [];
+      for (const entry of entries) {
+        const fm = (entry.connectorId && fmById.get(entry.connectorId)) || fmByName.get(entry.connectorName);
+        if (fm) {
+          if (fm.id != null) matchedFmRecordKeys.add(`id:${String(fm.id).trim()}`);
+          if (fm.connectorName) matchedFmRecordKeys.add(`name:${String(fm.connectorName).trim()}`);
+          entry.tables = pickConnectorTablesFromFm(fm);
+        }
+        if (!entry.tables.length && entry.connectorId) {
+          missingInfoEntries.push(entry);
+        }
+      }
+
+      if (missingInfoEntries.length) {
+        onProgress(89, `正在补充 ${missingInfoEntries.length} 个连接器的表名定义…`, '调用 connector/info 兜底');
+        await runWithConcurrency(missingInfoEntries, TM_DETAIL_CONCURRENCY, async entry => {
+          if (signal?.aborted) return;
+          try {
+            const infoRes = await portalPost('/connector/info', { id: entry.connectorId }, { signal });
+            if (infoRes && String(infoRes.code) === '10000' && infoRes.bizData) {
+              if (isLoginConnector(entry.connectorName, infoRes.bizData)) entry.isLogin = true;
+              entry.tables = pickTablesFromConnectorInfo(infoRes.bizData);
+            }
+          } catch (_) { /* ignore */ }
+        }, signal);
+      }
+    }
+
+    if (signal?.aborted) throw new Error('已取消导出');
+
+    // 8. 排序：平台类型 -> 平台名称 -> 连接器名
+    entries.sort((a, b) =>
+      a.platformType.localeCompare(b.platformType, 'zh-Hans-CN')
+      || a.platformName.localeCompare(b.platformName, 'zh-Hans-CN')
+      || a.connectorName.localeCompare(b.connectorName, 'zh-Hans-CN')
+    );
+
+    onProgress(95, '正在生成 Excel 工作簿…', `共 ${entries.length} 个在用连接器`);
+
+    const getStoreCount = entry => (entry.storeIds.size ? entry.storeIds.size : entry.fallbackStoreNames.size);
+    const colGetters = {
+      connectorName: e => e.connectorName,
+      platformType: e => e.platformType,
+      platformName: e => e.platformName,
+      dataCycles: e => Array.from(e.cycles).join(', '),
+      planCount: e => e.planIds.size,
+      storeCount: e => getStoreCount(e),
+      tableCount: e => e.tables.length,
+      planNames: e => Array.from(e.planNames).join(', '),
+      storeNames: e => Array.from(e.resolvedStoreNames).join(', '),
+      tableNamesCn: e => e.tables.map(t => t.cn || t.en).filter(Boolean).join('\n'),
+      tableNamesEn: e => e.tables.map(t => t.en || t.cn).filter(Boolean).join('\n'),
+      botNames: e => Array.from(e.bots).join(', '),
+      customParams: e => Array.from(e.customParams).join('\n'),
+      connectorCode: e => e.connectorCode,
+      connectorId: e => e.connectorId
+    };
+
+    const usedSheetNames = new Set();
+    const mainHeaders = activeCols.map(c => c.label);
+    const mainWidths = activeCols.map(c => c.width);
+    const mainNumCols = new Set();
+    activeCols.forEach((c, idx) => { if (c.numeric) mainNumCols.add(idx); });
+    const mainRows = entries.map(e => activeCols.map(c => colGetters[c.key](e)));
+
+    const sheets = [{
+      name: uniqueSheetName('在用连接器', usedSheetNames),
+      table: {
+        headers: mainHeaders,
+        colWidths: mainWidths,
+        rows: mainRows,
+        numCols: mainNumCols,
+        freezeHeader: true,
+        autoFilter: true,
+        tabSelected: true
+      }
+    }];
+
+    const billableEntries = entries.filter(e => !e.isLogin);
+    const loginEntries = entries.filter(e => e.isLogin);
+
+    // 第 2 个 Sheet：概览与闲置连接器
+    let idleCount = 0;
+    if (includeOverview) {
+      const idleRecords = (fmRes?.records || []).filter(fm => {
+        if (!fm) return false;
+        const fid = fm.id != null ? `id:${String(fm.id).trim()}` : '';
+        const fname = fm.connectorName ? `name:${String(fm.connectorName).trim()}` : '';
+        return !(fid && matchedFmRecordKeys.has(fid)) && !(fname && matchedFmRecordKeys.has(fname));
+      });
+      idleCount = idleRecords.length;
+
+      const platformStats = new Map();
+      for (const e of billableEntries) {
+        const pKey = `${e.platformType}::${e.platformName}`;
+        let st = platformStats.get(pKey);
+        if (!st) {
+          st = {
+            platformType: e.platformType || '-',
+            platformName: e.platformName || '-',
+            connectorCount: 0,
+            planIds: new Set(),
+            storeKeys: new Set()
+          };
+          platformStats.set(pKey, st);
+        }
+        st.connectorCount++;
+        for (const pid of e.planIds) st.planIds.add(pid);
+        for (const sid of e.storeIds) st.storeKeys.add(`id:${sid}`);
+        if (!e.storeIds.size) {
+          for (const sn of e.fallbackStoreNames) st.storeKeys.add(`name:${sn}`);
+        }
+      }
+      const platformRows = Array.from(platformStats.values()).sort((a, b) =>
+        a.platformType.localeCompare(b.platformType, 'zh-Hans-CN')
+        || a.platformName.localeCompare(b.platformName, 'zh-Hans-CN')
+      );
+
+      const authUsageText = (userBiz?.useConnCount != null && userBiz?.authConnCount != null)
+        ? `${userBiz.useConnCount} / ${userBiz.authConnCount}`
+        : '-';
+      const scopeDesc = [
+        jobTypes.map(t => TM_JOB_TYPE_LABELS[t] || t).join(' + '),
+        scope.includeDisabled ? '含已停用' : '仅启用',
+        scope.selectedOnly ? `仅勾选(${checkedSet.size})` : '全量'
+      ].join(' · ');
+
+      const overviewRows = [];
+      const headerRows = new Set();
+      const pushHeader = row => { headerRows.add(overviewRows.length); overviewRows.push(row); };
+
+      pushHeader(['导出概览指标', '数值 / 说明']);
+      overviewRows.push(['租户名称', tenantName]);
+      overviewRows.push(['导出日期', formatIsoDate()]);
+      overviewRows.push(['扫描范围', scopeDesc]);
+      overviewRows.push(['租户授权用量（已用/上限）', authUsageText]);
+      overviewRows.push(['扫描计划总数', plans.length]);
+      overviewRows.push(['关联计划数（含连接器）', totalDistinctPlans.size]);
+      overviewRows.push(['在用连接器数（计入额度，不含登录）', billableEntries.length]);
+      overviewRows.push(['赠送登录连接器数（不计额度）', loginEntries.length]);
+      overviewRows.push(['在用连接器合计（含登录）', entries.length]);
+      overviewRows.push(['关联店铺数（去重）', totalDistinctStoreKeys.size]);
+      overviewRows.push(['数据中心已配置连接器数', (fmRes?.records || []).length]);
+      overviewRows.push(['数据中心闲置连接器数', idleCount]);
+      if (failedPlans > 0) overviewRows.push(['明细拉取失败计划数', failedPlans]);
+
+      overviewRows.push([]);
+      pushHeader(['平台类型', '平台名称', '在用连接器数(不含登录)', '关联计划数(去重)', '关联店铺数(去重)']);
+      for (const st of platformRows) {
+        overviewRows.push([st.platformType, st.platformName, st.connectorCount, st.planIds.size, st.storeKeys.size]);
+      }
+
+      overviewRows.push([]);
+      pushHeader(['闲置连接器名', '平台类型', '平台名称', '连接器ID', '启用中文表名', '启用英文表名']);
+      const sortedIdle = [...idleRecords].sort((a, b) =>
+        String(a.channel || '').localeCompare(String(b.channel || ''), 'zh-Hans-CN')
+        || String(a.platform || '').localeCompare(String(b.platform || ''), 'zh-Hans-CN')
+        || String(a.connectorName || '').localeCompare(String(b.connectorName || ''), 'zh-Hans-CN')
+      );
+      for (const fm of sortedIdle) {
+        const tabs = pickConnectorTablesFromFm(fm);
+        overviewRows.push([
+          fm.connectorName || '',
+          channelMap.get(String(fm.channel || '').trim()) || fm.channel || '',
+          platformMap.get(String(fm.platform || '').trim()) || fm.platform || '',
+          fm.id != null ? String(fm.id) : '',
+          tabs.map(t => t.cn || t.en).filter(Boolean).join('\n'),
+          tabs.map(t => t.en || t.cn).filter(Boolean).join('\n')
+        ]);
+      }
+      if (!sortedIdle.length) {
+        overviewRows.push(['（当前数据中心已配置连接器均在本次扫描计划中使用）', '-', '-', '-', '-', '-']);
+      }
+
+      sheets.push({
+        name: uniqueSheetName('概览与闲置连接器', usedSheetNames),
+        table: {
+          headers: [],
+          colWidths: [34, 24, 18, 22, 40, 42],
+          rows: overviewRows,
+          numCols: new Set([1, 2, 3, 4]),
+          headerRows,
+          freezeHeader: false,
+          autoFilter: false
+        }
+      });
+    }
+
+    const bytes = buildWorkbook(sheets);
+    const fileName = `${toFileNamePart(tenantName)}_${formatYmd()}_在用连接器导出.xlsx`;
+    downloadXlsx(bytes, fileName);
+
+    const elapsedMs = Date.now() - startedAt;
+    const summary = {
+      fileName,
+      connectors: billableEntries.length,
+      loginConnectors: loginEntries.length,
+      totalConnectors: entries.length,
+      plans: totalDistinctPlans.size,
+      stores: totalDistinctStoreKeys.size,
+      idleCount,
+      failedPlans,
+      elapsedMs
+    };
+    console.log(LOG_TAG, '[在用连接器导出] 完成', summary);
+    onProgress(
+      100,
+      '导出完成',
+      `在用连接器 ${billableEntries.length} 个`
+      + (loginEntries.length ? `（另含登录 ${loginEntries.length} 个）` : '')
+      + ` · 计划 ${totalDistinctPlans.size} 条 · 店铺 ${totalDistinctStoreKeys.size} 家`
+      + (includeOverview ? ` · 闲置 ${idleCount} 个` : '')
+      + (failedPlans ? ` · 失败 ${failedPlans} 条` : '')
+      + `（${(elapsedMs / 1000).toFixed(1)}s）`,
+      'ok'
+    );
+    return summary;
+  }
+
+  function closeTaskMgmtModal() {
+    if (tmRunning && tmAbortController) {
+      tmAbortController.abort();
+    }
+    clearInterval(tmElapsedTimer);
+    tmElapsedTimer = null;
+    tmRunning = false;
+    tmAbortController = null;
+    if (tmModalMask) {
+      tmModalMask.remove();
+      tmModalMask = null;
+    }
+  }
+
+  function openTaskMgmtDownloadModal(nativeBtn) {
+    closeTaskMgmtModal();
+
+    const baseJobType = detectActiveTaskTabType();
+    const checkedIds = collectCheckedPlanIds();
+    const settings = loadTmSettings();
+    let settingsOpen = false;
+
+    const otherTabLabel = baseJobType === '1'
+      ? '同时包含实时计划'
+      : (baseJobType === '3' ? '同时包含日常计划' : '同时包含日常与实时计划');
+
+    const cbIncludeDisabled = tmEl('input', { type: 'checkbox' });
+    const cbIncludeOther = tmEl('input', { type: 'checkbox' });
+    const cbSelectedOnly = tmEl('input', { type: 'checkbox', disabled: checkedIds.length === 0 });
+    const cbOverview = tmEl('input', { type: 'checkbox', checked: settings.overview });
+
+    const colCheckboxes = new Map();
+    const settingsGrid = tmEl('div', { className: 'qsb-tm-settings-grid' });
+    for (const col of TM_COLUMNS) {
+      const checked = col.required || settings.cols.includes(col.key);
+      const cb = tmEl('input', {
+        type: 'checkbox',
+        checked,
+        disabled: Boolean(col.required),
+        on: {
+          change: () => {
+            if (cb.checked) {
+              if (!settings.cols.includes(col.key)) settings.cols.push(col.key);
+            } else {
+              settings.cols = settings.cols.filter(k => k !== col.key);
+            }
+            saveTmSettings(settings);
+            syncSettingsBadge();
+          }
+        }
+      });
+      colCheckboxes.set(col.key, cb);
+      settingsGrid.appendChild(
+        tmEl('label', { className: `qsb-tm-check${col.required ? ' qsb-tm-check--disabled' : ''}` }, [cb, col.label])
+      );
+    }
+
+    cbOverview.addEventListener('change', () => {
+      settings.overview = cbOverview.checked;
+      saveTmSettings(settings);
+      syncSettingsBadge();
+    });
+
+    const settingsBtn = tmEl('button', {
+      type: 'button',
+      className: 'qsb-tm-link-btn',
+      on: {
+        click: () => {
+          settingsOpen = !settingsOpen;
+          settingsPanel.style.display = settingsOpen ? 'block' : 'none';
+          if (settingsOpen) settingsBtn.classList.add('qsb-tm-link-btn--active');
+          else settingsBtn.classList.remove('qsb-tm-link-btn--active');
+        }
+      }
+    });
+
+    const syncSettingsBadge = () => {
+      const count = settings.cols.length;
+      settingsBtn.textContent = `⚙ 字段设置（${count}/${TM_COLUMNS.length} 列${settings.overview ? '+概览' : ''}）`;
+    };
+    syncSettingsBadge();
+
+    const applyPreset = presetKey => {
+      const preset = TM_PRESETS[presetKey];
+      if (!preset) return;
+      settings.cols = [...preset.cols];
+      settings.overview = preset.overview;
+      for (const [k, cb] of colCheckboxes.entries()) {
+        cb.checked = k === 'connectorName' || settings.cols.includes(k);
+      }
+      cbOverview.checked = settings.overview;
+      saveTmSettings(settings);
+      syncSettingsBadge();
+    };
+
+    const settingsPanel = tmEl('div', { className: 'qsb-tm-settings', style: { display: 'none' } }, [
+      settingsGrid,
+      tmEl('div', { className: 'qsb-tm-settings-extra' }, [
+        tmEl('label', { className: 'qsb-tm-check' }, [cbOverview, '生成「概览与闲置连接器」第 2 个 Sheet']),
+        tmEl('div', {
+          className: 'qsb-tm-hint',
+          text: '说明：计划列表不返回连接器名，拉取计划明细（job/detail）为必需耗时；取消勾选「关联店铺」可跳过店铺全量接口，取消勾选表名与概览 Sheet 可跳过数据中心表接口。'
+        })
+      ])
+    ]);
+
+    const progressStageEl = tmEl('span', { text: '准备中…' });
+    const progressPctEl = tmEl('span', { text: '0%' });
+    const progressBarEl = tmEl('div', { className: 'qsb-tm-progress-bar' });
+    const progressSubEl = tmEl('div', { className: 'qsb-tm-progress-sub', text: '' });
+    const progressBox = tmEl('div', { className: 'qsb-tm-progress-box', style: { display: 'none' } }, [
+      tmEl('div', { className: 'qsb-tm-progress-head' }, [progressStageEl, progressPctEl]),
+      tmEl('div', { className: 'qsb-tm-progress-track' }, [progressBarEl]),
+      progressSubEl
+    ]);
+
+    const nativeExportBtn = tmEl('button', {
+      type: 'button',
+      className: 'qsb-tm-btn',
+      text: '普通导出计划',
+      on: {
+        click: () => {
+          closeTaskMgmtModal();
+          tmBypassNativeDownload = true;
+          nativeBtn.click();
+        }
+      }
+    });
+
+    const connectorExportBtn = tmEl('button', {
+      type: 'button',
+      className: 'qsb-tm-btn qsb-tm-btn--primary',
+      text: '在用连接器导出',
+      on: { click: () => startExport('full') }
+    });
+
+    const fastExportBtn = tmEl('button', {
+      type: 'button',
+      className: 'qsb-tm-btn qsb-tm-btn--fast',
+      text: '⚡ 快速导出使用次数',
+      on: { click: () => startExport('fast') }
+    });
+
+    const cancelOrCloseBtn = tmEl('button', {
+      type: 'button',
+      className: 'qsb-tm-btn',
+      text: '关闭',
+      on: {
+        click: () => {
+          if (tmRunning && tmAbortController) {
+            tmAbortController.abort();
+            console.warn(LOG_TAG, '[在用连接器导出] 用户手动取消');
+            progressStageEl.textContent = '正在取消…';
+            return;
+          }
+          closeTaskMgmtModal();
+        }
+      }
+    });
+
+    const setControlsBusy = busy => {
+      tmRunning = busy;
+      nativeExportBtn.disabled = busy;
+      connectorExportBtn.disabled = busy;
+      fastExportBtn.disabled = busy;
+      cbIncludeDisabled.disabled = busy;
+      cbIncludeOther.disabled = busy;
+      cbSelectedOnly.disabled = busy || checkedIds.length === 0;
+      if (busy) {
+        cancelOrCloseBtn.textContent = '取消导出';
+        cancelOrCloseBtn.classList.add('qsb-tm-btn--danger');
+      } else {
+        cancelOrCloseBtn.textContent = '关闭';
+        cancelOrCloseBtn.classList.remove('qsb-tm-btn--danger');
+      }
+    };
+
+    const startExport = async mode => {
+      if (tmRunning) return;
+      const scope = {
+        baseJobType,
+        includeDisabled: cbIncludeDisabled.checked,
+        includeOtherType: cbIncludeOther.checked,
+        selectedOnly: cbSelectedOnly.checked,
+        checkedIds
+      };
+      const exportSettings = mode === 'fast'
+        ? { cols: [...TM_PRESETS.fast.cols], overview: false }
+        : { cols: [...settings.cols], overview: settings.overview };
+
+      tmAbortController = new AbortController();
+      const startAt = Date.now();
+      let lastPct = 0;
+      let lastStage = '准备中…';
+
+      const renderProgress = (pct, stage, sub, tone = '') => {
+        lastPct = pct;
+        lastStage = stage;
+        const sec = ((Date.now() - startAt) / 1000).toFixed(1);
+        progressStageEl.textContent = stage;
+        progressPctEl.textContent = `${pct}% · ${sec}s`;
+        progressBarEl.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+        if (sub != null) progressSubEl.textContent = sub;
+        progressSubEl.className = 'qsb-tm-progress-sub'
+          + (tone === 'ok' ? ' qsb-tm-progress-sub--ok' : (tone === 'err' ? ' qsb-tm-progress-sub--err' : ''));
+      };
+
+      progressBox.style.display = 'block';
+      setControlsBusy(true);
+      renderProgress(2, '初始化导出任务…', mode === 'fast' ? '快速模式：跳过店铺与表名接口' : '按已选字段汇总');
+
+      clearInterval(tmElapsedTimer);
+      tmElapsedTimer = setInterval(() => {
+        if (!tmRunning) return;
+        const sec = ((Date.now() - startAt) / 1000).toFixed(1);
+        progressPctEl.textContent = `${lastPct}% · ${sec}s`;
+        progressStageEl.textContent = lastStage;
+      }, 500);
+
+      try {
+        await executeConnectorExport({
+          scope,
+          settings: exportSettings,
+          mode,
+          signal: tmAbortController.signal,
+          onProgress: renderProgress
+        });
+      } catch (err) {
+        const aborted = tmAbortController?.signal?.aborted || err?.name === 'AbortError' || err?.message === '已取消导出';
+        if (aborted) {
+          console.warn(LOG_TAG, '[在用连接器导出] 已取消');
+          renderProgress(lastPct, '已取消导出', '未生成文件，可调整选项后重试', 'err');
+        } else {
+          console.warn(LOG_TAG, '[在用连接器导出] 失败:', err);
+          renderProgress(lastPct, '导出失败', err?.message || '未知错误', 'err');
+        }
+      } finally {
+        clearInterval(tmElapsedTimer);
+        tmElapsedTimer = null;
+        tmAbortController = null;
+        setControlsBusy(false);
+      }
+    };
+
+    const modal = tmEl('div', { className: 'qsb-tm-modal' }, [
+      tmEl('div', { className: 'qsb-tm-header' }, [
+        tmEl('span', { className: 'qsb-tm-title', text: '选择下载方式' }),
+        tmEl('button', {
+          type: 'button',
+          className: 'qsb-tm-close',
+          text: '×',
+          attrs: { 'aria-label': '关闭' },
+          on: { click: closeTaskMgmtModal }
+        })
+      ]),
+      tmEl('div', { className: 'qsb-tm-body' }, [
+        tmEl('div', { className: 'qsb-tm-card' }, [
+          tmEl('div', { className: 'qsb-tm-card-head' }, [
+            tmEl('span', { className: 'qsb-tm-card-title', text: '普通导出计划' }),
+            nativeExportBtn
+          ]),
+          tmEl('div', { className: 'qsb-tm-card-desc', text: '沿用原网页默认导出逻辑（保留当前页面筛选与勾选状态）。' })
+        ]),
+        tmEl('div', { className: 'qsb-tm-card qsb-tm-card--primary' }, [
+          tmEl('div', { className: 'qsb-tm-card-head' }, [
+            tmEl('span', { className: 'qsb-tm-card-title', text: '在用连接器导出（Excel）' }),
+            connectorExportBtn
+          ]),
+          tmEl('div', {
+            className: 'qsb-tm-card-desc',
+            text: '统计在用连接器关联计划、去重店铺、中英文表名、机器人、参数摘要及闲置清单。'
+          }),
+          tmEl('div', { className: 'qsb-tm-options' }, [
+            tmEl('label', { className: 'qsb-tm-check' }, [cbIncludeDisabled, '包含已停用计划']),
+            tmEl('label', { className: 'qsb-tm-check' }, [cbIncludeOther, otherTabLabel]),
+            tmEl('label', { className: `qsb-tm-check${checkedIds.length === 0 ? ' qsb-tm-check--disabled' : ''}` }, [
+              cbSelectedOnly,
+              `仅当前列表已勾选计划（${checkedIds.length} 条）`
+            ])
+          ]),
+          tmEl('div', { className: 'qsb-tm-toolbar' }, [
+            settingsBtn,
+            tmEl('div', { className: 'qsb-tm-presets' }, [
+              tmEl('button', { type: 'button', className: 'qsb-tm-link-btn', text: '完整', on: { click: () => applyPreset('full') } }),
+              tmEl('button', { type: 'button', className: 'qsb-tm-link-btn', text: '精简', on: { click: () => applyPreset('compact') } }),
+              tmEl('button', { type: 'button', className: 'qsb-tm-link-btn', text: '仅次数', on: { click: () => applyPreset('fast') } })
+            ])
+          ]),
+          settingsPanel
+        ]),
+        progressBox
+      ]),
+      tmEl('div', { className: 'qsb-tm-footer' }, [
+        fastExportBtn,
+        tmEl('div', { className: 'qsb-tm-footer-right' }, [cancelOrCloseBtn])
+      ])
+    ]);
+
+    tmModalMask = tmEl('div', {
+      className: 'qsb-tm-mask',
+      on: {
+        click: e => {
+          if (e.target === tmModalMask && !tmRunning) closeTaskMgmtModal();
+        }
+      }
+    }, [modal]);
+
+    document.body.appendChild(tmModalMask);
+  }
+
+  function onTaskMgmtClick(e) {
+    if (!isTaskManagementActive()) return;
+    const btn = findToolbarDownloadBtn(e.target);
+    if (!btn) return;
+    if (tmBypassNativeDownload) {
+      tmBypassNativeDownload = false;
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation?.();
+    openTaskMgmtDownloadModal(btn);
+  }
+
+  registerPage({
+    name: 'taskManagement',
+    route: TASK_MANAGEMENT_ROUTE,
+    isUiPresent: state => Boolean(state?.tmReady),
+    setup(state) {
+      if (!state.tmReady) {
+        state.tmReady = true;
+        if (!tmClickBound) {
+          document.addEventListener('click', onTaskMgmtClick, true);
+          tmClickBound = true;
+        }
+        console.log(LOG_TAG, '计划管理：下载拦截与「在用连接器导出」已就绪');
+      }
+    },
+    teardown(state) {
+      state.tmReady = false;
+      tmBypassNativeDownload = false;
+      closeTaskMgmtModal();
+      if (tmClickBound) {
+        document.removeEventListener('click', onTaskMgmtClick, true);
+        tmClickBound = false;
+      }
+    }
+  });
+
+  if (typeof window.__qsbCleanup === 'function') {
+    try { window.__qsbCleanup(); } catch (_) { }
+  }
+  window.__qsbCleanup = () => {
+    try { leavePage(); } catch (_) { }
+  };
 
   // 先装拦截器：SPA 进入目标页时首个列表请求可能早于路由回调
   ensureInterceptor();

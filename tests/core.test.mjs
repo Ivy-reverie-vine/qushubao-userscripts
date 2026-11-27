@@ -218,8 +218,12 @@ function createEnv({
     };
   }
 
-  const location = { pathname };
-  const setPath = url => { location.pathname = new URL(url, 'https://dep.ai-indeed.com').pathname; };
+  const location = { pathname, search: '' };
+  const setPath = url => {
+    const parsed = new URL(url, 'https://dep.ai-indeed.com');
+    location.pathname = parsed.pathname;
+    location.search = parsed.search;
+  };
 
   class FakeXHR {
     constructor() { this.listeners = {}; this.responseText = ''; }
@@ -250,6 +254,23 @@ function createEnv({
       return [];
     }
   }
+
+  const downloads = [];
+  let blobSeq = 0;
+  const blobRegistry = new Map();
+  class FakeBlob {
+    constructor(parts, opts = {}) {
+      this.parts = parts;
+      this.type = opts.type || '';
+    }
+  }
+  const FakeURL = class extends URL {};
+  FakeURL.createObjectURL = blob => {
+    const u = `blob:test-${++blobSeq}`;
+    blobRegistry.set(u, blob);
+    return u;
+  };
+  FakeURL.revokeObjectURL = () => { };
 
   const ctx = {
     console: {
@@ -313,13 +334,18 @@ function createEnv({
     setTimeout: (fn, ms = 0) => { timers.push({ fn, due: clock + ms }); return timers.length; },
     clearTimeout: () => { },
     setInterval: (fn, ms = 0) => { intervals.push({ fn, ms }); return intervals.length; },
+    clearInterval: () => { },
     addEventListener(type, fn) { (windowListeners[type] ||= []).push(fn); },
     removeEventListener(type, fn) {
       if (windowListeners[type]) {
         windowListeners[type] = windowListeners[type].filter(f => f !== fn);
       }
     },
-    URL,
+    URL: FakeURL,
+    URLSearchParams,
+    TextEncoder,
+    Blob: FakeBlob,
+    fetchHeaders: null,
   };
   ctx.window = ctx;
 
@@ -350,6 +376,8 @@ function createEnv({
   return {
     logs,
     fetchCalls,
+    downloads,
+    blobRegistry,
     FakeXHR,
     bar,
     sessionStore,
@@ -914,6 +942,8 @@ function createRichDom() {
         if (listeners[type]) listeners[type] = listeners[type].filter(f => f !== fn);
       },
       dispatchEvent(evt = {}) {
+        let stopped = false;
+        let stoppedImmediate = false;
         const eventObj = {
           type: evt.type || 'click',
           target: evt.target || el,
@@ -921,25 +951,52 @@ function createRichDom() {
           clientY: evt.clientY ?? 0,
           button: evt.button ?? 0,
           pointerId: evt.pointerId ?? 1,
-          preventDefault() { },
-          stopPropagation() { },
+          defaultPrevented: false,
+          preventDefault() { eventObj.defaultPrevented = true; },
+          stopPropagation() { stopped = true; },
+          stopImmediatePropagation() { stopped = true; stoppedImmediate = true; },
           ...evt,
         };
+        const isInBody = Boolean(el.closest('body'));
+        if (isInBody) {
+          for (const fn of (docListeners[eventObj.type] || []).slice()) {
+            if (!fn.__qsbCapture) continue;
+            fn.call(document, eventObj);
+            if (stoppedImmediate) break;
+          }
+        }
+        if (stopped) return eventObj;
         let cur = el;
-        while (cur) {
+        while (cur && !stopped) {
           const map = cur === el ? listeners : (cur._listeners || {});
-          (map[eventObj.type] || []).slice().forEach(fn => fn.call(cur, { ...eventObj, currentTarget: cur }));
+          for (const fn of (map[eventObj.type] || []).slice()) {
+            fn.call(cur, { ...eventObj, currentTarget: cur });
+            if (stoppedImmediate) break;
+          }
           cur = cur.parentElement;
         }
-        if (el.closest('body')) {
-          (docListeners[eventObj.type] || []).slice().forEach(fn => fn.call(document, eventObj));
+        if (isInBody && !stopped) {
+          for (const fn of (docListeners[eventObj.type] || []).slice()) {
+            if (fn.__qsbCapture) continue;
+            fn.call(document, eventObj);
+            if (stoppedImmediate) break;
+          }
         }
+        return eventObj;
+      },
+      click() {
+        if (el.disabled) return;
+        if (el.tagName === 'A' && el.download) {
+          docDownloads.push({ download: el.download, href: el.href || '' });
+        }
+        el.dispatchEvent({ type: 'click', target: el });
       },
       _listeners: listeners,
     };
     return el;
   }
 
+  const docDownloads = [];
   const html = makeNode('html');
   const head = makeNode('head');
   const body = makeNode('body');
@@ -948,16 +1005,21 @@ function createRichDom() {
 
   const document = {
     readyState: 'complete',
+    title: '',
     cookie: '',
     head,
     body,
+    downloads: docDownloads,
     documentElement: html,
     createElement: tag => makeNode(tag),
     createTextNode: text => makeTextNode(text),
     getElementById: id => html.querySelector(`#${id}`),
     querySelector: sel => html.querySelector(sel),
     querySelectorAll: sel => html.querySelectorAll(sel),
-    addEventListener(type, fn) { (docListeners[type] ||= []).push(fn); },
+    addEventListener(type, fn, capture = false) {
+      if (fn) fn.__qsbCapture = Boolean(capture);
+      (docListeners[type] ||= []).push(fn);
+    },
     removeEventListener(type, fn) {
       if (docListeners[type]) docListeners[type] = docListeners[type].filter(f => f !== fn);
     },
@@ -2453,4 +2515,421 @@ test('机器人列：非日常补查透传明确 jobType、顺带命中自动去
   assert.equal(scheduleCalls[3].body.jobType, '1');
   assert.equal(scheduleCalls[4].body.jobName, '飞龙-回溯-01');
   assert.equal(scheduleCalls[5].body.jobName, '实时采集-03');
+});
+
+// ═══════════════════════════════════════════════════════════════
+// 计划管理页：下载拦截 + 在用连接器导出（含自定义字段与快速导出）
+// ═══════════════════════════════════════════════════════════════
+function unzipStoreFiles(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const decoder = new TextDecoder();
+  const files = {};
+  let off = 0;
+  while (off + 30 <= bytes.length && view.getUint32(off, true) === 0x04034b50) {
+    const nameLen = view.getUint16(off + 26, true);
+    const extraLen = view.getUint16(off + 28, true);
+    const size = view.getUint32(off + 22, true);
+    const nameStart = off + 30;
+    const dataStart = nameStart + nameLen + extraLen;
+    const name = decoder.decode(bytes.subarray(nameStart, nameStart + nameLen));
+    files[name] = decoder.decode(bytes.subarray(dataStart, dataStart + size));
+    off = dataStart + size;
+  }
+  return files;
+}
+
+function makeTaskManagementDom({ activeTabText = '日常计划', rows = [] } = {}) {
+  const doc = createRichDom();
+  doc.title = '测试租户标题';
+
+  const tabsWrap = doc.createElement('div');
+  tabsWrap.className = 'ant-tabs-nav-list';
+  for (const label of ['日常计划', '实时计划', '回溯计划']) {
+    const tab = doc.createElement('div');
+    tab.className = 'ant-tabs-tab' + (label === activeTabText ? ' ant-tabs-tab-active' : '');
+    tab.textContent = label;
+    tabsWrap.appendChild(tab);
+  }
+  doc.body.appendChild(tabsWrap);
+
+  const downloadBtn = doc.createElement('button');
+  downloadBtn.className = 'ant-btn ant-btn-default';
+  const dlSpan = doc.createElement('span');
+  dlSpan.textContent = '下载';
+  downloadBtn.appendChild(dlSpan);
+  doc.body.appendChild(downloadBtn);
+
+  const tbody = doc.createElement('tbody');
+  tbody.className = 'ant-table-tbody';
+  for (const r of rows) {
+    const tr = doc.createElement('tr');
+    tr.className = 'ant-table-row' + (r.checked ? ' ant-table-row-selected' : '');
+    tr.setAttribute('data-row-key', r.id);
+    const cb = doc.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = Boolean(r.checked);
+    tr.appendChild(cb);
+    tbody.appendChild(tr);
+  }
+  const table = doc.createElement('div');
+  table.className = 'ant-table';
+  table.appendChild(tbody);
+  doc.body.appendChild(table);
+
+  return { doc, downloadBtn };
+}
+
+test('计划管理：点击下载弹出询问框，「普通导出计划」一次性放行原点击，离开清理弹窗与监听', () => {
+  const { doc, downloadBtn } = makeTaskManagementDom();
+  let nativeClicks = 0;
+  downloadBtn.addEventListener('click', () => { nativeClicks++; });
+
+  const env = createEnv({ pathname: '/mallQuan/taskManagement', customDocument: doc });
+  env.boot();
+
+  assert.equal(countLogs(env.logs, 'taskManagement 目标页面已激活'), 1);
+
+  // 1. 首次点击「下载」被拦截并弹窗，原生处理器不应触发
+  downloadBtn.click();
+  assert.equal(nativeClicks, 0, '弹窗出现时应拦截原网页下载');
+  const mask = doc.querySelector('.qsb-tm-mask');
+  assert.ok(mask, '应弹出询问框');
+
+  // 2. 点击「普通导出计划」后关闭弹窗并放行一次原生点击
+  const nativeBtn = Array.from(mask.querySelectorAll('button')).find(b => b.textContent === '普通导出计划');
+  assert.ok(nativeBtn);
+  nativeBtn.click();
+  assert.equal(doc.querySelector('.qsb-tm-mask'), null, '普通导出后应关闭询问框');
+  assert.equal(nativeClicks, 1, '应一次性放行原生下载');
+
+  // 3. 再次点击「下载」应重新拦截并弹窗
+  downloadBtn.click();
+  assert.equal(nativeClicks, 1, '再次点击应继续被拦截');
+  assert.ok(doc.querySelector('.qsb-tm-mask'));
+
+  // 4. 离开路由 teardown 应销毁弹窗并解除监听
+  env.push('/mallQuan/other');
+  assert.equal(doc.querySelector('.qsb-tm-mask'), null, '离开页面应移除弹窗');
+  downloadBtn.click();
+  assert.equal(nativeClicks, 2, 'teardown 后不应再拦截');
+});
+
+test('计划管理：在用连接器导出完整 Excel（表名切换回退、connector/info 兜底、19位ID保真与闲置 Sheet）', async () => {
+  const { doc, downloadBtn } = makeTaskManagementDom({ activeTabText: '日常计划' });
+  const env = createEnv({
+    pathname: '/mallQuan/taskManagement',
+    customDocument: doc,
+    onFetch: (url, body) => {
+      if (url.includes('/get-user-info')) {
+        return { code: '10000', bizData: { tenantName: '浙江飞龙制冷/科技', useConnCount: 56, authConnCount: 122 } };
+      }
+      if (url.includes('/sys/dict')) {
+        return {
+          code: '10000',
+          bizData: [{
+            key: 'tx', value: '淘系',
+            subList: [{ key: 'sycm_new', value: '生意参谋(新版)' }]
+          }]
+        };
+      }
+      if (url.includes('/schedule/page')) {
+        return {
+          code: '10000',
+          bizData: {
+            pages: '1', total: '2',
+            records: [
+              { id: '2100000000000000001', jobName: '计划A-日', planStatus: true, botName: 'bot1,bot2', storeName: '店A, 含,逗号店铺', dataCycle: 1 },
+              { id: '2100000000000000002', jobName: '计划B-周', planStatus: true, botName: 'bot2', storeName: '店A', dataCycle: 2 },
+            ]
+          }
+        };
+      }
+      if (url.includes('/job/detail')) {
+        if (body.id === '2100000000000000001') {
+          return {
+            code: '10000',
+            bizData: {
+              id: '2100000000000000001',
+              jobName: '计划A-日',
+              channel: 'tx',
+              platform: 'sycm_new',
+              dataTimeType: 1,
+              storeIdList: [{ id: '3100000000000000001' }, { id: '3100000000000000002' }],
+              connectorList: [
+                {
+                  connectorId: '4100000000000000001',
+                  connectorCode: 'txsycm001',
+                  connectorName: '生意参谋-商品排行',
+                  showCustomParamList: [{ paramTypeName: '生意参谋-商品排行', showMap: { 推移天数: '1' } }]
+                },
+                {
+                  connectorId: '4100000000000000002',
+                  connectorCode: 'pdd002',
+                  connectorName: '拼多多-兜底连接器',
+                  showCustomParamList: []
+                }
+              ]
+            }
+          };
+        }
+        return {
+          code: '10000',
+          bizData: {
+            id: '2100000000000000002',
+            jobName: '计划B-周',
+            channel: 'tx',
+            platform: 'sycm_new',
+            dataTimeType: 2,
+            storeIdList: [{ id: '3100000000000000001' }],
+            connectorList: [
+              {
+                connectorId: '4100000000000000001',
+                connectorCode: 'txsycm001',
+                connectorName: '生意参谋-商品排行',
+                showCustomParamList: [{ paramTypeName: '生意参谋-商品排行', showMap: { 推移天数: '7' } }]
+              },
+              {
+                connectorId: '4100000000000000003',
+                connectorCode: 'jdjzt3239',
+                connectorName: '京准通-登录(子账号)',
+                showCustomParamList: []
+              }
+            ]
+          }
+        };
+      }
+      if (url.includes('/store-account/page')) {
+        return {
+          code: '10000',
+          bizData: {
+            pages: '1', total: '2',
+            records: [
+              { id: '3100000000000000001', storeName: '店A' },
+              { id: '3100000000000000002', storeName: '含,逗号店铺' }
+            ]
+          }
+        };
+      }
+      if (url.includes('/file_mapper/list')) {
+        return {
+          code: '10000',
+          bizData: {
+            pages: '1', total: '2',
+            records: [
+              {
+                id: '4100000000000000001',
+                connectorName: '生意参谋-商品排行',
+                channel: 'tx',
+                platform: 'sycm_new',
+                subResultList: [
+                  { tableNameCn: '商品排行日表', tableNameEn: 'sycm_item_d', fileMapperSwitch: 1 },
+                  { tableNameCn: '商品排行周表', tableNameEn: 'sycm_item_w', fileMapperSwitch: 1 },
+                  { tableNameCn: '商品排行月表', tableNameEn: 'sycm_item_m', fileMapperSwitch: 0 }
+                ]
+              },
+              {
+                id: '4100000000000000099',
+                connectorName: '闲置连接器Z',
+                channel: 'tx',
+                platform: 'sycm_new',
+                subResultList: [
+                  { tableNameCn: '闲置表_全停用兜底', tableNameEn: 'idle_tbl_fallback', fileMapperSwitch: 0 }
+                ]
+              },
+              {
+                id: '4100000000000000098',
+                connectorName: '闲置登录连接器L',
+                channel: 'tx',
+                platform: 'sycm_new',
+                subResultList: []
+              }
+            ]
+          }
+        };
+      }
+      if (url.includes('/connector/info')) {
+        if (body.id === '4100000000000000003') {
+          return {
+            code: '10000',
+            bizData: {
+              id: '4100000000000000003',
+              connectorModule: '登录',
+              tagList: [{ id: '2046146438248808449', tagName: '平台登录' }],
+              reportName: '-',
+              reportTableName: '-'
+            }
+          };
+        }
+        return {
+          code: '10000',
+          bizData: {
+            id: '4100000000000000002',
+            reportName: '兜底中文表A;兜底中文表B',
+            reportTableName: 'fallback_en_a;fallback_en_b'
+          }
+        };
+      }
+      return null;
+    }
+  });
+  env.boot();
+  env.push('/mallQuan/taskManagement?code=menu_abc_123');
+
+  downloadBtn.click();
+  const mask = doc.querySelector('.qsb-tm-mask');
+  const exportBtn = Array.from(mask.querySelectorAll('button')).find(b => b.textContent === '在用连接器导出');
+  exportBtn.click();
+  await env.flushAsync();
+
+  assert.equal(doc.downloads.length, 1, '应触发 1 次 xlsx 下载');
+  const dl = doc.downloads[0];
+  assert.match(dl.download, /^浙江飞龙制冷_科技_\d{8}_在用连接器导出\.xlsx$/, '文件名应为 租户名_YYYYMMDD_在用连接器导出.xlsx');
+
+  const blob = env.blobRegistry.get(dl.href);
+  assert.ok(blob && ArrayBuffer.isView(blob.parts[0]));
+  const zipFiles = unzipStoreFiles(blob.parts[0]);
+  const sheet1 = zipFiles['xl/worksheets/sheet1.xml'];
+  const sheet2 = zipFiles['xl/worksheets/sheet2.xml'];
+  assert.ok(sheet1 && sheet2, '应包含主表与概览闲置 Sheet');
+
+  // 校验 19 位雪花 ID 以 inlineStr 文本保真写入，以及表名/计划/店铺口径
+  assert.ok(sheet1.includes('<is><t xml:space="preserve">4100000000000000001</t></is>'), '19位连接器ID必须保持字符串');
+  assert.ok(sheet1.includes('生意参谋-商品排行'));
+  assert.ok(sheet1.includes('计划A-日, 计划B-周'), '关联计划应以英文逗号+空格拼接');
+  assert.ok(sheet1.includes('店A, 含,逗号店铺'), '按ID反查去重店铺名不应被拆碎');
+  assert.ok(sheet1.includes('商品排行日表\n商品排行周表'), '仅取启用表且一行一个');
+  assert.ok(!sheet1.includes('商品排行月表'), '有启用表时不应包含停用表');
+  assert.ok(sheet1.includes('兜底中文表A\n兜底中文表B'), '不在 file_mapper 的连接器应通过 connector/info 兜底');
+
+  // 校验第 2 Sheet 包含授权用量、排除登录连接器的计费统计与闲置连接器
+  assert.ok(sheet2.includes('56 / 122'));
+  assert.ok(sheet2.includes('在用连接器数（计入额度，不含登录）</t></is></c><c r="B8" s="5"><v>2</v>'), '计入额度在用连接器应排除登录连接器');
+  assert.ok(sheet2.includes('赠送登录连接器数（不计额度）</t></is></c><c r="B9" s="5"><v>1</v>'), '赠送登录连接器应单独计数');
+  assert.ok(sheet2.includes('在用连接器合计（含登录）</t></is></c><c r="B10" s="5"><v>3</v>'));
+  assert.ok(sheet2.includes('闲置连接器Z'));
+  assert.ok(sheet2.includes('闲置登录连接器L'), '未使用的登录连接器也应列入闲置清单');
+  assert.ok(sheet2.includes('idle_tbl_fallback'), '闲置连接器全停用时应兜底展示其表');
+});
+
+test('计划管理：快速导出使用次数与字段设置跳过店铺及表接口以提速', async () => {
+  const { doc, downloadBtn } = makeTaskManagementDom({
+    activeTabText: '日常计划',
+    rows: [{ id: '2100000000000000001', checked: true }]
+  });
+  const env = createEnv({
+    pathname: '/mallQuan/taskManagement',
+    customDocument: doc,
+    onFetch: url => {
+      if (url.includes('/get-user-info')) return { code: '10000', bizData: { tenantName: '测试租户' } };
+      if (url.includes('/sys/dict')) return { code: '10000', bizData: [] };
+      if (url.includes('/schedule/page')) {
+        return {
+          code: '10000',
+          bizData: {
+            pages: '1', total: '1',
+            records: [{ id: '2100000000000000001', jobName: '勾选计划1', planStatus: false }]
+          }
+        };
+      }
+      if (url.includes('/job/detail')) {
+        return {
+          code: '10000',
+          bizData: {
+            id: '2100000000000000001',
+            jobName: '勾选计划1',
+            channel: '拼多多',
+            platform: '拼多多商家后台',
+            storeIdList: [{ id: '3100000000000000001' }, { id: '3100000000000000002' }],
+            connectorList: [{ connectorId: '4100000000000000005', connectorCode: 'pdd5', connectorName: '拼多多-快速测试' }]
+          }
+        };
+      }
+      return null;
+    }
+  });
+  env.boot();
+
+  downloadBtn.click();
+  const mask = doc.querySelector('.qsb-tm-mask');
+
+  // 勾选「仅当前列表已勾选计划」
+  const checkLabels = Array.from(mask.querySelectorAll('.qsb-tm-check'));
+  const selectedLabel = checkLabels.find(l => l.textContent.includes('仅当前列表已勾选计划'));
+  const selectedCb = selectedLabel.querySelector('input');
+  assert.equal(selectedCb.disabled, false);
+  selectedCb.checked = true;
+
+  // 点击「⚡ 快速导出使用次数」
+  const fastBtn = Array.from(mask.querySelectorAll('button')).find(b => b.textContent.includes('快速导出使用次数'));
+  fastBtn.click();
+  await env.flushAsync();
+
+  assert.equal(doc.downloads.length, 1);
+  const storeCalls = env.fetchCalls.filter(c => c.url.includes('/store-account/page'));
+  const fmCalls = env.fetchCalls.filter(c => c.url.includes('/file_mapper/list'));
+  const infoCalls = env.fetchCalls.filter(c => c.url.includes('/connector/info'));
+  assert.equal(storeCalls.length, 0, '快速导出应跳过 store-account/page');
+  assert.equal(fmCalls.length, 0, '快速导出应跳过 file_mapper/list');
+  assert.equal(infoCalls.length, 0, '快速导出应跳过 connector/info');
+
+  const blob = env.blobRegistry.get(doc.downloads[0].href);
+  const zipFiles = unzipStoreFiles(blob.parts[0]);
+  assert.ok(zipFiles['xl/worksheets/sheet1.xml'].includes('拼多多-快速测试'));
+  assert.equal(zipFiles['xl/worksheets/sheet2.xml'], undefined, '快速导出不生成概览 Sheet');
+});
+
+test('计划管理：支持字段设置持久化、自定义列裁剪与中途取消导出', async () => {
+  const { doc, downloadBtn } = makeTaskManagementDom();
+  const env = createEnv({
+    pathname: '/mallQuan/taskManagement',
+    customDocument: doc,
+    onFetch: url => {
+      if (url.includes('/get-user-info')) return { code: '10000', bizData: { tenantName: '测试租户' } };
+      if (url.includes('/sys/dict')) return { code: '10000', bizData: [] };
+      if (url.includes('/schedule/page')) {
+        return {
+          code: '10000',
+          bizData: { pages: '1', total: '1', records: [{ id: '2100000000000000010', jobName: '计划X', planStatus: true }] }
+        };
+      }
+      if (url.includes('/job/detail')) {
+        return {
+          code: '10000',
+          bizData: {
+            id: '2100000000000000010',
+            jobName: '计划X',
+            connectorList: [{ connectorId: '4100000000000000010', connectorName: '连接器X' }]
+          }
+        };
+      }
+      return null;
+    }
+  });
+  env.boot();
+
+  downloadBtn.click();
+  const mask = doc.querySelector('.qsb-tm-mask');
+
+  // 展开设置并点击「精简」预设，验证写入 localStorage
+  const settingsBtn = Array.from(mask.querySelectorAll('button')).find(b => b.textContent.includes('字段设置'));
+  settingsBtn.click();
+  const settingsPanel = mask.querySelector('.qsb-tm-settings');
+  assert.equal(settingsPanel.style.display, 'block');
+
+  const compactBtn = Array.from(mask.querySelectorAll('button')).find(b => b.textContent === '精简');
+  compactBtn.click();
+  const saved = JSON.parse(env.localStore.qsb_tm_connector_export_v1);
+  assert.equal(saved.overview, false);
+  assert.ok(!saved.cols.includes('botNames'), '精简预设不应包含关联机器人');
+
+  // 点击导出后立即点击「取消导出」
+  const exportBtn = Array.from(mask.querySelectorAll('button')).find(b => b.textContent === '在用连接器导出');
+  exportBtn.click();
+  const cancelBtn = Array.from(mask.querySelectorAll('button')).find(b => b.textContent === '取消导出');
+  assert.ok(cancelBtn, '运行中应显示取消导出按钮');
+  cancelBtn.click();
+  await env.flushAsync();
+
+  assert.equal(doc.downloads.length, 0, '取消后不应触发文件下载');
+  assert.ok(countLogs(env.logs, '已取消') >= 1, '取消后应在 console 记录核心日志');
 });
