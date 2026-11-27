@@ -2830,6 +2830,7 @@ test('计划管理：在用连接器导出完整 Excel（表名切换回退、co
   assert.ok(sheet1.includes('兜底中文表A\n兜底中文表B'), '不在 file_mapper 的连接器应通过 connector/info 兜底');
 
   // 校验累计运行次数（不管状态：计划1=3次, 计划2=1次；同平台按名称排序：京准通-登录(1次) -> 拼多多-兜底(3次) -> 生意参谋(4次)）
+  assert.ok(sheet1.includes('<autoFilter ref="A1:P4"/>'), 'autoFilter 应覆盖表头及全部数据行');
   assert.ok(sheet1.includes('累计运行次数'));
   assert.ok(sheet1.includes('<c r="F2" s="5"><v>1</v></c>'), '京准通-登录(子账号)累计运行应为1次');
   assert.ok(sheet1.includes('<c r="F3" s="5"><v>3</v></c>'), '拼多多-兜底连接器累计运行应为3次');
@@ -3069,4 +3070,241 @@ test('计划管理：支持字段设置持久化、自定义列裁剪与中途�
 
   assert.equal(doc.downloads.length, 0, '取消后不应触发文件下载');
   assert.ok(countLogs(env.logs, '已取消') >= 1, '取消后应在 console 记录核心日志');
+});
+
+test('计划管理：小范围勾选未命中列表时应复用 job/detail 真实计划名，且进度按计划计数而非误显页/历史条数', async () => {
+  const { doc, downloadBtn } = makeTaskManagementDom({
+    activeTabText: '日常计划',
+    rows: [{ id: '2100000000000000777', checked: true }]
+  });
+  const env = createEnv({
+    pathname: '/mallQuan/taskManagement',
+    customDocument: doc,
+    onFetch: (url, body) => {
+      if (url.includes('/get-user-info')) return { code: 10000, bizData: { tenantName: '数字码租户' } };
+      if (url.includes('/sys/dict')) return { code: 10000, bizData: [{ key: 'dy', value: '抖音', subList: [{ key: 'jlqc', value: '巨量千川' }] }] };
+      if (url.includes('/schedule/page')) {
+        return { code: '10000', bizData: { pages: '1', total: '0', records: [] } };
+      }
+      if (url.includes('/job/detail')) {
+        return {
+          code: '10000',
+          bizData: {
+            id: body.id,
+            jobName: '真实明细计划名',
+            channel: 'dy',
+            platform: 'jlqc',
+            connectorList: [{ connectorId: '4100000000000000777', connectorName: '抖音-千川' }]
+          }
+        };
+      }
+      if (url.includes('/exeOrder/record/new')) {
+        if (body.jobName !== '真实明细计划名') {
+          return { code: '10000', bizData: { pages: '1', total: '0', records: [] } };
+        }
+        return {
+          code: '10000',
+          bizData: {
+            pages: '1', total: '2',
+            records: [
+              { exeOrderUuid: 'ord-1', planId: '2100000000000000777', rpaStatus: 5 },
+              { exeOrderUuid: 'ord-2', planId: '2100000000000000777', rpaStatus: 3 },
+              { exeOrderUuid: 'ord-2', planId: '2100000000000000777', rpaStatus: 3 }
+            ]
+          }
+        };
+      }
+      return null;
+    }
+  });
+  env.boot();
+
+  downloadBtn.click();
+  const mask = doc.querySelector('.qsb-tm-mask');
+  const stageSnapshots = [];
+  const subSnapshots = [];
+  const stageEl = mask.querySelector('.qsb-tm-progress-head span');
+  const subEl = mask.querySelector('.qsb-tm-progress-sub');
+  let stageVal = stageEl.textContent;
+  Object.defineProperty(stageEl, 'textContent', {
+    configurable: true,
+    get() { return stageVal; },
+    set(v) { stageVal = String(v); stageSnapshots.push(stageVal); }
+  });
+  let subVal = subEl.textContent;
+  Object.defineProperty(subEl, 'textContent', {
+    configurable: true,
+    get() { return subVal; },
+    set(v) { subVal = String(v); subSnapshots.push(subVal); }
+  });
+
+  const checkLabels = Array.from(mask.querySelectorAll('.qsb-tm-check'));
+  checkLabels.find(l => l.textContent.includes('仅当前列表已勾选计划')).querySelector('input').checked = true;
+  Array.from(mask.querySelectorAll('button')).find(b => b.textContent === '仅次数').click();
+  Array.from(mask.querySelectorAll('button')).find(b => b.textContent === '在用连接器导出').click();
+  await env.flushAsync();
+
+  const exeCalls = env.fetchCalls.filter(c => c.url.includes('/exeOrder/record/new'));
+  assert.equal(exeCalls.length, 1);
+  assert.equal(exeCalls[0].body.jobName, '真实明细计划名', '应使用 detail.jobName 而非占位名查询');
+  assert.ok(stageSnapshots.some(s => s.includes('1/1 个计划')), '小范围进度应按计划计数');
+  assert.ok(!subSnapshots.some(s => s.includes('历史总记录 1 条')), '小范围进度不应将已计数计划数误显示为历史总记录条数');
+
+  const dl = doc.downloads[0];
+  assert.match(dl.download, /^数字码租户_\d{8}_在用连接器导出\.xlsx$/, '应兼容数字 10000 业务码解析租户名');
+  const zipFiles = unzipStoreFiles(env.blobRegistry.get(dl.href).parts[0]);
+  assert.ok(zipFiles['xl/worksheets/sheet1.xml'].includes('抖音') && zipFiles['xl/worksheets/sheet1.xml'].includes('巨量千川'), '应兼容数字 10000 解析平台字典');
+  assert.ok(zipFiles['xl/worksheets/sheet1.xml'].includes('<c r="E2" s="5"><v>2</v></c>'), '重复 exeOrderUuid 应去重为 2 次');
+});
+
+test('计划管理：全量运行记录按 exeOrderUuid 跨页去重、缺 pages 按 size 推算页数且业务错误重试并记日志', async () => {
+  const { doc, downloadBtn } = makeTaskManagementDom();
+  const planList = Array.from({ length: 6 }, (_, i) => ({
+    id: `210000000000000020${i}`,
+    jobName: `全量计划_${i}`,
+    planStatus: true
+  }));
+  let page3Attempts = 0;
+  const env = createEnv({
+    pathname: '/mallQuan/taskManagement',
+    customDocument: doc,
+    onFetch: (url, body) => {
+      if (url.includes('/get-user-info')) return { code: '10000', bizData: { tenantName: '测试租户' } };
+      if (url.includes('/sys/dict')) return { code: '10000', bizData: [] };
+      if (url.includes('/schedule/page')) {
+        return { code: '10000', bizData: { pages: '1', total: '6', records: planList } };
+      }
+      if (url.includes('/job/detail')) {
+        return {
+          code: '10000',
+          bizData: {
+            id: body.id,
+            jobName: `全量计划_${body.id.slice(-1)}`,
+            connectorList: [{ connectorId: '4100000000000000200', connectorName: '全量去重连接器' }]
+          }
+        };
+      }
+      if (url.includes('/exeOrder/record/new')) {
+        if (body.pageNo === 1) {
+          // 故意不返 pages，仅返 total=5、size=2（模拟服务端截断 pageSize），应推算出 3 页
+          return {
+            code: '10000',
+            bizData: {
+              total: '5',
+              size: '2',
+              records: [
+                { exeOrderUuid: 'u-1', planId: '2100000000000000200', rpaStatus: 5 },
+                { exeOrderUuid: 'u-2', planId: '2100000000000000201', rpaStatus: 5 }
+              ]
+            }
+          };
+        }
+        if (body.pageNo === 2) {
+          return {
+            code: '10000',
+            bizData: {
+              total: '5',
+              size: '2',
+              records: [
+                { exeOrderUuid: 'u-2', planId: '2100000000000000201', rpaStatus: 5 }, // 分页漂移重复
+                { exeOrderUuid: 'u-3', planId: '2100000000000000202', rpaStatus: 3 }
+              ]
+            }
+          };
+        }
+        page3Attempts++;
+        return { code: '20000', msg: '系统繁忙' };
+      }
+      return null;
+    }
+  });
+  env.boot();
+
+  downloadBtn.click();
+  const mask = doc.querySelector('.qsb-tm-mask');
+  Array.from(mask.querySelectorAll('button')).find(b => b.textContent === '仅次数').click();
+  Array.from(mask.querySelectorAll('button')).find(b => b.textContent === '在用连接器导出').click();
+  await env.flushAsync();
+
+  assert.equal(page3Attempts, 2, '第 3 页非 10000 业务错误应重试 1 次共请求 2 次');
+  assert.ok(countLogs(env.logs, '系统繁忙') >= 1, '失败分页告警应包含业务错误原因');
+  const subText = mask.querySelector('.qsb-tm-progress-sub').textContent;
+  assert.ok(subText.includes('记录页失败 1 页'), '完成提示应报告失败页数');
+
+  const zipFiles = unzipStoreFiles(env.blobRegistry.get(doc.downloads[0].href).parts[0]);
+  assert.ok(zipFiles['xl/worksheets/sheet1.xml'].includes('<c r="E2" s="5"><v>3</v></c>'), '跨页重复的 u-2 应去重，累计运行次数为 3');
+});
+
+test('计划管理：关闭重开二次导出不互相污染状态，且普通导出异常时 tmBypassNativeDownload 正确复位', async () => {
+  const { doc, downloadBtn } = makeTaskManagementDom();
+  let resolveFirstDetail;
+  let resolveSecondDetail;
+  let detailCalls = 0;
+  const env = createEnv({
+    pathname: '/mallQuan/taskManagement',
+    customDocument: doc,
+    onFetch: (url, body) => {
+      if (url.includes('/get-user-info')) return { code: '10000', bizData: { tenantName: '测试租户' } };
+      if (url.includes('/sys/dict')) return { code: '10000', bizData: [] };
+      if (url.includes('/schedule/page')) {
+        return { code: '10000', bizData: { pages: '1', total: '1', records: [{ id: '2100000000000000301', jobName: '竞态计划', planStatus: true }] } };
+      }
+      if (url.includes('/job/detail')) {
+        detailCalls++;
+        if (detailCalls === 1) {
+          return new Promise(resolve => { resolveFirstDetail = resolve; });
+        }
+        return new Promise(resolve => {
+          resolveSecondDetail = () => resolve({
+            code: '10000',
+            bizData: {
+              id: body.id,
+              jobName: '竞态计划',
+              connectorList: [{ connectorId: '4100000000000000301', connectorName: '连接器R' }]
+            }
+          });
+        });
+      }
+      if (url.includes('/exeOrder/record/new')) {
+        return { code: '10000', bizData: { pages: '1', total: '0', records: [] } };
+      }
+      return null;
+    }
+  });
+  env.boot();
+
+  // 1. 模拟原生下载按钮脱离 DOM 时点击「普通导出计划」，验证 bypass 标志不残留
+  downloadBtn.click();
+  const mask0 = doc.querySelector('.qsb-tm-mask');
+  const origClick = downloadBtn.click.bind(downloadBtn);
+  downloadBtn.click = () => {}; // 模拟按钮禁用/脱树不触发捕获
+  Array.from(mask0.querySelectorAll('button')).find(b => b.textContent === '普通导出计划').click();
+  downloadBtn.click = origClick;
+  downloadBtn.click();
+  assert.ok(doc.querySelector('.qsb-tm-mask'), 'bypass 标志复位后再次点击下载应仍弹出询问框');
+
+  // 2. 启动第 1 次导出，未结束时直接点 × 关闭弹窗，再立刻重开启动第 2 次导出
+  const mask1 = doc.querySelector('.qsb-tm-mask');
+  Array.from(mask1.querySelectorAll('button')).find(b => b.textContent === '仅次数').click();
+  Array.from(mask1.querySelectorAll('button')).find(b => b.textContent === '在用连接器导出').click();
+  await env.flushAsync();
+  mask1.querySelector('.qsb-tm-close').click();
+
+  downloadBtn.click();
+  const mask2 = doc.querySelector('.qsb-tm-mask');
+  const exportBtn2 = Array.from(mask2.querySelectorAll('button')).find(b => b.textContent === '在用连接器导出');
+  exportBtn2.click();
+  await env.flushAsync();
+
+  // 让第 1 次导出的挂起 Promise 返回（触发旧导出 finally），验证第 2 次导出仍处于运行态且可取消
+  resolveFirstDetail({ code: '10000', bizData: null });
+  await env.flushAsync();
+  assert.equal(exportBtn2.disabled, true, '旧导出 finally 不应把新导出的按钮提前恢复可点击');
+  const cancelBtn2 = Array.from(mask2.querySelectorAll('button')).find(b => b.textContent === '取消导出');
+  assert.ok(cancelBtn2, '旧导出 finally 不应清除新导出的取消导出状态');
+
+  // 放行第 2 次导出完成
+  resolveSecondDetail();
+  await env.flushAsync();
+  assert.equal(doc.downloads.length, 1, '第 2 次导出应正常完成下载');
 });

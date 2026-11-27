@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         取数宝后台助手
 // @namespace    https://dep.ai-indeed.com/qushubao-userscripts
-// @version      1.6.1
+// @version      1.6.2
 // @description  任务运行记录店铺筛选、异常外显与「机器人」自定义列 + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
 // @author       青藤
 // @icon         http://dep-cloud-fe-ops.ii-ai.tech/favicon.png
@@ -19,7 +19,7 @@
   // 常量与配置
   // ═══════════════════════════════════════════════════════════════
   const LOG_TAG = '[qushubao-userscripts.user.js]';  // 控制台统一前缀，与脚本文件名一致
-  const VERSION = 'v1.6.1';            // 与头部 @version 保持一致，发版时同步修改
+  const VERSION = 'v1.6.2';            // 与头部 @version 保持一致，发版时同步修改
   const TASK_EXECUTE_ROUTE = /^\/mallQuan\/taskExecuteManagementV2/;  // 任务执行页路由，按此激活对应页面模块
   const TASK_MANAGEMENT_ROUTE = /^\/mallQuan\/taskManagement(?:\/|$)/; // 计划管理页路由
   const DATA_CENTER_ROUTE = /^\/mallQuan\/dataCenter/;                // 数据中心页路由
@@ -839,7 +839,7 @@
       .qsb-tm-footer {
         display: flex;
         align-items: center;
-        justify-content: space-between;
+        justify-content: flex-end;
         gap: 12px;
         padding: 18px 28px;
         border-top: 1px solid #f0f0f0;
@@ -2321,7 +2321,7 @@
       ? `<sheetViews><sheetView${table.tabSelected ? ' tabSelected="1"' : ''} workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>`
       : '';
     const autoFilterXml = table.autoFilter !== false && headers.length
-      ? `<autoFilter ref="A1:${colLetter(headers.length - 1)}1"/>`
+      ? `<autoFilter ref="A1:${colLetter(headers.length - 1)}${Math.max(1, rows.length + 1)}"/>`
       : '';
 
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -5675,19 +5675,25 @@
   async function fetchPlanRunCounts(plans, signal, onProgress) {
     const targetPlanIds = new Set(plans.map(p => String(p.id).trim()).filter(Boolean));
     const counts = new Map();
-    let failedPages = 0;
+    const seenOrderUuids = new Set();
+    let failedCount = 0;
 
-    const tallyRecords = records => {
+    const tallyRecords = (records, onlyPlanId = '') => {
       for (const rec of records) {
         if (!rec || rec.planId == null) continue;
         const pid = String(rec.planId).trim();
-        if (pid && targetPlanIds.has(pid)) {
-          counts.set(pid, (counts.get(pid) || 0) + 1);
+        if (!pid) continue;
+        if (onlyPlanId ? pid !== onlyPlanId : !targetPlanIds.has(pid)) continue;
+        const orderUuid = rec.exeOrderUuid != null ? String(rec.exeOrderUuid).trim() : '';
+        if (orderUuid) {
+          if (seenOrderUuids.has(orderUuid)) continue;
+          seenOrderUuids.add(orderUuid);
         }
+        counts.set(pid, (counts.get(pid) || 0) + 1);
       }
     };
 
-    // 小范围（<=5 条计划）直接按 jobName 精准过滤并仅统计本计划 planId，避免全量翻页及子串名重复累计
+    // 小范围（<=5 条计划且均有真实计划名）按 jobName 精准过滤并仅统计本计划 planId，避免全量翻页及子串名重复累计
     if (plans.length <= 5 && plans.every(p => p.jobName)) {
       let done = 0;
       await runWithConcurrency(plans, TM_EXE_CONCURRENCY, async plan => {
@@ -5699,25 +5705,23 @@
             jobName: plan.jobName,
             industryProducts: '1'
           }, { pageSize: TM_EXE_PAGE_SIZE, signal });
-          let n = 0;
-          for (const rec of records) {
-            if (rec && rec.planId != null && String(rec.planId).trim() === pid) n++;
-          }
-          counts.set(pid, n);
+          if (!counts.has(pid)) counts.set(pid, 0);
+          tallyRecords(records, pid);
         } catch (err) {
           if (signal?.aborted) return;
-          failedPages++;
+          failedCount++;
           console.warn(LOG_TAG, `[在用连接器导出] 计划运行记录拉取失败 jobName=${plan.jobName}:`, err);
         }
         done++;
-        onProgress?.(done, plans.length, counts.size);
+        onProgress?.({ done, total: plans.length, unit: '计划' });
       }, signal);
-      return { counts, failedPages };
+      return { counts, failedCount, failedUnit: '计划' };
     }
 
     const fetchExePage = async pageNo => {
+      let lastErr = 'empty bizData';
       for (let attempt = 0; attempt < 2; attempt++) {
-        if (signal?.aborted) return null;
+        if (signal?.aborted) return { biz: null, err: 'aborted' };
         try {
           const res = await portalPost('/exeOrder/record/new', {
             pageNo,
@@ -5725,34 +5729,39 @@
             dateQuery: '0',
             industryProducts: '1'
           }, { signal });
-          if (res && String(res.code) === '10000' && res.bizData) return res.bizData;
+          if (res && String(res.code) === '10000' && res.bizData) return { biz: res.bizData, err: null };
+          lastErr = (res && (res.msg || res.subMsg || `code=${res.code}`)) || 'empty bizData';
         } catch (err) {
-          if (signal?.aborted) return null;
-          if (attempt === 0) await sleep(200);
+          if (signal?.aborted) return { biz: null, err: 'aborted' };
+          lastErr = err?.message || String(err);
         }
+        if (attempt === 0) await sleep(REQUEST_INTERVAL_MS);
       }
-      return null;
+      return { biz: null, err: lastErr };
     };
 
-    const firstBiz = await fetchExePage(1);
+    const firstRes = await fetchExePage(1);
     if (signal?.aborted) throw new Error('已取消导出');
+    const firstBiz = firstRes.biz;
     if (!firstBiz) {
-      failedPages++;
-      console.warn(LOG_TAG, '[在用连接器导出] 全量执行记录第 1 页拉取失败');
-      return { counts, failedPages };
+      failedCount++;
+      console.warn(LOG_TAG, '[在用连接器导出] 全量执行记录第 1 页拉取失败:', firstRes.err);
+      return { counts, failedCount, failedUnit: '页' };
     }
     tallyRecords(Array.isArray(firstBiz.records) ? firstBiz.records : []);
 
     let totalPages = parseInt(firstBiz.pages, 10);
     if (!Number.isFinite(totalPages) || totalPages < 1) {
       const totalNum = parseInt(firstBiz.total, 10);
+      const actualSize = parseInt(firstBiz.size, 10);
+      const effectivePageSize = Number.isFinite(actualSize) && actualSize > 0 ? actualSize : TM_EXE_PAGE_SIZE;
       totalPages = Number.isFinite(totalNum) && totalNum > 0
-        ? Math.max(1, Math.ceil(totalNum / TM_EXE_PAGE_SIZE))
+        ? Math.max(1, Math.ceil(totalNum / effectivePageSize))
         : 1;
     }
 
     let donePages = 1;
-    onProgress?.(donePages, totalPages, firstBiz.total || '');
+    onProgress?.({ done: donePages, total: totalPages, unit: '页', totalRecords: firstBiz.total || '' });
 
     if (totalPages > 1) {
       const pageNos = [];
@@ -5762,19 +5771,19 @@
 
       await runWithConcurrency(pageNos, TM_EXE_CONCURRENCY, async pageNo => {
         if (signal?.aborted) return;
-        const biz = await fetchExePage(pageNo);
+        const pageRes = await fetchExePage(pageNo);
         if (signal?.aborted) return;
-        if (biz) {
-          tallyRecords(Array.isArray(biz.records) ? biz.records : []);
+        if (pageRes.biz) {
+          tallyRecords(Array.isArray(pageRes.biz.records) ? pageRes.biz.records : []);
         } else {
-          failedPages++;
-          if (failedPages <= 3) console.warn(LOG_TAG, `[在用连接器导出] 执行记录分页失败 pageNo=${pageNo}`);
+          failedCount++;
+          if (failedCount <= 3) console.warn(LOG_TAG, `[在用连接器导出] 执行记录分页失败 pageNo=${pageNo}:`, pageRes.err);
         }
         donePages++;
         const now = Date.now();
         if (donePages === totalPages || now - lastUiAt >= TM_PROGRESS_UI_MIN_MS) {
           lastUiAt = now;
-          onProgress?.(donePages, totalPages, firstBiz.total || '');
+          onProgress?.({ done: donePages, total: totalPages, unit: '页', totalRecords: firstBiz.total || '' });
         }
         if (donePages === totalPages || now - lastLogAt >= TM_PROGRESS_LOG_MIN_MS) {
           lastLogAt = now;
@@ -5783,7 +5792,7 @@
       }, signal);
     }
 
-    return { counts, failedPages };
+    return { counts, failedCount, failedUnit: '页' };
   }
 
   async function executeConnectorExport({ scope, settings, signal, onProgress }) {
@@ -5791,9 +5800,9 @@
     const selectedColSet = new Set(['connectorName', ...(settings.cols || [])]);
     const activeCols = TM_COLUMNS.filter(c => selectedColSet.has(c.key));
     const includeOverview = Boolean(settings.overview);
-    const needsStores = selectedColSet.has('storeNames');
+    const needsStores = activeCols.some(c => c.needsStores);
     const needsTables = includeOverview || activeCols.some(c => c.needsTables);
-    const needsRunCount = selectedColSet.has('runCount');
+    const needsRunCount = activeCols.some(c => c.needsRunCount);
 
     console.log(LOG_TAG, '[在用连接器导出] 开始', {
       scope: {
@@ -5821,9 +5830,9 @@
     ]);
     if (signal?.aborted) throw new Error('已取消导出');
 
-    const userBiz = userRes?.code === '10000' ? userRes.bizData : null;
+    const userBiz = String(userRes?.code) === '10000' ? userRes.bizData : null;
     const tenantName = (userBiz?.tenantName && String(userBiz.tenantName).trim()) || parseTenantFromTitle();
-    const { channelMap, platformMap } = buildChannelPlatformMaps(dictRes?.code === '10000' ? dictRes.bizData : null);
+    const { channelMap, platformMap } = buildChannelPlatformMaps(String(dictRes?.code) === '10000' ? dictRes.bizData : null);
 
     // 1. 确定要扫描的计划列表
     const jobTypes = [scope.baseJobType];
@@ -5863,7 +5872,7 @@
 
     if (scope.selectedOnly) {
       for (const pid of checkedSet) {
-        if (!planMap.has(pid)) planMap.set(pid, { id: pid, jobName: `计划_${pid}` });
+        if (!planMap.has(pid)) planMap.set(pid, { id: pid, jobName: '' });
       }
     }
 
@@ -5916,6 +5925,7 @@
       let detail = null;
       let lastErr = null;
       for (let attempt = 0; attempt < 2; attempt++) {
+        if (signal?.aborted) return;
         try {
           const res = await portalPost('/job/detail', { id: pid }, { signal, withMenuCode: true });
           if (res && String(res.code) === '10000' && res.bizData) {
@@ -5943,15 +5953,22 @@
     // 4. 可选拉取全部历史执行记录统计每个计划累计运行次数（不管状态）
     let planRunCounts = new Map();
     let exeFailedPages = 0;
+    let exeFailedUnit = '页';
     if (needsRunCount) {
       onProgress(62, '正在拉取全部历史执行记录…', '统计各计划累计运行次数（含全部状态）');
-      const runRes = await fetchPlanRunCounts(plans, signal, (donePages, totalPages, totalHint) => {
-        const pct = 62 + Math.round((donePages / Math.max(1, totalPages)) * 24);
-        const hintText = totalHint ? ` · 历史总记录 ${totalHint} 条` : '';
-        onProgress(pct, `正在统计累计运行次数 (${donePages}/${totalPages} 页)…`, `并发 ${TM_EXE_CONCURRENCY}${hintText}`);
+      const runCountPlans = plans.map((p, i) => ({
+        id: p.id,
+        jobName: (detailResults[i]?.jobName || p.jobName || '').trim()
+      }));
+      const runRes = await fetchPlanRunCounts(runCountPlans, signal, ({ done, total, unit, totalRecords }) => {
+        const pct = 62 + Math.round((done / Math.max(1, total)) * 24);
+        const unitLabel = unit === '计划' ? ' 个计划' : ' 页';
+        const hintText = totalRecords ? ` · 历史总记录 ${totalRecords} 条` : '';
+        onProgress(pct, `正在统计累计运行次数 (${done}/${total}${unitLabel})…`, `并发 ${TM_EXE_CONCURRENCY}${hintText}`);
       });
       planRunCounts = runRes.counts;
-      exeFailedPages = runRes.failedPages;
+      exeFailedPages = runRes.failedCount;
+      exeFailedUnit = runRes.failedUnit;
     }
 
     if (signal?.aborted) throw new Error('已取消导出');
@@ -6237,7 +6254,9 @@
       overviewRows.push(['数据中心已配置连接器数', (fmRes?.records || []).length]);
       overviewRows.push(['数据中心闲置连接器数', idleCount]);
       if (failedPlans > 0) overviewRows.push(['明细拉取失败计划数', failedPlans]);
-      if (exeFailedPages > 0) overviewRows.push(['运行记录分页失败数', exeFailedPages]);
+      if (exeFailedPages > 0) {
+        overviewRows.push([exeFailedUnit === '计划' ? '运行记录拉取失败计划数' : '运行记录分页失败数', exeFailedPages]);
+      }
 
       overviewRows.push([]);
       pushHeader(['平台类型', '平台名称', '在用连接器数(不含登录)', '关联计划数(去重)', '关联店铺数(去重)']);
@@ -6310,7 +6329,7 @@
       + ` · 店铺 ${totalDistinctStoreKeys.size} 家`
       + (includeOverview ? ` · 闲置 ${idleCount} 个` : '')
       + (failedPlans ? ` · 明细失败 ${failedPlans} 条` : '')
-      + (exeFailedPages ? ` · 记录页失败 ${exeFailedPages} 页` : '')
+      + (exeFailedPages ? ` · ${exeFailedUnit === '计划' ? `运行记录失败 ${exeFailedPages} 个计划` : `记录页失败 ${exeFailedPages} 页`}` : '')
       + `（${(elapsedMs / 1000).toFixed(1)}s）`,
       'ok'
     );
@@ -6441,7 +6460,11 @@
         click: () => {
           closeTaskMgmtModal();
           tmBypassNativeDownload = true;
-          nativeBtn.click();
+          try {
+            nativeBtn.click();
+          } finally {
+            tmBypassNativeDownload = false;
+          }
         }
       }
     });
@@ -6497,12 +6520,14 @@
       };
       const exportSettings = { cols: [...settings.cols], overview: settings.overview };
 
-      tmAbortController = new AbortController();
+      const controller = new AbortController();
+      tmAbortController = controller;
       const startAt = Date.now();
       let lastPct = 0;
       let lastStage = '准备中…';
 
       const renderProgress = (pct, stage, sub, tone = '') => {
+        if (tmAbortController && tmAbortController !== controller) return;
         lastPct = pct;
         lastStage = stage;
         const sec = ((Date.now() - startAt) / 1000).toFixed(1);
@@ -6519,22 +6544,23 @@
       renderProgress(2, '初始化导出任务…', '按已选字段汇总');
 
       clearInterval(tmElapsedTimer);
-      tmElapsedTimer = setInterval(() => {
-        if (!tmRunning) return;
+      const elapsedTimer = setInterval(() => {
+        if (!tmRunning || tmAbortController !== controller) return;
         const sec = ((Date.now() - startAt) / 1000).toFixed(1);
         progressPctEl.textContent = `${lastPct}% · ${sec}s`;
         progressStageEl.textContent = lastStage;
       }, 500);
+      tmElapsedTimer = elapsedTimer;
 
       try {
         await executeConnectorExport({
           scope,
           settings: exportSettings,
-          signal: tmAbortController.signal,
+          signal: controller.signal,
           onProgress: renderProgress
         });
       } catch (err) {
-        const aborted = tmAbortController?.signal?.aborted || err?.name === 'AbortError' || err?.message === '已取消导出';
+        const aborted = controller.signal.aborted || err?.name === 'AbortError' || err?.message === '已取消导出';
         if (aborted) {
           console.warn(LOG_TAG, '[在用连接器导出] 已取消');
           renderProgress(lastPct, '已取消导出', '未生成文件，可调整选项后重试', 'err');
@@ -6543,10 +6569,12 @@
           renderProgress(lastPct, '导出失败', err?.message || '未知错误', 'err');
         }
       } finally {
-        clearInterval(tmElapsedTimer);
-        tmElapsedTimer = null;
-        tmAbortController = null;
-        setControlsBusy(false);
+        clearInterval(elapsedTimer);
+        if (tmElapsedTimer === elapsedTimer) tmElapsedTimer = null;
+        if (tmAbortController === controller) {
+          tmAbortController = null;
+          setControlsBusy(false);
+        }
       }
     };
 
@@ -6598,7 +6626,7 @@
         ]),
         progressBox
       ]),
-      tmEl('div', { className: 'qsb-tm-footer', style: { justifyContent: 'flex-end' } }, [
+      tmEl('div', { className: 'qsb-tm-footer' }, [
         tmEl('div', { className: 'qsb-tm-footer-right' }, [cancelOrCloseBtn])
       ])
     ]);
