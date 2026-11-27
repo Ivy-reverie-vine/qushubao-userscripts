@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         取数宝后台助手
 // @namespace    https://dep.ai-indeed.com/qushubao-userscripts
-// @version      1.6.0
-// @description  任务运行记录店铺筛选、异常外显与「机器人」自定义列 + 计划管理下载「在用连接器导出」与快速统计 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
+// @version      1.6.1
+// @description  任务运行记录店铺筛选、异常外显与「机器人」自定义列 + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
 // @author       青藤
 // @icon         http://dep-cloud-fe-ops.ii-ai.tech/favicon.png
 // @match        https://dep.ai-indeed.com/*
@@ -19,7 +19,7 @@
   // 常量与配置
   // ═══════════════════════════════════════════════════════════════
   const LOG_TAG = '[qushubao-userscripts.user.js]';  // 控制台统一前缀，与脚本文件名一致
-  const VERSION = 'v1.6.0';            // 与头部 @version 保持一致，发版时同步修改
+  const VERSION = 'v1.6.1';            // 与头部 @version 保持一致，发版时同步修改
   const TASK_EXECUTE_ROUTE = /^\/mallQuan\/taskExecuteManagementV2/;  // 任务执行页路由，按此激活对应页面模块
   const TASK_MANAGEMENT_ROUTE = /^\/mallQuan\/taskManagement(?:\/|$)/; // 计划管理页路由
   const DATA_CENTER_ROUTE = /^\/mallQuan\/dataCenter/;                // 数据中心页路由
@@ -872,16 +872,6 @@
         background: #40a9ff;
         border-color: #40a9ff;
         color: #fff;
-      }
-      .qsb-tm-btn--fast {
-        background: #f6ffed;
-        border-color: #b7eb8f;
-        color: #389e0d;
-      }
-      .qsb-tm-btn--fast:hover:not([disabled]) {
-        background: #d9f7be;
-        border-color: #95de64;
-        color: #237804;
       }
       .qsb-tm-btn--danger {
         color: #cf1322;
@@ -5356,8 +5346,10 @@
   // ═══════════════════════════════════════════════════════════════
   // 功能 6：计划管理页（拦截「下载」弹窗选导出方式：普通计划 / 在用连接器 Excel）
   // ═══════════════════════════════════════════════════════════════
-  const TM_SETTINGS_KEY = 'qsb_tm_connector_export_v1';
+  const TM_SETTINGS_KEY = 'qsb_tm_connector_export_v2';
   const TM_DETAIL_CONCURRENCY = 5;
+  const TM_EXE_CONCURRENCY = 4;
+  const TM_EXE_PAGE_SIZE = 1000;
   const TM_PROGRESS_UI_MIN_MS = 250;
   const TM_PROGRESS_LOG_MIN_MS = 3000;
   const TM_DATA_CYCLE_LABELS = { 0: '实时', 1: '日', 2: '周', 3: '月' };
@@ -5369,6 +5361,7 @@
     { key: 'platformName', label: '平台名称', width: 18 },
     { key: 'dataCycles', label: '数据周期', width: 12 },
     { key: 'planCount', label: '关联计划数', width: 12, numeric: true },
+    { key: 'runCount', label: '累计运行次数', width: 14, numeric: true, needsRunCount: true },
     { key: 'storeCount', label: '关联店铺数', width: 12, numeric: true },
     { key: 'tableCount', label: '关联表数', width: 12, numeric: true, needsTables: true },
     { key: 'planNames', label: '关联计划', width: 40 },
@@ -5389,15 +5382,15 @@
     compact: {
       cols: [
         'connectorName', 'platformType', 'platformName',
-        'planCount', 'storeCount', 'tableCount',
+        'planCount', 'runCount', 'storeCount', 'tableCount',
         'planNames', 'storeNames', 'tableNamesCn', 'tableNamesEn'
       ],
       overview: false
     },
-    fast: {
+    counts: {
       cols: [
         'connectorName', 'platformType', 'platformName',
-        'planCount', 'storeCount', 'connectorCode', 'connectorId'
+        'planCount', 'runCount', 'storeCount', 'connectorCode', 'connectorId'
       ],
       overview: false
     }
@@ -5679,16 +5672,130 @@
     return out;
   }
 
-  async function executeConnectorExport({ scope, settings, mode, signal, onProgress }) {
+  async function fetchPlanRunCounts(plans, signal, onProgress) {
+    const targetPlanIds = new Set(plans.map(p => String(p.id).trim()).filter(Boolean));
+    const counts = new Map();
+    let failedPages = 0;
+
+    const tallyRecords = records => {
+      for (const rec of records) {
+        if (!rec || rec.planId == null) continue;
+        const pid = String(rec.planId).trim();
+        if (pid && targetPlanIds.has(pid)) {
+          counts.set(pid, (counts.get(pid) || 0) + 1);
+        }
+      }
+    };
+
+    // 小范围（<=5 条计划）直接按 jobName 精准过滤并仅统计本计划 planId，避免全量翻页及子串名重复累计
+    if (plans.length <= 5 && plans.every(p => p.jobName)) {
+      let done = 0;
+      await runWithConcurrency(plans, TM_EXE_CONCURRENCY, async plan => {
+        if (signal?.aborted) return;
+        const pid = String(plan.id).trim();
+        try {
+          const { records } = await fetchPagedPortalList('/exeOrder/record/new', {
+            dateQuery: '0',
+            jobName: plan.jobName,
+            industryProducts: '1'
+          }, { pageSize: TM_EXE_PAGE_SIZE, signal });
+          let n = 0;
+          for (const rec of records) {
+            if (rec && rec.planId != null && String(rec.planId).trim() === pid) n++;
+          }
+          counts.set(pid, n);
+        } catch (err) {
+          if (signal?.aborted) return;
+          failedPages++;
+          console.warn(LOG_TAG, `[在用连接器导出] 计划运行记录拉取失败 jobName=${plan.jobName}:`, err);
+        }
+        done++;
+        onProgress?.(done, plans.length, counts.size);
+      }, signal);
+      return { counts, failedPages };
+    }
+
+    const fetchExePage = async pageNo => {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (signal?.aborted) return null;
+        try {
+          const res = await portalPost('/exeOrder/record/new', {
+            pageNo,
+            pageSize: TM_EXE_PAGE_SIZE,
+            dateQuery: '0',
+            industryProducts: '1'
+          }, { signal });
+          if (res && String(res.code) === '10000' && res.bizData) return res.bizData;
+        } catch (err) {
+          if (signal?.aborted) return null;
+          if (attempt === 0) await sleep(200);
+        }
+      }
+      return null;
+    };
+
+    const firstBiz = await fetchExePage(1);
+    if (signal?.aborted) throw new Error('已取消导出');
+    if (!firstBiz) {
+      failedPages++;
+      console.warn(LOG_TAG, '[在用连接器导出] 全量执行记录第 1 页拉取失败');
+      return { counts, failedPages };
+    }
+    tallyRecords(Array.isArray(firstBiz.records) ? firstBiz.records : []);
+
+    let totalPages = parseInt(firstBiz.pages, 10);
+    if (!Number.isFinite(totalPages) || totalPages < 1) {
+      const totalNum = parseInt(firstBiz.total, 10);
+      totalPages = Number.isFinite(totalNum) && totalNum > 0
+        ? Math.max(1, Math.ceil(totalNum / TM_EXE_PAGE_SIZE))
+        : 1;
+    }
+
+    let donePages = 1;
+    onProgress?.(donePages, totalPages, firstBiz.total || '');
+
+    if (totalPages > 1) {
+      const pageNos = [];
+      for (let p = 2; p <= totalPages; p++) pageNos.push(p);
+      let lastUiAt = 0;
+      let lastLogAt = Date.now();
+
+      await runWithConcurrency(pageNos, TM_EXE_CONCURRENCY, async pageNo => {
+        if (signal?.aborted) return;
+        const biz = await fetchExePage(pageNo);
+        if (signal?.aborted) return;
+        if (biz) {
+          tallyRecords(Array.isArray(biz.records) ? biz.records : []);
+        } else {
+          failedPages++;
+          if (failedPages <= 3) console.warn(LOG_TAG, `[在用连接器导出] 执行记录分页失败 pageNo=${pageNo}`);
+        }
+        donePages++;
+        const now = Date.now();
+        if (donePages === totalPages || now - lastUiAt >= TM_PROGRESS_UI_MIN_MS) {
+          lastUiAt = now;
+          onProgress?.(donePages, totalPages, firstBiz.total || '');
+        }
+        if (donePages === totalPages || now - lastLogAt >= TM_PROGRESS_LOG_MIN_MS) {
+          lastLogAt = now;
+          console.log(LOG_TAG, `[在用连接器导出] 运行记录进度 ${donePages}/${totalPages} 页`);
+        }
+      }, signal);
+    }
+
+    return { counts, failedPages };
+  }
+
+  async function executeConnectorExport({ scope, settings, signal, onProgress }) {
     const startedAt = Date.now();
     const selectedColSet = new Set(['connectorName', ...(settings.cols || [])]);
     const activeCols = TM_COLUMNS.filter(c => selectedColSet.has(c.key));
     const includeOverview = Boolean(settings.overview);
     const needsStores = selectedColSet.has('storeNames');
     const needsTables = includeOverview || activeCols.some(c => c.needsTables);
+    const needsRunCount = selectedColSet.has('runCount');
 
     console.log(LOG_TAG, '[在用连接器导出] 开始', {
-      mode,
       scope: {
         baseJobType: scope.baseJobType,
         includeDisabled: scope.includeDisabled,
@@ -5699,7 +5806,8 @@
       cols: activeCols.map(c => c.label),
       includeOverview,
       needsStores,
-      needsTables
+      needsTables,
+      needsRunCount
     });
 
     onProgress(5, '正在获取租户与平台字典…', '读取当前登录租户信息');
@@ -5787,7 +5895,7 @@
       const now = Date.now();
       if (!force && now - lastUiAt < TM_PROGRESS_UI_MIN_MS) return;
       lastUiAt = now;
-      const pct = 15 + Math.round((doneCount / plans.length) * 65);
+      const pct = 15 + Math.round((doneCount / plans.length) * (needsRunCount ? 45 : 65));
       onProgress(
         pct,
         `正在解析计划明细 ${doneCount} / ${plans.length}…`,
@@ -5832,7 +5940,23 @@
 
     if (signal?.aborted) throw new Error('已取消导出');
 
-    onProgress(84, '正在等待表与店铺映射完成…', '整理连接器聚合关系');
+    // 4. 可选拉取全部历史执行记录统计每个计划累计运行次数（不管状态）
+    let planRunCounts = new Map();
+    let exeFailedPages = 0;
+    if (needsRunCount) {
+      onProgress(62, '正在拉取全部历史执行记录…', '统计各计划累计运行次数（含全部状态）');
+      const runRes = await fetchPlanRunCounts(plans, signal, (donePages, totalPages, totalHint) => {
+        const pct = 62 + Math.round((donePages / Math.max(1, totalPages)) * 24);
+        const hintText = totalHint ? ` · 历史总记录 ${totalHint} 条` : '';
+        onProgress(pct, `正在统计累计运行次数 (${donePages}/${totalPages} 页)…`, `并发 ${TM_EXE_CONCURRENCY}${hintText}`);
+      });
+      planRunCounts = runRes.counts;
+      exeFailedPages = runRes.failedPages;
+    }
+
+    if (signal?.aborted) throw new Error('已取消导出');
+
+    onProgress(88, '正在等待表与店铺映射完成…', '整理连接器聚合关系');
     const [storeRes, fmRes] = await Promise.all([storePromise, fmPromise]);
     if (signal?.aborted) throw new Error('已取消导出');
 
@@ -6004,12 +6128,15 @@
     onProgress(95, '正在生成 Excel 工作簿…', `共 ${entries.length} 个在用连接器`);
 
     const getStoreCount = entry => (entry.storeIds.size ? entry.storeIds.size : entry.fallbackStoreNames.size);
+    const getRunCount = entry => Array.from(entry.planIds).reduce((sum, pid) => sum + (planRunCounts.get(pid) || 0), 0);
+    const totalPlanRunCount = Array.from(totalDistinctPlans).reduce((sum, pid) => sum + (planRunCounts.get(pid) || 0), 0);
     const colGetters = {
       connectorName: e => e.connectorName,
       platformType: e => e.platformType,
       platformName: e => e.platformName,
       dataCycles: e => Array.from(e.cycles).join(', '),
       planCount: e => e.planIds.size,
+      runCount: e => getRunCount(e),
       storeCount: e => getStoreCount(e),
       tableCount: e => e.tables.length,
       planNames: e => Array.from(e.planNames).join(', '),
@@ -6102,6 +6229,7 @@
       overviewRows.push(['租户授权用量（已用/上限）', authUsageText]);
       overviewRows.push(['扫描计划总数', plans.length]);
       overviewRows.push(['关联计划数（含连接器）', totalDistinctPlans.size]);
+      if (needsRunCount) overviewRows.push(['关联计划累计运行总次数（全历史）', totalPlanRunCount]);
       overviewRows.push(['在用连接器数（计入额度，不含登录）', billableEntries.length]);
       overviewRows.push(['赠送登录连接器数（不计额度）', loginEntries.length]);
       overviewRows.push(['在用连接器合计（含登录）', entries.length]);
@@ -6109,6 +6237,7 @@
       overviewRows.push(['数据中心已配置连接器数', (fmRes?.records || []).length]);
       overviewRows.push(['数据中心闲置连接器数', idleCount]);
       if (failedPlans > 0) overviewRows.push(['明细拉取失败计划数', failedPlans]);
+      if (exeFailedPages > 0) overviewRows.push(['运行记录分页失败数', exeFailedPages]);
 
       overviewRows.push([]);
       pushHeader(['平台类型', '平台名称', '在用连接器数(不含登录)', '关联计划数(去重)', '关联店铺数(去重)']);
@@ -6163,9 +6292,11 @@
       loginConnectors: loginEntries.length,
       totalConnectors: entries.length,
       plans: totalDistinctPlans.size,
+      totalPlanRunCount: needsRunCount ? totalPlanRunCount : null,
       stores: totalDistinctStoreKeys.size,
       idleCount,
       failedPlans,
+      exeFailedPages,
       elapsedMs
     };
     console.log(LOG_TAG, '[在用连接器导出] 完成', summary);
@@ -6174,9 +6305,12 @@
       '导出完成',
       `在用连接器 ${billableEntries.length} 个`
       + (loginEntries.length ? `（另含登录 ${loginEntries.length} 个）` : '')
-      + ` · 计划 ${totalDistinctPlans.size} 条 · 店铺 ${totalDistinctStoreKeys.size} 家`
+      + ` · 计划 ${totalDistinctPlans.size} 条`
+      + (needsRunCount ? ` · 累计运行 ${totalPlanRunCount} 次` : '')
+      + ` · 店铺 ${totalDistinctStoreKeys.size} 家`
       + (includeOverview ? ` · 闲置 ${idleCount} 个` : '')
-      + (failedPlans ? ` · 失败 ${failedPlans} 条` : '')
+      + (failedPlans ? ` · 明细失败 ${failedPlans} 条` : '')
+      + (exeFailedPages ? ` · 记录页失败 ${exeFailedPages} 页` : '')
       + `（${(elapsedMs / 1000).toFixed(1)}s）`,
       'ok'
     );
@@ -6284,7 +6418,7 @@
         tmEl('label', { className: 'qsb-tm-check' }, [cbOverview, '生成「概览与闲置连接器」第 2 个 Sheet']),
         tmEl('div', {
           className: 'qsb-tm-hint',
-          text: '说明：计划列表不返回连接器名，拉取计划明细（job/detail）为必需耗时；取消勾选「关联店铺」可跳过店铺全量接口，取消勾选表名与概览 Sheet 可跳过数据中心表接口。'
+          text: '说明：计划列表不返回连接器名，拉取计划明细（job/detail）为必需耗时；取消勾选「累计运行次数」可跳过全量历史运行记录拉取，取消勾选「关联店铺」可跳过店铺全量接口，取消勾选表名与概览 Sheet 可跳过数据中心表接口。'
         })
       ])
     ]);
@@ -6316,14 +6450,7 @@
       type: 'button',
       className: 'qsb-tm-btn qsb-tm-btn--primary',
       text: '在用连接器导出',
-      on: { click: () => startExport('full') }
-    });
-
-    const fastExportBtn = tmEl('button', {
-      type: 'button',
-      className: 'qsb-tm-btn qsb-tm-btn--fast',
-      text: '⚡ 快速导出使用次数',
-      on: { click: () => startExport('fast') }
+      on: { click: () => startExport() }
     });
 
     const cancelOrCloseBtn = tmEl('button', {
@@ -6347,7 +6474,6 @@
       tmRunning = busy;
       nativeExportBtn.disabled = busy;
       connectorExportBtn.disabled = busy;
-      fastExportBtn.disabled = busy;
       cbIncludeDisabled.disabled = busy;
       cbIncludeOther.disabled = busy;
       cbSelectedOnly.disabled = busy || checkedIds.length === 0;
@@ -6360,7 +6486,7 @@
       }
     };
 
-    const startExport = async mode => {
+    const startExport = async () => {
       if (tmRunning) return;
       const scope = {
         baseJobType,
@@ -6369,9 +6495,7 @@
         selectedOnly: cbSelectedOnly.checked,
         checkedIds
       };
-      const exportSettings = mode === 'fast'
-        ? { cols: [...TM_PRESETS.fast.cols], overview: false }
-        : { cols: [...settings.cols], overview: settings.overview };
+      const exportSettings = { cols: [...settings.cols], overview: settings.overview };
 
       tmAbortController = new AbortController();
       const startAt = Date.now();
@@ -6392,7 +6516,7 @@
 
       progressBox.style.display = 'block';
       setControlsBusy(true);
-      renderProgress(2, '初始化导出任务…', mode === 'fast' ? '快速模式：跳过店铺与表名接口' : '按已选字段汇总');
+      renderProgress(2, '初始化导出任务…', '按已选字段汇总');
 
       clearInterval(tmElapsedTimer);
       tmElapsedTimer = setInterval(() => {
@@ -6406,7 +6530,6 @@
         await executeConnectorExport({
           scope,
           settings: exportSettings,
-          mode,
           signal: tmAbortController.signal,
           onProgress: renderProgress
         });
@@ -6453,7 +6576,7 @@
           ]),
           tmEl('div', {
             className: 'qsb-tm-card-desc',
-            text: '统计在用连接器关联计划、去重店铺、中英文表名、机器人、参数摘要及闲置清单。'
+            text: '统计在用连接器关联计划、累计运行次数、去重店铺、中英文表名、机器人、参数摘要及闲置清单。'
           }),
           tmEl('div', { className: 'qsb-tm-options' }, [
             tmEl('label', { className: 'qsb-tm-check' }, [cbIncludeDisabled, '包含已停用计划']),
@@ -6468,15 +6591,14 @@
             tmEl('div', { className: 'qsb-tm-presets' }, [
               tmEl('button', { type: 'button', className: 'qsb-tm-link-btn', text: '完整', on: { click: () => applyPreset('full') } }),
               tmEl('button', { type: 'button', className: 'qsb-tm-link-btn', text: '精简', on: { click: () => applyPreset('compact') } }),
-              tmEl('button', { type: 'button', className: 'qsb-tm-link-btn', text: '仅次数', on: { click: () => applyPreset('fast') } })
+              tmEl('button', { type: 'button', className: 'qsb-tm-link-btn', text: '仅次数', on: { click: () => applyPreset('counts') } })
             ])
           ]),
           settingsPanel
         ]),
         progressBox
       ]),
-      tmEl('div', { className: 'qsb-tm-footer' }, [
-        fastExportBtn,
+      tmEl('div', { className: 'qsb-tm-footer', style: { justifyContent: 'flex-end' } }, [
         tmEl('div', { className: 'qsb-tm-footer-right' }, [cancelOrCloseBtn])
       ])
     ]);

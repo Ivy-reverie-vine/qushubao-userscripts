@@ -2769,6 +2769,34 @@ test('计划管理：在用连接器导出完整 Excel（表名切换回退、co
           }
         };
       }
+      if (url.includes('/exeOrder/record/new')) {
+        // 模拟 2 页全历史运行记录，包含不同状态(1/2/3/5)，且含不在计划里的历史记录
+        if (body.pageNo === 1) {
+          return {
+            code: '10000',
+            bizData: {
+              pages: '2',
+              total: '5',
+              records: [
+                { planId: '2100000000000000001', rpaStatus: 5 },
+                { planId: '2100000000000000001', rpaStatus: 3 },
+                { planId: '2100000000000000002', rpaStatus: 2 }
+              ]
+            }
+          };
+        }
+        return {
+          code: '10000',
+          bizData: {
+            pages: '2',
+            total: '5',
+            records: [
+              { planId: '2100000000000000001', rpaStatus: 1 },
+              { planId: '9999999999999999999', rpaStatus: 5 }
+            ]
+          }
+        };
+      }
       return null;
     }
   });
@@ -2801,17 +2829,24 @@ test('计划管理：在用连接器导出完整 Excel（表名切换回退、co
   assert.ok(!sheet1.includes('商品排行月表'), '有启用表时不应包含停用表');
   assert.ok(sheet1.includes('兜底中文表A\n兜底中文表B'), '不在 file_mapper 的连接器应通过 connector/info 兜底');
 
-  // 校验第 2 Sheet 包含授权用量、排除登录连接器的计费统计与闲置连接器
+  // 校验累计运行次数（不管状态：计划1=3次, 计划2=1次；同平台按名称排序：京准通-登录(1次) -> 拼多多-兜底(3次) -> 生意参谋(4次)）
+  assert.ok(sheet1.includes('累计运行次数'));
+  assert.ok(sheet1.includes('<c r="F2" s="5"><v>1</v></c>'), '京准通-登录(子账号)累计运行应为1次');
+  assert.ok(sheet1.includes('<c r="F3" s="5"><v>3</v></c>'), '拼多多-兜底连接器累计运行应为3次');
+  assert.ok(sheet1.includes('<c r="F4" s="5"><v>4</v></c>'), '生意参谋-商品排行累计运行应为3+1=4次');
+
+  // 校验第 2 Sheet 包含授权用量、全历史运行总次数、排除登录连接器的计费统计与闲置连接器
   assert.ok(sheet2.includes('56 / 122'));
-  assert.ok(sheet2.includes('在用连接器数（计入额度，不含登录）</t></is></c><c r="B8" s="5"><v>2</v>'), '计入额度在用连接器应排除登录连接器');
-  assert.ok(sheet2.includes('赠送登录连接器数（不计额度）</t></is></c><c r="B9" s="5"><v>1</v>'), '赠送登录连接器应单独计数');
-  assert.ok(sheet2.includes('在用连接器合计（含登录）</t></is></c><c r="B10" s="5"><v>3</v>'));
+  assert.ok(sheet2.includes('关联计划累计运行总次数（全历史）</t></is></c><c r="B8" s="5"><v>4</v>'), '关联计划去重总运行次数应为 3+1=4');
+  assert.ok(sheet2.includes('在用连接器数（计入额度，不含登录）</t></is></c><c r="B9" s="5"><v>2</v>'), '计入额度在用连接器应排除登录连接器');
+  assert.ok(sheet2.includes('赠送登录连接器数（不计额度）</t></is></c><c r="B10" s="5"><v>1</v>'), '赠送登录连接器应单独计数');
+  assert.ok(sheet2.includes('在用连接器合计（含登录）</t></is></c><c r="B11" s="5"><v>3</v>'));
   assert.ok(sheet2.includes('闲置连接器Z'));
   assert.ok(sheet2.includes('闲置登录连接器L'), '未使用的登录连接器也应列入闲置清单');
   assert.ok(sheet2.includes('idle_tbl_fallback'), '闲置连接器全停用时应兜底展示其表');
 });
 
-test('计划管理：快速导出使用次数与字段设置跳过店铺及表接口以提速', async () => {
+test('计划管理：「仅次数」预设跳过店铺及表接口且仅勾选小范围时按任务名查累计运行次数，取消勾选则跳过运行记录接口', async () => {
   const { doc, downloadBtn } = makeTaskManagementDom({
     activeTabText: '日常计划',
     rows: [{ id: '2100000000000000001', checked: true }]
@@ -2819,7 +2854,7 @@ test('计划管理：快速导出使用次数与字段设置跳过店铺及表�
   const env = createEnv({
     pathname: '/mallQuan/taskManagement',
     customDocument: doc,
-    onFetch: url => {
+    onFetch: (url, body) => {
       if (url.includes('/get-user-info')) return { code: '10000', bizData: { tenantName: '测试租户' } };
       if (url.includes('/sys/dict')) return { code: '10000', bizData: [] };
       if (url.includes('/schedule/page')) {
@@ -2844,6 +2879,19 @@ test('计划管理：快速导出使用次数与字段设置跳过店铺及表�
           }
         };
       }
+      if (url.includes('/exeOrder/record/new')) {
+        return {
+          code: '10000',
+          bizData: {
+            pages: '1', total: '2',
+            records: [
+              { planId: '2100000000000000001', rpaStatus: 5 },
+              { planId: '2100000000000000001', rpaStatus: 3 },
+              { planId: 'other-plan', rpaStatus: 5 }
+            ]
+          }
+        };
+      }
       return null;
     }
   });
@@ -2851,31 +2899,120 @@ test('计划管理：快速导出使用次数与字段设置跳过店铺及表�
 
   downloadBtn.click();
   const mask = doc.querySelector('.qsb-tm-mask');
+  assert.equal(
+    Array.from(mask.querySelectorAll('button')).find(b => b.textContent.includes('快速导出使用次数')),
+    undefined,
+    '不应再渲染旧的「快速导出使用次数」按钮'
+  );
 
-  // 勾选「仅当前列表已勾选计划」
+  // 勾选「仅当前列表已勾选计划」，并切换到「仅次数」预设
   const checkLabels = Array.from(mask.querySelectorAll('.qsb-tm-check'));
-  const selectedLabel = checkLabels.find(l => l.textContent.includes('仅当前列表已勾选计划'));
-  const selectedCb = selectedLabel.querySelector('input');
+  const selectedCb = checkLabels.find(l => l.textContent.includes('仅当前列表已勾选计划')).querySelector('input');
   assert.equal(selectedCb.disabled, false);
   selectedCb.checked = true;
 
-  // 点击「⚡ 快速导出使用次数」
-  const fastBtn = Array.from(mask.querySelectorAll('button')).find(b => b.textContent.includes('快速导出使用次数'));
-  fastBtn.click();
+  const countsPresetBtn = Array.from(mask.querySelectorAll('button')).find(b => b.textContent === '仅次数');
+  countsPresetBtn.click();
+
+  const exportBtn = Array.from(mask.querySelectorAll('button')).find(b => b.textContent === '在用连接器导出');
+  exportBtn.click();
   await env.flushAsync();
 
   assert.equal(doc.downloads.length, 1);
-  const storeCalls = env.fetchCalls.filter(c => c.url.includes('/store-account/page'));
-  const fmCalls = env.fetchCalls.filter(c => c.url.includes('/file_mapper/list'));
-  const infoCalls = env.fetchCalls.filter(c => c.url.includes('/connector/info'));
-  assert.equal(storeCalls.length, 0, '快速导出应跳过 store-account/page');
-  assert.equal(fmCalls.length, 0, '快速导出应跳过 file_mapper/list');
-  assert.equal(infoCalls.length, 0, '快速导出应跳过 connector/info');
+  assert.equal(env.fetchCalls.filter(c => c.url.includes('/store-account/page')).length, 0, '仅次数预设应跳过 store-account/page');
+  assert.equal(env.fetchCalls.filter(c => c.url.includes('/file_mapper/list')).length, 0, '仅次数预设应跳过 file_mapper/list');
+  assert.equal(env.fetchCalls.filter(c => c.url.includes('/connector/info')).length, 0, '仅次数预设应跳过 connector/info');
+  const exeCalls = env.fetchCalls.filter(c => c.url.includes('/exeOrder/record/new'));
+  assert.equal(exeCalls.length, 1, '小范围勾选应按 jobName 查询运行记录');
+  assert.equal(exeCalls[0].body.jobName, '勾选计划1');
+  assert.equal(exeCalls[0].body.dateQuery, '0');
 
   const blob = env.blobRegistry.get(doc.downloads[0].href);
   const zipFiles = unzipStoreFiles(blob.parts[0]);
   assert.ok(zipFiles['xl/worksheets/sheet1.xml'].includes('拼多多-快速测试'));
-  assert.equal(zipFiles['xl/worksheets/sheet2.xml'], undefined, '快速导出不生成概览 Sheet');
+  assert.ok(zipFiles['xl/worksheets/sheet1.xml'].includes('<c r="E2" s="5"><v>2</v></c>'), '累计运行次数应为2次');
+  assert.equal(zipFiles['xl/worksheets/sheet2.xml'], undefined, '仅次数预设不生成概览 Sheet');
+
+  // 取消勾选「累计运行次数」后导出，应跳过 exeOrder/record/new
+  const runCountCb = checkLabels.find(l => l.textContent === '累计运行次数').querySelector('input');
+  runCountCb.checked = false;
+  runCountCb.dispatchEvent({ type: 'change' });
+  exportBtn.click();
+  await env.flushAsync();
+  assert.equal(env.fetchCalls.filter(c => c.url.includes('/exeOrder/record/new')).length, 1, '取消勾选累计运行次数应跳过运行记录接口');
+});
+
+test('计划管理：计划数>5时并发全量分页拉取 exeOrder/record/new（dateQuery=0）统计累计运行次数', async () => {
+  const { doc, downloadBtn } = makeTaskManagementDom();
+  const planList = Array.from({ length: 6 }, (_, i) => ({
+    id: `210000000000000010${i}`,
+    jobName: `批量计划_${i}`,
+    planStatus: true
+  }));
+  const env = createEnv({
+    pathname: '/mallQuan/taskManagement',
+    customDocument: doc,
+    onFetch: (url, body) => {
+      if (url.includes('/get-user-info')) return { code: '10000', bizData: { tenantName: '测试租户' } };
+      if (url.includes('/sys/dict')) return { code: '10000', bizData: [] };
+      if (url.includes('/schedule/page')) {
+        return { code: '10000', bizData: { pages: '1', total: '6', records: planList } };
+      }
+      if (url.includes('/job/detail')) {
+        return {
+          code: '10000',
+          bizData: {
+            id: body.id,
+            jobName: `批量计划_${body.id.slice(-1)}`,
+            connectorList: [{ connectorId: '4100000000000000100', connectorName: '共享连接器M' }]
+          }
+        };
+      }
+      if (url.includes('/exeOrder/record/new')) {
+        if (body.pageNo === 1) {
+          return {
+            code: '10000',
+            bizData: {
+              pages: '2', total: '4',
+              records: [
+                { planId: '2100000000000000100', rpaStatus: 5 },
+                { planId: '2100000000000000101', rpaStatus: 3 }
+              ]
+            }
+          };
+        }
+        return {
+          code: '10000',
+          bizData: {
+            pages: '2', total: '4',
+            records: [
+              { planId: '2100000000000000102', rpaStatus: 2 },
+              { planId: 'deleted-plan', rpaStatus: 5 }
+            ]
+          }
+        };
+      }
+      return null;
+    }
+  });
+  env.boot();
+
+  downloadBtn.click();
+  const mask = doc.querySelector('.qsb-tm-mask');
+  const countsPresetBtn = Array.from(mask.querySelectorAll('button')).find(b => b.textContent === '仅次数');
+  countsPresetBtn.click();
+  const exportBtn = Array.from(mask.querySelectorAll('button')).find(b => b.textContent === '在用连接器导出');
+  exportBtn.click();
+  await env.flushAsync();
+
+  const exeCalls = env.fetchCalls.filter(c => c.url.includes('/exeOrder/record/new'));
+  assert.equal(exeCalls.length, 2, '应全量拉取2页 exeOrder/record/new');
+  assert.equal(exeCalls[0].body.dateQuery, '0');
+  assert.equal(exeCalls[0].body.jobName, undefined);
+
+  const blob = env.blobRegistry.get(doc.downloads[0].href);
+  const zipFiles = unzipStoreFiles(blob.parts[0]);
+  assert.ok(zipFiles['xl/worksheets/sheet1.xml'].includes('<c r="E2" s="5"><v>3</v></c>'), '共享连接器累计运行次数应为3次（含状态5/3/2，不含已删计划）');
 });
 
 test('计划管理：支持字段设置持久化、自定义列裁剪与中途取消导出', async () => {
@@ -2918,7 +3055,7 @@ test('计划管理：支持字段设置持久化、自定义列裁剪与中途�
 
   const compactBtn = Array.from(mask.querySelectorAll('button')).find(b => b.textContent === '精简');
   compactBtn.click();
-  const saved = JSON.parse(env.localStore.qsb_tm_connector_export_v1);
+  const saved = JSON.parse(env.localStore.qsb_tm_connector_export_v2);
   assert.equal(saved.overview, false);
   assert.ok(!saved.cols.includes('botNames'), '精简预设不应包含关联机器人');
 
