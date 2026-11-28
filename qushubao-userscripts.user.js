@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         取数宝后台助手
 // @namespace    https://dep.ai-indeed.com/qushubao-userscripts
-// @version      1.8.0
+// @version      1.8.1
 // @description  任务运行记录店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 运维系统工单号直达 + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
 // @author       青藤 / 临夏
 // @icon         http://dep-cloud-fe-ops.ii-ai.tech/favicon.png
@@ -29,7 +29,7 @@
   // 常量与配置
   // ═══════════════════════════════════════════════════════════════
   const LOG_TAG = '[qushubao-userscripts.user.js]';  // 控制台统一前缀，与脚本文件名一致
-  const VERSION = 'v1.8.0';            // 与头部 @version 保持一致，发版时同步修改
+  const VERSION = 'v1.8.1';            // 与头部 @version 保持一致，发版时同步修改
   const TASK_EXECUTE_ROUTE = /^\/mallQuan\/taskExecuteManagementV2/;  // 任务执行页路由，按此激活对应页面模块
   const TASK_MANAGEMENT_ROUTE = /^\/mallQuan\/taskManagement(?:\/|$)/; // 计划管理页路由
   const DATA_CENTER_ROUTE = /^\/mallQuan\/dataCenter/;                // 数据中心页路由
@@ -3767,7 +3767,7 @@
     gmDel(OPS_SESSION_KEY);
   }
 
-  /* 账号密码直接登录运维系统：令牌写入 OPS_SESSION_KEY（带 7.5h 过期），密码不落盘 */
+  /* 账号密码直接登录运维系统：令牌写入 OPS_SESSION_KEY（有效性以运维系统为准），密码不落盘 */
   async function opsLogin(account, password) {
     const r = await gmHttpPost('/1.0.0/user/login', { account, password }, null);
     const body = r.body || {};
@@ -3780,8 +3780,7 @@
       userId: d.userId != null ? String(d.userId) : '',
       account: tkClean(d.account || account),
       name: tkClean(d.name || d.account || account),
-      syncedAt: Date.now(),
-      expiresAt: Date.now() + 7.5 * 60 * 60 * 1000
+      syncedAt: Date.now()
     };
     gmSet(OPS_SESSION_KEY, session);
     return session;
@@ -4167,7 +4166,9 @@
   async function ensureOpsSession(forceRefresh = false) {
     if (!forceRefresh) {
       const cached = gmGet(OPS_SESSION_KEY, null);
-      if (cached && cached.token && !(cached.expiresAt && Number(cached.expiresAt) <= Date.now())) return cached;
+      /* 不做本地登录校验：只要桥接/登录写入过 token 就直接复用运维系统登录态，
+         是否失效交给请求 401 后的强制重同步兜底，避免自造过期误杀有效会话 */
+      if (cached && cached.token) return cached;
     } else {
       gmDel(OPS_SESSION_KEY);
     }
@@ -4895,6 +4896,12 @@
 .qsbt-attach-item .size{flex:none;color:#94a0b2;font-size:10px}
 .qsbt-attach-item button{all:unset;flex:none;width:18px;height:18px;border-radius:50%;color:#9aa6b7;text-align:center;line-height:18px;cursor:pointer;font-size:15px}
 .qsbt-attach-item button:hover{background:#fff0ef;color:#c54a46}
+.qsbt-attach-item button.eye svg{width:12px;height:12px;display:block;margin:3px auto}
+.qsbt-attach-item button.eye:hover{background:#edf3ff;color:#2a63e8}
+.qsbt-imgview{position:fixed;inset:0;z-index:2147483646;background:rgba(15,23,42,.72);display:flex;align-items:center;justify-content:center;padding:32px;animation:qsbtFade .18s ease;cursor:zoom-out}
+.qsbt-imgview[hidden]{display:none}
+.qsbt-imgview img{max-width:100%;max-height:calc(100vh - 120px);border-radius:12px;box-shadow:0 24px 64px rgba(0,0,0,.45);background:#fff}
+.qsbt-imgview .cap{position:fixed;top:18px;left:50%;transform:translateX(-50%);max-width:70%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#e8eefb;font-size:12.5px;background:rgba(15,23,42,.6);padding:6px 12px;border-radius:999px}
 .qsbt-combo{position:relative}
 .qsbt-combo-trigger{all:unset;box-sizing:border-box;width:100%;height:38px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px;border:1px solid #dfe6f1;border-radius:9px;background:#fbfcff;color:#2c3b52;font:13px/1 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;cursor:pointer}
 .qsbt-combo-trigger:hover{border-color:#b9c9e8;background:#f8fbff}
@@ -5006,7 +5013,8 @@
     check: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m5 12.5 4.2 4.2L19 7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     spark: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.5c.4 4.6 2.9 7.1 7.5 7.5-4.6.4-7.1 2.9-7.5 7.5-.4-4.6-2.9-7.1-7.5-7.5 4.6-.4 7.1-2.9 7.5-7.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M19 16.5c.1 1.5 1 2.4 2.5 2.5-1.5.1-2.4 1-2.5 2.5-.1-1.5-1-2.4-2.5-2.5 1.5-.1 2.4-1 2.5-2.5Z" fill="currentColor"/></svg>',
     copy: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" stroke="currentColor" stroke-width="1.8"/></svg>',
-    external: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M18 14v3.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 17.5v-9A1.5 1.5 0 0 1 7.5 7H11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>'
+    external: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M18 14v3.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 17.5v-9A1.5 1.5 0 0 1 7.5 7H11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+    eye: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M2.6 12S6.2 5.8 12 5.8 21.4 12 21.4 12 17.8 18.2 12 18.2 2.6 12 2.6 12Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.9" stroke="currentColor" stroke-width="1.8"/></svg>'
   };
 
   let host = null;
@@ -5488,7 +5496,6 @@
   function getAuth() {
     const s = gmGet(OPS_SESSION_KEY, null);
     if (!s || !s.token) return null;
-    if (s.expiresAt && Number(s.expiresAt) <= Date.now()) return null;
     return s;
   }
 
@@ -5505,6 +5512,7 @@
       <div id="qsbt-stage"></div>
       <div class="qsbt-toast" id="qsbt-toast"></div>
       <div class="qsbt-progress" id="qsbt-progress"><span class="mini"></span><span id="qsbt-progress-text"></span></div>
+      <div class="qsbt-imgview" id="qsbt-imgview" data-a="close-imgview" hidden><img alt="附件图片预览"><span class="cap"></span></div>
     `;
     document.documentElement.appendChild(host);
     shadow.addEventListener('click', onClick);
@@ -5635,7 +5643,7 @@
         <button class="qsbt-btn primary" type="submit" ${S.authBusy ? 'disabled' : ''} style="width:100%;margin-top:3px">${S.authBusy ? '<span class="mini" style="width:14px;height:14px;border:2px solid #ffffff66;border-top-color:#fff;border-radius:50%;animation:qsbtSpin .8s linear infinite"></span>正在登录…' : '登录并继续'}</button>
       </form>
       <button type="button" class="qsbt-btn" data-a="sync-ops" ${S.authBusy ? 'disabled' : ''} style="width:100%;margin-top:10px">${S.authBusy ? '正在同步…' : '打开工单系统自动同步登录态'}</button>
-      <div class="privacy">${ICONS.lock}<span>登录令牌仅缓存在本机浏览器约 7 小时；密码不写入脚本、不写入日志。当前页面是 <b>${esc(location.hostname)}</b>。</span></div>
+      <div class="privacy">${ICONS.lock}<span>登录令牌仅缓存在本机浏览器；密码不写入脚本、不写入日志。当前页面是 <b>${esc(location.hostname)}</b>。</span></div>
     </div>`;
   }
 
@@ -5931,6 +5939,23 @@
     });
   }
 
+  function patchIssueTypeDom() {
+    /* 切换问题类型只原位同步受影响区块（类型禁用态、类型相关表单段与负责人候选），
+       避免整树 render 重放进场动画造成闪屏；DOM 不在编辑态时回退整树 render。 */
+    if (!shadow || !S.open || S.step !== 'edit' || !S.form) return false;
+    const sel = shadow.querySelector('#qsbtIssueType');
+    if (sel) sel.disabled = !!S.issueLoading;
+    const hint = shadow.querySelector('#qsbtAssigneeHint');
+    if (hint) hint.textContent = S.issueLoading ? '正在加载…' : '可搜索姓名或部门';
+    const scoped = shadow.querySelector('#qsbtTypeScoped');
+    if (scoped) scoped.innerHTML = renderTypeScoped(S.form);
+    const asgBox = shadow.querySelector('#qsbtAssigneeBox');
+    if (asgBox) asgBox.innerHTML = assigneeCombo(S.form);
+    /* 与整树渲染/patchSelectionDom 行为一致：补丁后收起已展开的组合面板 */
+    shadow.querySelectorAll('.qsbt-combo-panel').forEach(p => { p.hidden = true; });
+    return true;
+  }
+
   function platformSubOptions(mainCode) {
     const root = (S.platformTree || []).find(x => x.code === mainCode);
     return (root && Array.isArray(root.children)) ? root.children : [];
@@ -5951,9 +5976,38 @@
         <div class="qsbt-attach-item">
           <span class="name" title="${esc(a.fileName)}">${esc(a.fileName)}</span>
           <span class="size">${humanFileSize(a.fileSize)}</span>
+          ${a.previewUrl ? `<button type="button" class="eye" data-a="preview-attach" data-index="${i}" aria-label="预览图片">${ICONS.eye}</button>` : ''}
           <button type="button" data-a="remove-attach" data-index="${i}" aria-label="移除附件">×</button>
         </div>`).join('')}</div>` : ''}
     </div>`;
+  }
+
+  function isImageFile(file) {
+    return /^image\//.test(String(file && file.type || '')) ||
+      /\.(png|jpe?g|gif|webp|bmp)$/i.test(String(file && file.name || ''));
+  }
+
+  function revokeAttachmentUrl(a) {
+    if (a && a.previewUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      try { URL.revokeObjectURL(a.previewUrl); } catch (_) { }
+    }
+  }
+
+  function showImageView(a) {
+    if (!shadow) return;
+    const box = shadow.querySelector('#qsbt-imgview');
+    if (!box) return;
+    const img = box.querySelector('img');
+    const cap = box.querySelector('.cap');
+    if (img) img.src = (a && a.previewUrl) || '';
+    if (cap) cap.textContent = (a && a.fileName) || '图片预览';
+    box.hidden = false;
+  }
+
+  function hideImageView() {
+    if (!shadow) return;
+    const box = shadow.querySelector('#qsbt-imgview');
+    if (box) box.hidden = true;
   }
 
   async function uploadAttachmentFiles(fileList) {
@@ -5975,6 +6029,10 @@
     await Promise.all(accepted.map(async file => {
       try {
         const uploaded = await uploadOpsAttachment(file);
+        /* 图片附件尽力生成 blob 本地预览地址，供小眼睛按钮点击放大（随弹窗关闭回收） */
+        if (isImageFile(file)) {
+          try { uploaded.previewUrl = URL.createObjectURL(file); } catch (_) { }
+        }
         S.attachments.push(uploaded);
       } catch (e) {
         failed.push(file.name || '附件');
@@ -6110,12 +6168,8 @@
     });
   }
 
-  function renderForm() {
-    const f = S.form || {};
-    const meta = S.meta || FALLBACK_TICKET_META;
-    const priority = f.priority || 'MEDIUM';
-    const issues = (meta.issueTypes || FALLBACK_TICKET_META.issueTypes);
-    const auth = getAuth();
+  /* 问题类型相关的表单区块（平台信息 / 任务关联信息），供整树渲染与类型切换原位补丁共用 */
+  function renderTypeScoped(f) {
     const ctx = S.context || {};
     const range = runDateRange(ctx);
     const manual = f.issueType === 'CONNECTOR_DEVELOPMENT';
@@ -6133,27 +6187,7 @@
     ).join('');
     const workList = multiCombo('works', '请选择 Work', S.workCatalog, f.workUuids);
     const storeList = multiCombo('stores', '请选择店铺', S.storeCatalog, f.storeIds);
-    return `<form data-form="ticket" autocomplete="off">
-      <div class="qsbt-field">
-        <label class="qsbt-label" for="qsbtTicketTitle">工单标题 <span class="req">*</span></label>
-        <input class="qsbt-input" id="qsbtTicketTitle" name="title" maxlength="120" value="${esc(f.title || '')}" placeholder="请输入便于识别的问题标题">
-        <div class="qsbt-suggestion">${ICONS.spark}<span>默认优先用报错连接器名与报错摘要：</span><button type="button" data-a="use-connector">用连接器名</button><button type="button" data-a="use-error">用报错摘要</button></div>
-      </div>
-      <div class="qsbt-grid">
-        <div class="qsbt-field">
-          <label class="qsbt-label" for="qsbtIssueType">问题类型 <span class="req">*</span></label>
-          <select class="qsbt-select" id="qsbtIssueType" ${S.issueLoading ? 'disabled' : ''}>${issues.map(it =>
-            `<option value="${esc(it.value)}" ${it.value === f.issueType ? 'selected' : ''}>${esc(it.label)}</option>`
-          ).join('')}</select>
-        </div>
-        <div class="qsbt-field">
-          <label class="qsbt-label">优先级</label>
-          <div class="qsbt-ps-mount"></div>
-          <input type="hidden" id="qsbtPriority" value="${esc(priority)}">
-        </div>
-      </div>
-
-      ${manual ? `
+    return manual ? `
       <div class="qsbt-section-title">平台信息</div>
       <div class="qsbt-grid">
         <div class="qsbt-field">
@@ -6226,7 +6260,36 @@
             </div>
           </div>
         </div>
-      </div>`}
+      </div>`;
+  }
+
+  function renderForm() {
+    const f = S.form || {};
+    const meta = S.meta || FALLBACK_TICKET_META;
+    const priority = f.priority || 'MEDIUM';
+    const issues = (meta.issueTypes || FALLBACK_TICKET_META.issueTypes);
+    const auth = getAuth();
+    return `<form data-form="ticket" autocomplete="off">
+      <div class="qsbt-field">
+        <label class="qsbt-label" for="qsbtTicketTitle">工单标题 <span class="req">*</span></label>
+        <input class="qsbt-input" id="qsbtTicketTitle" name="title" maxlength="120" value="${esc(f.title || '')}" placeholder="请输入便于识别的问题标题">
+        <div class="qsbt-suggestion">${ICONS.spark}<span>默认优先用报错连接器名与报错摘要：</span><button type="button" data-a="use-connector">用连接器名</button><button type="button" data-a="use-error">用报错摘要</button></div>
+      </div>
+      <div class="qsbt-grid">
+        <div class="qsbt-field">
+          <label class="qsbt-label" for="qsbtIssueType">问题类型 <span class="req">*</span></label>
+          <select class="qsbt-select" id="qsbtIssueType" ${S.issueLoading ? 'disabled' : ''}>${issues.map(it =>
+            `<option value="${esc(it.value)}" ${it.value === f.issueType ? 'selected' : ''}>${esc(it.label)}</option>`
+          ).join('')}</select>
+        </div>
+        <div class="qsbt-field">
+          <label class="qsbt-label">优先级</label>
+          <div class="qsbt-ps-mount"></div>
+          <input type="hidden" id="qsbtPriority" value="${esc(priority)}">
+        </div>
+      </div>
+
+      <div id="qsbtTypeScoped">${renderTypeScoped(f)}</div>
 
       <div class="qsbt-field">
         <label class="qsbt-label" for="qsbtDescription">问题描述 <span class="req">*</span><span class="hint">默认只带入 rpa运行详情</span></label>
@@ -6234,8 +6297,8 @@
       </div>
       <div class="qsbt-grid">
         <div class="qsbt-field">
-          <label class="qsbt-label">负责人 <span class="req">*</span><span class="hint">${S.issueLoading ? '正在加载…' : '可搜索姓名或部门'}</span></label>
-          ${assigneeCombo(f)}
+          <label class="qsbt-label">负责人 <span class="req">*</span><span class="hint" id="qsbtAssigneeHint">${S.issueLoading ? '正在加载…' : '可搜索姓名或部门'}</span></label>
+          <div id="qsbtAssigneeBox">${assigneeCombo(f)}</div>
         </div>
         <div class="qsbt-field">
           <label class="qsbt-label">附件 <span class="hint">选填，最多 ${MAX_ATTACHMENTS} 个</span></label>
@@ -6331,6 +6394,8 @@
     S.open = false;
     S.reviewToken++;
     S.error = '';
+    (S.attachments || []).forEach(revokeAttachmentUrl);
+    hideImageView();
     render();
   }
 
@@ -6485,7 +6550,7 @@
     } catch (e) {
       if (e.code === 'NEED_LOGIN') {
         S.step = 'auth';
-        S.error = '登录状态已失效，请重新连接工单系统。';
+        S.error = '尚未连接工单系统：请先登录运维系统页面，或在下方直接登录。';
         render();
         return;
       }
@@ -6574,7 +6639,7 @@
     ensureUI();
     render();
     try {
-      /* meta 兼作登录态探针：未登录时直接抛 NEED_LOGIN 进入登录步 */
+      /* 平时不做前置登录校验（直接复用运维系统登录态）；首个请求若抛 NEED_LOGIN 则兜底进登录步 */
       const [metaRes, tenantsRes] = await Promise.all([
         opsPost('/1.0.0/work-order/meta', {}).catch(e => {
           if (e.code === 'NEED_LOGIN') throw e;
@@ -6683,24 +6748,26 @@
   async function reloadAssignees(issueType) {
     if (S.issueLoading) return;
     S.issueLoading = true;
-    render();
+    /* 加载开始/结束均走原位补丁（禁用类型下拉 + 负责人候选刷新），不再整树重绘闪屏 */
+    if (!patchIssueTypeDom()) render();
     try {
       const list = await opsPost('/1.0.0/work-order/create/assignees', { issueType });
       S.assignees = normalizeAssignees(list);
       if (!S.assignees.some(a => a.userId === S.form.handlerUserId)) {
         S.form.handlerUserId = pickDefaultAssignee();
       }
+      S.issueLoading = false;
+      if (!patchIssueTypeDom()) render();
     } catch (e) {
+      S.issueLoading = false;
       if (e.code === 'NEED_LOGIN') {
-        S.issueLoading = false;
         S.step = 'auth';
         S.error = '登录状态已失效，请重新登录后继续。';
         render();
         return;
       }
+      /* 失败需展示顶部错误条，回退整树渲染 */
       S.error = '负责人候选刷新失败：' + e.message;
-    } finally {
-      S.issueLoading = false;
       render();
     }
   }
@@ -6717,12 +6784,8 @@
     S.error = '';
     S.result = null;
     ensureUI();
-    if (S.previewMode || getAuth()) {
-      await prepareForm();
-    } else {
-      S.step = 'auth';
-      render();
-    }
+    /* 不做前置登录校验：直接复用运维系统登录态拉取目录，拿不到 token 时由 NEED_LOGIN 兜底进登录步 */
+    await prepareForm();
   }
 
   async function doLogin(form) {
@@ -6839,8 +6902,23 @@
       event.preventDefault();
       if (S.form) S.form = Object.assign({}, S.form, readForm());
       const idx = Number(actionEl.getAttribute('data-index'));
-      if (!Number.isNaN(idx)) S.attachments.splice(idx, 1);
+      if (!Number.isNaN(idx)) {
+        revokeAttachmentUrl(S.attachments[idx]);
+        S.attachments.splice(idx, 1);
+      }
       render();
+      return;
+    }
+    if (action === 'preview-attach') {
+      event.preventDefault();
+      const idx = Number(actionEl.getAttribute('data-index'));
+      const a = Number.isNaN(idx) ? null : (S.attachments || [])[idx];
+      if (a && a.previewUrl) showImageView(a);
+      return;
+    }
+    if (action === 'close-imgview') {
+      event.preventDefault();
+      hideImageView();
       return;
     }
     if (action === 'use-connector') {
@@ -6942,6 +7020,8 @@
         S.form.mainPlatform = '';
         S.form.subPlatform = '';
       }
+      /* 先原位补丁切换表单结构（不整树重绘），再由 reloadAssignees 补丁加载负责人 */
+      if (!patchIssueTypeDom()) render();
       await reloadAssignees(target.value);
       return;
     }

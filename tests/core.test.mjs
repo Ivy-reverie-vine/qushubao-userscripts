@@ -3507,6 +3507,81 @@ function createWizardNodeFactory() {
       return m ? m[1] : '';
     };
 
+    /* 编辑步表单控件物化。containers 指定类型作用域/负责人盒子容器（整树渲染时传入，
+       片段补丁时缺省则全部落入片段节点本身）；仅物化 html 中实际出现的标记。 */
+    const materializeEditControls = (into, html, containers = {}) => {
+      const scoped = containers.scoped || into;
+      const asg = containers.assignee || into;
+      const titleM = html.match(/id="qsbtTicketTitle"[^>]*value="([^"]*)"/);
+      if (titleM) into.appendChild(inputById('qsbtTicketTitle', titleM[1]));
+      const issueV = selectedOf('qsbtIssueType');
+      if (issueV !== null) into.appendChild(inputById('qsbtIssueType', issueV, 'select'));
+      const prioM = html.match(/id="qsbtPriority"[^>]*value="([^"]*)"/);
+      if (prioM) into.appendChild(inputById('qsbtPriority', prioM[1]));
+      const descM = html.match(/id="qsbtDescription"[^>]*>([\s\S]*?)<\/textarea>/);
+      if (descM) into.appendChild(inputById('qsbtDescription', descM[1], 'textarea'));
+      const asgM = html.match(/id="qsbtAssigneeValue"[^>]*value="([^"]*)"/);
+      if (asgM) asg.appendChild(inputById('qsbtAssigneeValue', asgM[1]));
+      ['qsbtConnector', 'qsbtDesktop', 'qsbtMainPlatform', 'qsbtSubPlatform', 'qsbtRobotCanStop',
+        'qsbtRobotStopStartHour', 'qsbtRobotStopStartMinute', 'qsbtRobotStopEndHour', 'qsbtRobotStopEndMinute'
+      ].forEach(id => {
+        const v = selectedOf(id);
+        if (v !== null) scoped.appendChild(inputById(id, v, 'select'));
+      });
+      ['qsbtTenantName', 'qsbtRunDate', 'qsbtPlanName'].forEach(id => {
+        const m = html.match(new RegExp(`id="${id}"[^>]*value="([^"]*)"`));
+        if (m) scoped.appendChild(inputById(id, m[1]));
+      });
+      const cbRe = /<input type="checkbox" name="(qsbtWorkItem|qsbtStoreItem)" value="([^"]*)"\s*(checked)?>/g;
+      let cm;
+      while ((cm = cbRe.exec(html)) !== null) {
+        const cb = mk('input');
+        cb.setAttribute('name', cm[1]);
+        cb.name = cm[1];            // 真实 DOM 的 name 属性会映射到 name property，onChange 依赖它
+        cb.setAttribute('value', cm[2]);
+        cb.value = cm[2];           // readForm 读取 .value 属性
+        cb.checked = Boolean(cm[3]);
+        scoped.appendChild(cb);
+      }
+      const trigRe = /id="qsbt(Works|Stores|Assignee)Trigger"[\s\S]*?class="qsbt-combo-summary">([^<]*)</g;
+      let tm;
+      while ((tm = trigRe.exec(html)) !== null) {
+        const trig = mk('button');
+        trig.id = `qsbt${tm[1]}Trigger`;
+        trig.className = 'qsbt-combo-trigger';
+        const span = mk('span');
+        span.className = 'qsbt-combo-summary';
+        span.textContent = tm[2];
+        trig.appendChild(span);
+        (tm[1] === 'Assignee' ? asg : scoped).appendChild(trig);
+      }
+      if (html.includes('id="qsbtAttachInput"')) into.appendChild(inputById('qsbtAttachInput', ''));
+      if (html.includes('id="qsbtPaste"')) into.appendChild(inputById('qsbtPaste', ''));
+      if (html.includes('qsbt-ps-mount')) into.appendChild(el('qsbt-ps-mount'));
+    };
+
+    /* data-a 交互按钮（页头关闭 / 页脚提交 / 建议按钮 / 组合触发器 / 负责人候选等） */
+    const materializeActionButtons = (into, html, containers = {}) => {
+      const btnRe = /data-a="([a-z-]+)"/g;
+      let bm;
+      while ((bm = btnRe.exec(html)) !== null) {
+        const b = mk('button');
+        b.setAttribute('data-a', bm[1]);
+        const rest = html.slice(bm.index, bm.index + 200);
+        const prio = rest.match(/^data-a="priority" data-priority="([^"]+)"/);
+        if (prio) b.setAttribute('data-priority', prio[1]);
+        const rm = rest.match(/^data-a="(?:remove-attach|preview-attach)" data-index="(\d+)"/);
+        if (rm) b.setAttribute('data-index', rm[1]);
+        const tgt = rest.match(/^data-a="combo-toggle" data-target="([^"]+)"/);
+        if (tgt) b.setAttribute('data-target', tgt[1]);
+        let home = into;
+        if (tgt) home = (tgt[1] === 'qsbtAssigneePanel' ? containers.assignee : containers.scoped) || into;
+        else if (bm[1] === 'pick-assignee') home = containers.assignee || into;
+        else if (bm[1] === 'clear-multi') home = containers.scoped || into;
+        home.appendChild(b);
+      }
+    };
+
     // ShadowRoot 引导内容
     if (html.includes('id="qsbt-stage"')) {
       container.appendChild(inputById('qsbt-stage', '', 'div'));
@@ -3518,9 +3593,25 @@ function createWizardNodeFactory() {
       const mini = mk('span'); mini.className = 'mini'; prog.appendChild(mini);
       const progText = mk('span'); progText.id = 'qsbt-progress-text'; prog.appendChild(progText);
       container.appendChild(prog);
+      const imgview = el('qsbt-imgview');
+      imgview.id = 'qsbt-imgview';
+      imgview.setAttribute('data-a', 'close-imgview');
+      imgview.hidden = true;
+      const ivImg = mk('img');
+      ivImg.alt = '附件图片预览';
+      imgview.appendChild(ivImg);
+      const ivCap = mk('span');
+      ivCap.className = 'cap';
+      imgview.appendChild(ivCap);
+      container.appendChild(imgview);
       return;
     }
-    if (!html.includes('qsbt-overlay')) return;
+    if (!html.includes('qsbt-overlay')) {
+      // 局部补丁片段（类型切换 / 负责人重载原位替换 innerHTML）：只物化片段内出现的控件
+      materializeEditControls(container, html, {});
+      materializeActionButtons(container, html, {});
+      return;
+    }
 
     const body = el('qsbt-body');
     container.appendChild(body);
@@ -3550,54 +3641,25 @@ function createWizardNodeFactory() {
       body.appendChild(form);
     }
 
+    let containers = {};
     // 编辑/提交步表单控件
     if (html.includes('qsbtTicketTitle')) {
-      const titleM = html.match(/id="qsbtTicketTitle"[^>]*value="([^"]*)"/);
-      body.appendChild(inputById('qsbtTicketTitle', titleM ? titleM[1] : ''));
-      body.appendChild(inputById('qsbtIssueType', selectedOf('qsbtIssueType') || '', 'select'));
-      const prioM = html.match(/id="qsbtPriority"[^>]*value="([^"]*)"/);
-      body.appendChild(inputById('qsbtPriority', prioM ? prioM[1] : 'MEDIUM'));
-      const descM = html.match(/id="qsbtDescription"[^>]*>([\s\S]*?)<\/textarea>/);
-      body.appendChild(inputById('qsbtDescription', descM ? descM[1] : '', 'textarea'));
-      const asgM = html.match(/id="qsbtAssigneeValue"[^>]*value="([^"]*)"/);
-      body.appendChild(inputById('qsbtAssigneeValue', asgM ? asgM[1] : ''));
-      ['qsbtConnector', 'qsbtDesktop', 'qsbtMainPlatform', 'qsbtSubPlatform', 'qsbtRobotCanStop',
-        'qsbtRobotStopStartHour', 'qsbtRobotStopStartMinute', 'qsbtRobotStopEndHour', 'qsbtRobotStopEndMinute'
-      ].forEach(id => {
-        const v = selectedOf(id);
-        if (v !== null) body.appendChild(inputById(id, v, 'select'));
-      });
-      ['qsbtTenantName', 'qsbtRunDate', 'qsbtPlanName'].forEach(id => {
-        const m = html.match(new RegExp(`id="${id}"[^>]*value="([^"]*)"`));
-        if (m) body.appendChild(inputById(id, m[1]));
-      });
-      const cbRe = /<input type="checkbox" name="(qsbtWorkItem|qsbtStoreItem)" value="([^"]*)"\s*(checked)?>/g;
-      let cm;
-      while ((cm = cbRe.exec(html)) !== null) {
-        const cb = mk('input');
-        cb.setAttribute('name', cm[1]);
-        cb.name = cm[1];            // 真实 DOM 的 name 属性会映射到 name property，onChange 依赖它
-        cb.setAttribute('value', cm[2]);
-        cb.value = cm[2];           // readForm 读取 .value 属性
-        cb.checked = Boolean(cm[3]);
-        body.appendChild(cb);
+      // 类型作用域 / 负责人盒子物化为真实节点，供 patchIssueTypeDom 原位替换定位
+      if (html.includes('id="qsbtTypeScoped"')) {
+        const scoped = el('qsbt-typescoped');
+        scoped.id = 'qsbtTypeScoped';
+        body.appendChild(scoped);
+        containers.scoped = scoped;
       }
-      const trigRe = /id="qsbt(Works|Stores|Assignee)Trigger"[\s\S]*?class="qsbt-combo-summary">([^<]*)</g;
-      let tm;
-      while ((tm = trigRe.exec(html)) !== null) {
-        const trig = mk('button');
-        trig.id = `qsbt${tm[1]}Trigger`;
-        trig.className = 'qsbt-combo-trigger';
-        const span = mk('span');
-        span.className = 'qsbt-combo-summary';
-        span.textContent = tm[2];
-        trig.appendChild(span);
-        body.appendChild(trig);
+      if (html.includes('id="qsbtAssigneeBox"')) {
+        const box = el('qsbt-assignee-box');
+        box.id = 'qsbtAssigneeBox';
+        body.appendChild(box);
+        containers.assignee = box;
       }
-      if (html.includes('id="qsbtAttachInput"')) body.appendChild(inputById('qsbtAttachInput', ''));
-      if (html.includes('id="qsbtPaste"')) body.appendChild(inputById('qsbtPaste', ''));
-      if (html.includes('qsbt-ps-mount')) body.appendChild(el('qsbt-ps-mount'));
+      materializeEditControls(body, html, containers);
     }
+    materializeActionButtons(body, html, containers);
 
     // 成功步工单号
     const ordM = html.match(/class="qsbt-orderno"[^>]*>([^<]*)</);
@@ -3605,22 +3667,6 @@ function createWizardNodeFactory() {
       const od = el('qsbt-orderno');
       od.textContent = ordM[1];
       body.appendChild(od);
-    }
-
-    // data-a 交互按钮（页头关闭 / 页脚提交 / 建议按钮等）
-    const btnRe = /data-a="([a-z-]+)"/g;
-    let bm;
-    while ((bm = btnRe.exec(html)) !== null) {
-      const b = mk('button');
-      b.setAttribute('data-a', bm[1]);
-      const rest = html.slice(bm.index, bm.index + 200);
-      const prio = rest.match(/^data-a="priority" data-priority="([^"]+)"/);
-      if (prio) b.setAttribute('data-priority', prio[1]);
-      const rm = rest.match(/^data-a="remove-attach" data-index="(\d+)"/);
-      if (rm) b.setAttribute('data-index', rm[1]);
-      const tgt = rest.match(/^data-a="combo-toggle" data-target="([^"]+)"/);
-      if (tgt) b.setAttribute('data-target', tgt[1]);
-      body.appendChild(b);
     }
   }
 
@@ -4374,6 +4420,216 @@ test('一键提工单向导：未登录进入登录步、账号密码登录续�
   assert.equal(envCreate.payload.handlerUserId, '2094977308468211714');
 });
 
+test('一键提工单：缓存登录态免校验直连编辑步、图片小眼睛预览与类型切换原位补丁', async () => {
+  const gmStore = {
+    // 预置带已过期 expiresAt 的缓存会话：v1.8.1 起不做本地登录校验，直接复用运维系统登录态
+    qsb_ops_session_v1: { token: 'cached-tok-1', userId: '2094965593290600449', account: 'qingteng', name: '青藤', syncedAt: 1, expiresAt: 1 }
+  };
+  const gmRequests = [];
+  const { makeNode, setRoot } = createWizardNodeFactory();
+  const timers = [];
+  const today = localYmd();
+  const syncTabOpens = [];
+  const drain = async (limit = 400) => {
+    for (let i = 0; i < limit && timers.length; i++) {
+      timers.shift()();
+      await new Promise(r => setImmediate(r));
+    }
+    for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
+  };
+
+  const blobUrls = [];
+  const revokedUrls = [];
+  class FakeURL extends URL { }
+  FakeURL.createObjectURL = () => { const u = `blob:mock-${blobUrls.length + 1}`; blobUrls.push(u); return u; };
+  FakeURL.revokeObjectURL = u => { if (!revokedUrls.includes(u)) revokedUrls.push(u); };
+
+  const body = makeNode('body');
+  setRoot(body);
+  const head = makeNode('head');
+
+  const table = makeNode('div'); table.className = 'ant-table';
+  const thead = makeNode('div'); thead.className = 'ant-table-thead';
+  ['计划名称', '店铺', '取数执行', '最近运行开始时间', '操作'].forEach(h => {
+    const th = makeNode('th'); th.textContent = h; thead.appendChild(th);
+  });
+  const tbody = makeNode('div'); tbody.className = 'ant-table-tbody';
+  const row = makeNode('tr'); row.className = 'ant-table-row';
+  row.setAttribute('data-row-key', '9805e731c6ffc46d4fdd58f3cc44cc5b');
+  ['测试计划', '店铺A', '运行失败', `${today} 09:00:00`, '运行详情'].forEach((txt, idx) => {
+    const td = makeNode('td');
+    if (idx === 4) {
+      const a = makeNode('a'); a.textContent = '运行详情';
+      td.appendChild(a);
+      td.textContent = '运行详情';
+    } else {
+      td.textContent = txt;
+    }
+    row.appendChild(td);
+  });
+  tbody.appendChild(row);
+  table.appendChild(thead);
+  table.appendChild(tbody);
+  body.appendChild(table);
+
+  const doc = {
+    readyState: 'complete',
+    title: '测试租户',
+    cookie: 'SHIZAI_DIGITAL_EMPLOYEE_PORTAL_USER_TOKEN=portal-tok',
+    body,
+    head,
+    documentElement: (() => { const html = makeNode('html'); html.appendChild = c => { body.appendChild(c); return c; }; return html; })(),
+    getElementById: () => null,
+    createElement: tag => makeNode(tag),
+    querySelector: sel => (sel === '.ant-table' ? table : body.querySelector(sel)),
+    querySelectorAll: sel => body.querySelectorAll(sel),
+    addEventListener() { },
+    removeEventListener() { }
+  };
+
+  const pageWinObj = {
+    XMLHttpRequest: class { open() { } setRequestHeader() { } send() { } addEventListener() { } },
+    fetch: async url => {
+      let json = { code: '10000', bizData: {} };
+      if (String(url).includes('/job/record/detail/new')) {
+        json = {
+          code: '10000',
+          bizData: { records: [{ exeOrderUuid: 'exe-2', workUuid: 'work-2', planName: '测试计划', startTime: `${today} 08:00:00` }] }
+        };
+      } else if (String(url).includes('/work/result/new')) {
+        json = {
+          code: '10000',
+          bizData: { output: { result: [{ appName: '库存连接器', shopName: '店铺A', errCode: '3001', errMessage: '执行超时', description: '3001#详情', workUuid: 'work-2', executeOrderUuid: 'exe-2' }] } }
+        };
+      }
+      return { ok: true, json: async () => json, clone: () => ({ json: async () => json }) };
+    },
+    history: { pushState() { }, replaceState() { } },
+    addEventListener() { }
+  };
+
+  const sandbox = {
+    console: { log() { }, warn() { }, error() { }, info() { } },
+    location: { hostname: 'dep.ai-indeed.com', pathname: '/mallQuan/taskExecuteManagementV2', search: '?tenantId=1234567890123456789' },
+    document: doc,
+    unsafeWindow: pageWinObj,
+    XMLHttpRequest: pageWinObj.XMLHttpRequest,
+    fetch: pageWinObj.fetch,
+    history: pageWinObj.history,
+    navigator: { clipboard: { writeText: async () => { } } },
+    sessionStorage: { getItem: () => null, setItem() { }, removeItem() { } },
+    localStorage: { getItem: () => null, setItem() { }, removeItem() { } },
+    GM_getValue: (k, fb) => (k in gmStore ? gmStore[k] : fb),
+    GM_setValue: (k, v) => { gmStore[k] = v; },
+    GM_deleteValue: k => delete gmStore[k],
+    GM_openInTab: url => { syncTabOpens.push(String(url)); return {}; },
+    GM_xmlhttpRequest: opts => {
+      if (opts.url.includes('/work/file/upload')) {
+        gmRequests.push({ url: opts.url });
+        opts.onload({ status: 200, responseText: JSON.stringify({ success: true, bizData: 'file-777' }) });
+        return;
+      }
+      const payload = JSON.parse(opts.data || '{}');
+      gmRequests.push({ url: opts.url, payload });
+      let res = { success: true, bizData: {} };
+      if (opts.url.includes('/work-order/meta')) {
+        res = {
+          success: true,
+          bizData: {
+            issueTypes: [{ value: 'DATA_EXECUTION_EXCEPTION', label: '取数执行异常' }, { value: 'ENVIRONMENT_EXCEPTION', label: '环境异常' }, { value: 'CONNECTOR_DEVELOPMENT', label: '连接器开发' }],
+            priorities: [{ value: 'MEDIUM', label: '中' }]
+          }
+        };
+      } else if (opts.url.includes('/create/assignees')) {
+        res = { success: true, bizData: [{ type: 'USER', userId: '2094977308468211714', label: 'L2工单组（国内）' }] };
+      } else if (opts.url.includes('/create/tenants')) {
+        res = { success: true, bizData: [{ tenantId: '1234567890123456789', label: '测试租户' }] };
+      } else if (opts.url.includes('/create/desktops')) {
+        res = { success: true, bizData: [{ desktopId: 'desk-100', label: '001' }] };
+      } else if (opts.url.includes('/sys-dict/tree')) {
+        res = { success: true, bizData: [{ code: 'tx', name: '淘系', children: [{ code: 'sycm', name: '生意参谋' }] }] };
+      }
+      opts.onload({ status: 200, responseText: JSON.stringify(res) });
+    },
+    URL: FakeURL,
+    MutationObserver: class { observe() { } disconnect() { } },
+    Headers: class { get() { return null; } },
+    FormData: class { constructor() { this.items = []; } append(k, v) { this.items.push([k, v]); } },
+    AbortController: class { constructor() { this.signal = { aborted: false }; } abort() { } },
+    NodeFilter: { SHOW_TEXT: 4 }, URLSearchParams, TextEncoder, Blob: class { },
+    setTimeout: (fn, ms = 0) => { timers.push(fn); return timers.length; },
+    clearTimeout() { }, setInterval() { return 1; }, clearInterval() { },
+    addEventListener() { }, removeEventListener() { }, alert() { }
+  };
+  sandbox.window = { open() { }, addEventListener() { }, removeEventListener() { } };
+
+  vm.runInContext(SRC, vm.createContext(sandbox));
+  await drain();
+
+  const waitFor = async (markerId, rounds = 40) => {
+    for (let i = 0; i < rounds; i++) {
+      const h = body.querySelector('#qsb-ticket-root');
+      const sh = h && h.shadowRoot;
+      if (sh && sh.querySelector(`#${markerId}`)) return sh;
+      await drain(20);
+    }
+    const h = body.querySelector('#qsb-ticket-root');
+    return h && h.shadowRoot ? h.shadowRoot : null;
+  };
+
+  // 1. 有缓存令牌（哪怕自带过期 expiresAt）→ 直接进入编辑步，不再弹登录步、不重调登录接口
+  row.querySelector('.qsb-ticket-btn').click();
+  const shadowEl = await waitFor('qsbtTicketTitle');
+  assert.ok(shadowEl, '缓存登录态应直接进入编辑步');
+  assert.ok(shadowEl.querySelector('#qsbtTicketTitle'), '应渲染编辑表单');
+  assert.ok(!shadowEl.querySelector('#qsbtAccount'), '不应进入登录步');
+  assert.ok(!gmRequests.some(r => r.url.includes('/user/login')), '复用缓存登录态不应重新调登录接口');
+  assert.ok(!gmRequests.some(r => r.url.endsWith('/work-order/create')), '编辑步不应误发建单请求');
+  assert.equal(syncTabOpens.length, 0, '有缓存令牌时不应再开同步页做登录校验');
+
+  // 2. 图片 + 非图片附件上传：仅图片附件出现小眼睛按钮
+  const fileIn = shadowEl.querySelector('#qsbtAttachInput');
+  fileIn.files = [
+    { name: 'err.png', size: 2048, type: 'image/png', lastModified: 1 },
+    { name: 'log.txt', size: 128, type: 'text/plain', lastModified: 2 }
+  ];
+  shadowEl.fire('change', fileIn);
+  await drain();
+  const eyeBtns = shadowEl.querySelectorAll('[data-a="preview-attach"]');
+  assert.equal(eyeBtns.length, 1, '仅图片附件应出现小眼睛预览按钮');
+
+  // 3. 点击小眼睛 → lightbox 显示 blob 预览地址；点击遮罩关闭
+  shadowEl.fire('click', eyeBtns[0]);
+  const imgview = shadowEl.querySelector('#qsbt-imgview');
+  assert.ok(imgview && !imgview.hidden, '点击小眼睛应点亮图片预览层');
+  assert.equal(imgview.querySelector('img').src, 'blob:mock-1', '预览层应加载图片 blob 地址');
+  shadowEl.fire('click', imgview);
+  assert.ok(imgview.hidden, '点击预览层应关闭');
+
+  // 4. 类型切换原位补丁：结构区替换、整树不重建（标题节点对象保持同一引用）
+  const titleEl = shadowEl.querySelector('#qsbtTicketTitle');
+  const typeSel = shadowEl.querySelector('#qsbtIssueType');
+  assert.ok(!typeSel.disabled, '类型下拉初始应可用');
+  typeSel.value = 'ENVIRONMENT_EXCEPTION';
+  shadowEl.fire('change', typeSel);
+  await drain();
+  assert.ok(shadowEl.querySelector('#qsbtDesktop'), '环境异常应经原位补丁显示云电脑下拉');
+  assert.ok(shadowEl.querySelector('#qsbtTicketTitle') === titleEl, '类型切换不应整树重绘（标题节点保持原引用）');
+  assert.ok(!shadowEl.querySelector('#qsbtIssueType').disabled, '负责人加载完成后类型下拉应恢复可用');
+
+  // 5. 切到连接器开发 → 平台信息区块
+  typeSel.value = 'CONNECTOR_DEVELOPMENT';
+  shadowEl.fire('change', typeSel);
+  await drain();
+  assert.ok(shadowEl.querySelector('#qsbtMainPlatform'), '连接器开发应显示主平台下拉');
+  assert.ok(!shadowEl.querySelector('#qsbtDesktop'), '连接器开发不应再显示云电脑下拉');
+
+  // 6. 关闭弹窗 → 图片预览 blob URL 回收
+  shadowEl.fire('click', shadowEl.querySelector('[data-a="close"]'));
+  await drain();
+  assert.ok(revokedUrls.includes('blob:mock-1'), '关闭弹窗应回收图片预览 blob URL');
+});
+
 test('运维系统端：同步 localStorage 登录态并按工单号直达详情URL', async () => {
   const gmStore = {};
   const loc = { hostname: 'dep-cloud-fe-ops.ii-ai.tech', pathname: '/tickets', search: '', href: 'https://dep-cloud-fe-ops.ii-ai.tech/tickets' };
@@ -5025,7 +5281,7 @@ test('四档优先级进度条：编辑步挂载同步、点击/拖拽提交分�
   assert.equal(shadowEl.querySelector('#qsbtPriority').value, 'URGENT', '抬起应吸附最近档位 URGENT');
   await drain();
 
-  // 5. 重绘复用实例：issueType 变更触发整树重绘，实例对象保持、节点重挂回新挂载点
+  // 5. 类型切换原位补丁：issueType 变更不再整树重绘，实例对象与挂载节点均原位保持
   const instBefore = psApi.getPrioritySlider();
   const issueEl = shadowEl.querySelector('#qsbtIssueType');
   issueEl.value = 'OTHER';
@@ -5033,8 +5289,8 @@ test('四档优先级进度条：编辑步挂载同步、点击/拖拽提交分�
   await drain();
   await settle();
   const instAfter = psApi.getPrioritySlider();
-  assert.ok(instAfter && instAfter === instBefore, '重绘应复用同一实例而非销毁重建');
-  assert.equal(instAfter.el.parentElement.className, 'qsbt-ps-mount', '实例节点应重挂回新挂载点');
+  assert.ok(instAfter && instAfter === instBefore, '类型切换应复用同一实例而非销毁重建');
+  assert.equal(instAfter.el.parentElement.className, 'qsbt-ps-mount', '实例节点应保持挂载在优先级槽位');
   assert.equal(instAfter.getValue(), 'urgent', '复用实例不应重置档位');
   assert.equal(shadowEl.querySelector('#qsbtPriority').value, 'URGENT', '重绘后隐藏域应保留已提交值');
 
