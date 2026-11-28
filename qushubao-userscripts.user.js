@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         取数宝后台助手
 // @namespace    https://dep.ai-indeed.com/qushubao-userscripts
-// @version      1.8.2
+// @version      1.8.3
 // @description  任务运行记录店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 运维系统工单号直达 + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
 // @author       青藤 / 临夏
 // @icon         http://dep-cloud-fe-ops.ii-ai.tech/favicon.png
@@ -29,7 +29,7 @@
   // 常量与配置
   // ═══════════════════════════════════════════════════════════════
   const LOG_TAG = '[qushubao-userscripts.user.js]';  // 控制台统一前缀，与脚本文件名一致
-  const VERSION = 'v1.8.2';            // 与头部 @version 保持一致，发版时同步修改
+  const VERSION = 'v1.8.3';            // 与头部 @version 保持一致，发版时同步修改
   const TASK_EXECUTE_ROUTE = /^\/mallQuan\/taskExecuteManagementV2/;  // 任务执行页路由，按此激活对应页面模块
   const TASK_MANAGEMENT_ROUTE = /^\/mallQuan\/taskManagement(?:\/|$)/; // 计划管理页路由
   const DATA_CENTER_ROUTE = /^\/mallQuan\/dataCenter/;                // 数据中心页路由
@@ -3704,7 +3704,6 @@
   const OPS_SESSION_KEY = 'qsb_ops_session_v1';
   const CREATED_TICKETS_KEY = 'qsb_created_tickets_v1';
   const LAST_ASSIGNEE_KEY = 'qsb_ticket_last_assignee_v1';   // 向导记住上次选择的负责人
-  const LAST_ACCOUNT_KEY = 'qsb_ticket_last_account_v1';    // 向导登录步记住上次输入的账号
 
   const L2_DOMESTIC_ASSIGNEE = { userId: '2094977308468211714', label: 'L2工单组（国内）' };
 
@@ -3765,25 +3764,6 @@
 
   function clearOpsSession() {
     gmDel(OPS_SESSION_KEY);
-  }
-
-  /* 账号密码直接登录运维系统：令牌写入 OPS_SESSION_KEY（有效性以运维系统为准），密码不落盘 */
-  async function opsLogin(account, password) {
-    const r = await gmHttpPost('/1.0.0/user/login', { account, password }, null);
-    const body = r.body || {};
-    const d = body.bizData;
-    if (body.success !== true || !d || !d.token) {
-      throw new Error(body.msg || body.message || '登录失败，请检查账号或密码');
-    }
-    const session = {
-      token: String(d.token),
-      userId: d.userId != null ? String(d.userId) : '',
-      account: tkClean(d.account || account),
-      name: tkClean(d.name || d.account || account),
-      syncedAt: Date.now()
-    };
-    gmSet(OPS_SESSION_KEY, session);
-    return session;
   }
 
   function tkClean(v) {
@@ -4182,7 +4162,10 @@
       }
       await sleep(350);
     }
-    throw needLoginError('未读取到工单系统登录态，请确认运维系统页面已登录，或在提工单弹窗内直接登录');
+    /* 无登录步：自动同步失败即给出可行动的详细错误（登录步已移除，NEED_LOGIN 由向导展示并支持重试） */
+    throw needLoginError(opened
+      ? '自动同步登录态超时：已打开运维系统页签并等待一段时间仍未读取到登录态，请在新打开的运维系统页签中登录后回到本页点「重试」。'
+      : '自动同步登录态失败：未能打开运维系统页签（可能刚尝试过），请确认运维系统页面已登录后点「重试」。');
   }
 
   async function opsPost(path, body, retried = false) {
@@ -4786,7 +4769,7 @@
 
     const S = {
       open: false,
-      step: 'auth',
+      step: 'loading',
       context: null,
       meta: null,
       tenants: [],
@@ -4797,8 +4780,7 @@
       error: '',
       notice: '',
       result: null,
-      account: gmGet(LAST_ACCOUNT_KEY, '') || '',
-      authBusy: false,
+      authFailed: false,
       sourceButton: null,
       sourceOpTd: null,
       sourceKey: '',
@@ -4855,11 +4837,7 @@
 .qsbt-source-sub b{font-weight:650;color:#46556d}
 .qsbt-errorbar{display:flex;gap:9px;padding:11px 13px;border-radius:11px;background:#fff5f4;border:1px solid #f6d6d3;color:#a93636;font-size:12.5px;line-height:1.6;margin-bottom:14px}
 .qsbt-errorbar svg{width:16px;height:16px;flex:none;margin-top:1px}
-.qsbt-auth{padding:22px;border:1px solid #dfe7f4;border-radius:16px;background:linear-gradient(160deg,#f8fbff,#fff)}
-.qsbt-auth h3{margin:0 0 5px;font-size:16px;font-weight:750}
-.qsbt-auth p{margin:0 0 16px;color:#748197;font-size:12.5px;line-height:1.7}
-.qsbt-auth .privacy{display:flex;gap:6px;align-items:flex-start;margin-top:12px;color:#8b97a9;font-size:11.5px;line-height:1.6}
-.qsbt-auth .privacy svg{width:13px;height:13px;flex:none;margin-top:1px}
+.qsbt-authfail{padding:14px 16px;border:1px dashed #f2d9d5;border-radius:12px;background:#fffafa;color:#8a5a52;font-size:12.5px;line-height:1.7}
 .qsbt-loading{padding:46px 20px;display:flex;flex-direction:column;align-items:center;gap:12px;color:#6e7c92;font-size:13px}
 .qsbt-spinner{width:28px;height:28px;border:3px solid #e2e9f5;border-top-color:#2c66e9;border-radius:50%;animation:qsbtSpin .8s linear infinite}
 .qsbt-field{margin-bottom:15px;min-width:0}
@@ -4898,10 +4876,13 @@
 .qsbt-attach-item button:hover{background:#fff0ef;color:#c54a46}
 .qsbt-attach-item button.eye svg{width:12px;height:12px;display:block;margin:3px auto}
 .qsbt-attach-item button.eye:hover{background:#edf3ff;color:#2a63e8}
-.qsbt-imgview{position:fixed;inset:0;z-index:2147483646;background:rgba(15,23,42,.72);display:flex;align-items:center;justify-content:center;padding:32px;animation:qsbtFade .18s ease;cursor:zoom-out}
+.qsbt-imgview{position:fixed;inset:0;z-index:2147483646;background:rgba(15,23,42,.72);display:flex;align-items:center;justify-content:center;padding:32px;animation:qsbtFade .18s ease;cursor:zoom-out;pointer-events:auto}
 .qsbt-imgview[hidden]{display:none}
 .qsbt-imgview img{max-width:100%;max-height:calc(100vh - 120px);border-radius:12px;box-shadow:0 24px 64px rgba(0,0,0,.45);background:#fff}
 .qsbt-imgview .cap{position:fixed;top:18px;left:50%;transform:translateX(-50%);max-width:70%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#e8eefb;font-size:12.5px;background:rgba(15,23,42,.6);padding:6px 12px;border-radius:999px}
+.qsbt-imgview .close{position:fixed;top:16px;right:20px;width:36px;height:36px;border:0;border-radius:50%;background:rgba(15,23,42,.6);color:#e8eefb;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:.15s}
+.qsbt-imgview .close:hover{background:rgba(15,23,42,.88);color:#fff}
+.qsbt-imgview .close svg{width:18px;height:18px}
 .qsbt-combo{position:relative}
 .qsbt-combo-trigger{all:unset;box-sizing:border-box;width:100%;height:38px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px;border:1px solid #dfe6f1;border-radius:9px;background:#fbfcff;color:#2c3b52;font:13px/1 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;cursor:pointer}
 .qsbt-combo-trigger:hover{border-color:#b9c9e8;background:#f8fbff}
@@ -5004,7 +4985,6 @@
     ticket: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h11A2.5 2.5 0 0 1 20 7.5v1.2a2.8 2.8 0 0 0 0 5.6v2.2a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5v-2.2a2.8 2.8 0 0 0 0-5.6V7.5Z" stroke="currentColor" stroke-width="1.8"/><path d="M9 5.8v12.4" stroke="currentColor" stroke-width="1.8" stroke-dasharray="2.5 2.5"/></svg>',
     close: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>',
     alert: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.8 21 20H3L12 3.8Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 9v4.5M12 17h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
-    lock: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2.3" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 10V7.5a3.5 3.5 0 1 1 7 0V10" stroke="currentColor" stroke-width="1.8"/></svg>',
     check: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m5 12.5 4.2 4.2L19 7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     spark: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.5c.4 4.6 2.9 7.1 7.5 7.5-4.6.4-7.1 2.9-7.5 7.5-.4-4.6-2.9-7.1-7.5-7.5 4.6-.4 7.1-2.9 7.5-7.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M19 16.5c.1 1.5 1 2.4 2.5 2.5-1.5.1-2.4 1-2.5 2.5-.1-1.5-1-2.4-2.5-2.5 1.5-.1 2.4-1 2.5-2.5Z" fill="currentColor"/></svg>',
     copy: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" stroke="currentColor" stroke-width="1.8"/></svg>',
@@ -5596,14 +5576,17 @@
       <div id="qsbt-stage"></div>
       <div class="qsbt-toast" id="qsbt-toast"></div>
       <div class="qsbt-progress" id="qsbt-progress"><span class="mini"></span><span id="qsbt-progress-text"></span></div>
-      <div class="qsbt-imgview" id="qsbt-imgview" data-a="close-imgview" hidden><img alt="附件图片预览"><span class="cap"></span></div>
+      <div class="qsbt-imgview" id="qsbt-imgview" role="dialog" aria-label="附件图片预览" data-a="close-imgview" hidden><img alt="附件图片预览"><span class="cap"></span><button type="button" class="close" data-a="close-imgview" aria-label="关闭预览">${ICONS.close}</button></div>
     `;
     document.documentElement.appendChild(host);
     shadow.addEventListener('click', onClick);
-    shadow.addEventListener('submit', onSubmit);
     shadow.addEventListener('change', onChange);
     shadow.addEventListener('input', onInput);
     shadow.addEventListener('paste', onPaste);
+    /* 图片预览层按平台惯例支持 Esc 关闭（表单控件不消费 Esc，无误关风险） */
+    shadow.addEventListener('keydown', event => {
+      if (event && event.key === 'Escape') hideImageView();
+    });
     render();
   }
 
@@ -5619,13 +5602,6 @@
       const body = shadow.querySelector('.qsbt-body');
       if (body && oldScroll) body.scrollTop = oldScroll;
     });
-    if (S.open && S.step === 'auth' && !S.authBusy) {
-      raf(() => {
-        if (!shadow) return;
-        const input = S.account ? shadow.querySelector('#qsbtPassword') : shadow.querySelector('#qsbtAccount');
-        if (input && input.focus) input.focus();
-      });
-    }
     if (S.open && S.step === 'edit' && S.focusField) {
       const id = S.focusField;
       S.focusField = '';
@@ -5689,7 +5665,7 @@
   }
 
   function renderSteps() {
-    const order = { auth: 0, loading: 0, edit: 0, preview: 1, submitting: 1, success: 2 };
+    const order = { loading: 0, edit: 0, preview: 1, submitting: 1, success: 2 };
     const active = order[S.step] || 0;
     const labels = ['填写信息', '确认提交', '创建完成'];
     return `<div class="qsbt-steps">${labels.map((label, i) =>
@@ -5702,33 +5678,15 @@
     const ctx = S.context || {};
     let inner = '';
     if (S.error) inner += `<div class="qsbt-errorbar">${ICONS.alert}<span>${esc(S.error)}</span></div>`;
-    if (S.step === 'auth') return inner + renderAuth();
     if (S.step === 'loading') {
-      return inner + renderSource(ctx) + `<div class="qsbt-loading"><span class="qsbt-spinner"></span><span>正在连接工单系统并加载负责人…</span></div>`;
+      const loadingInner = S.authFailed
+        ? `<div class="qsbt-authfail">未自动同步到工单系统登录态：请先在新打开的运维系统页签中登录，然后点击下方「重试」再次自动同步。</div>`
+        : `<div class="qsbt-loading"><span class="qsbt-spinner"></span><span>正在自动同步运维系统登录态并加载负责人…</span></div>`;
+      return inner + renderSource(ctx) + loadingInner;
     }
     if (S.step === 'success') return renderSuccess();
     if (S.step === 'preview' || S.step === 'submitting') return inner + renderPreview();
     return inner + renderSource(ctx) + renderForm();
-  }
-
-  function renderAuth() {
-    return `<div class="qsbt-auth">
-      <h3>连接工单系统</h3>
-      <p>提交前需要登录运维工单系统。可以输入运维账号直接登录（密码只用于换取登录令牌，不会保存），也可以打开工单系统页面自动同步已登录的账号。</p>
-      <form data-form="login" autocomplete="off">
-        <div class="qsbt-field">
-          <label class="qsbt-label" for="qsbtAccount">账号 <span class="req">*</span></label>
-          <input class="qsbt-input" id="qsbtAccount" name="account" placeholder="请输入运维系统账号" value="${esc(S.account || '')}" autocomplete="username" ${S.authBusy ? 'disabled' : ''}>
-        </div>
-        <div class="qsbt-field">
-          <label class="qsbt-label" for="qsbtPassword">密码 <span class="req">*</span></label>
-          <input class="qsbt-input" id="qsbtPassword" name="password" type="password" placeholder="请输入密码" autocomplete="current-password" ${S.authBusy ? 'disabled' : ''}>
-        </div>
-        <button class="qsbt-btn primary" type="submit" ${S.authBusy ? 'disabled' : ''} style="width:100%;margin-top:3px">${S.authBusy ? '<span class="mini" style="width:14px;height:14px;border:2px solid #ffffff66;border-top-color:#fff;border-radius:50%;animation:qsbtSpin .8s linear infinite"></span>正在登录…' : '登录并继续'}</button>
-      </form>
-      <button type="button" class="qsbt-btn" data-a="sync-ops" ${S.authBusy ? 'disabled' : ''} style="width:100%;margin-top:10px">${S.authBusy ? '正在同步…' : '打开工单系统自动同步登录态'}</button>
-      <div class="privacy">${ICONS.lock}<span>登录令牌仅缓存在本机浏览器；密码不写入脚本、不写入日志。当前页面是 <b>${esc(location.hostname)}</b>。</span></div>
-    </div>`;
   }
 
   function renderSource(ctx) {
@@ -6045,9 +6003,21 @@
     return (root && Array.isArray(root.children)) ? root.children : [];
   }
 
-  function renderAttachments() {
+  /* 附件区动态部分（上传状态 + 列表）：整树渲染与原位补丁共用 */
+  function renderAttachmentsDynamic() {
     const list = S.attachments || [];
-    const full = list.length + S.uploadingCount >= MAX_ATTACHMENTS;
+    return `${S.uploadingCount ? `<div class="qsbt-attach-state">正在上传 ${S.uploadingCount} 个附件…</div>` : ''}
+      ${list.length ? `<div class="qsbt-attach-list">${list.map((a, i) => `
+        <div class="qsbt-attach-item">
+          <span class="name" title="${esc(a.fileName)}">${esc(a.fileName)}</span>
+          <span class="size">${humanFileSize(a.fileSize)}</span>
+          ${a.previewUrl ? `<button type="button" class="eye" data-a="preview-attach" data-index="${i}" aria-label="预览图片">${ICONS.eye}</button>` : ''}
+          <button type="button" data-a="remove-attach" data-index="${i}" aria-label="移除附件">×</button>
+        </div>`).join('')}</div>` : ''}`;
+  }
+
+  function renderAttachments() {
+    const full = (S.attachments || []).length + S.uploadingCount >= MAX_ATTACHMENTS;
     return `<div class="qsbt-attach">
       <div class="qsbt-attach-head">
         <label class="qsbt-attach-upload ${full ? 'disabled' : ''}">＋ 上传附件
@@ -6055,15 +6025,22 @@
         </label>
         <input class="qsbt-input" id="qsbtPaste" readonly placeholder="点此处后按 Ctrl+V 粘贴">
       </div>
-      ${S.uploadingCount ? `<div class="qsbt-attach-state">正在上传 ${S.uploadingCount} 个附件…</div>` : ''}
-      ${list.length ? `<div class="qsbt-attach-list">${list.map((a, i) => `
-        <div class="qsbt-attach-item">
-          <span class="name" title="${esc(a.fileName)}">${esc(a.fileName)}</span>
-          <span class="size">${humanFileSize(a.fileSize)}</span>
-          ${a.previewUrl ? `<button type="button" class="eye" data-a="preview-attach" data-index="${i}" aria-label="预览图片">${ICONS.eye}</button>` : ''}
-          <button type="button" data-a="remove-attach" data-index="${i}" aria-label="移除附件">×</button>
-        </div>`).join('')}</div>` : ''}
+      <div id="qsbtAttachDynamic">${renderAttachmentsDynamic()}</div>
     </div>`;
+  }
+
+  function patchAttachmentsDom() {
+    /* 上传/移除附件只原位刷新附件区（上传态 + 列表 + 上传入口可用态），
+       避免整树 render 重放进场动画造成闪屏；粘贴输入框不重建，粘贴后焦点不丢。 */
+    if (!shadow || !S.open || S.step !== 'edit' || !S.form) return false;
+    const full = (S.attachments || []).length + S.uploadingCount >= MAX_ATTACHMENTS;
+    const box = shadow.querySelector('#qsbtAttachDynamic');
+    if (box) box.innerHTML = renderAttachmentsDynamic();
+    const up = shadow.querySelector('#qsbtAttachInput');
+    if (up) up.disabled = full;
+    const label = shadow.querySelector('.qsbt-attach-upload');
+    if (label) label.classList.toggle('disabled', full);
+    return true;
   }
 
   function isImageFile(file) {
@@ -6108,7 +6085,8 @@
     }
     S.form = Object.assign({}, S.form, readForm());
     S.uploadingCount += accepted.length;
-    render();
+    /* 上传开始/结束均原位刷新附件区，不整树重绘（粘贴/上传不闪屏） */
+    if (!patchAttachmentsDom()) render();
     const failed = [];
     await Promise.all(accepted.map(async file => {
       try {
@@ -6125,7 +6103,7 @@
     }));
     S.uploadingCount = Math.max(0, S.uploadingCount - accepted.length);
     S.form = Object.assign({}, S.form, readForm());
-    render();
+    if (!patchAttachmentsDom()) render();
     if (failed.length) toast('附件上传失败：' + failed.join('、'), 'err', 7000);
   }
 
@@ -6413,8 +6391,13 @@
   }
 
   function renderFooter() {
-    if (!S.open || S.step === 'auth' || S.step === 'success') return '';
-    if (S.step === 'loading') return `<footer class="qsbt-foot"><span class="note">正在读取任务、报错和工单系统账号…</span><button class="qsbt-btn ghost" data-a="close">取消</button></footer>`;
+    if (!S.open || S.step === 'success') return '';
+    if (S.step === 'loading') {
+      if (S.authFailed) {
+        return `<footer class="qsbt-foot"><span class="note">登录态自动同步失败</span><button class="qsbt-btn ghost" data-a="close">关闭</button><button class="qsbt-btn primary" data-a="retry-load">重试</button></footer>`;
+      }
+      return `<footer class="qsbt-foot"><span class="note">正在自动同步登录态并读取任务、报错…</span><button class="qsbt-btn ghost" data-a="close">取消</button></footer>`;
+    }
     if (S.step === 'submitting') {
       return `<footer class="qsbt-foot"><span class="note">正在提交，请稍候</span><button class="qsbt-btn ghost" disabled>返回</button><button class="qsbt-btn primary" disabled>正在创建工单…</button></footer>`;
     }
@@ -6574,6 +6557,7 @@
     const ctx = S.context || {};
     S.step = 'loading';
     S.error = '';
+    S.authFailed = false;
     render();
     if (S.previewMode) {
       S.meta = FALLBACK_TICKET_META;
@@ -6633,8 +6617,9 @@
       render();
     } catch (e) {
       if (e.code === 'NEED_LOGIN') {
-        S.step = 'auth';
-        S.error = '尚未连接工单系统：请先登录运维系统页面，或在下方直接登录。';
+        /* 登录步已移除：展示详细同步失败信息并停在加载态等待用户重试 */
+        S.authFailed = true;
+        S.error = e.message;
         render();
         return;
       }
@@ -6720,10 +6705,11 @@
     S.form = null;
     S.attachments = [];
     S.uploadingCount = 0;
+    S.authFailed = false;
     ensureUI();
     render();
     try {
-      /* 平时不做前置登录校验（直接复用运维系统登录态）；首个请求若抛 NEED_LOGIN 则兜底进登录步 */
+      /* 不做前置登录校验（直接复用运维系统登录态）；首个请求若抛 NEED_LOGIN 则展示详细错误并支持重试 */
       const [metaRes, tenantsRes] = await Promise.all([
         opsPost('/1.0.0/work-order/meta', {}).catch(e => {
           if (e.code === 'NEED_LOGIN') throw e;
@@ -6806,8 +6792,9 @@
     } catch (e) {
       if (token !== S.reviewToken) return;
       if (e.code === 'NEED_LOGIN') {
-        S.step = 'auth';
-        S.error = '尚未连接工单系统：可输入运维账号登录，或打开工单系统页面自动同步登录态。';
+        /* 登录步已移除：展示详细同步失败信息并停在加载态等待用户重试 */
+        S.authFailed = true;
+        S.error = e.message;
         render();
         return;
       }
@@ -6821,7 +6808,7 @@
     }
   }
 
-  async function continueAfterAuth() {
+  async function retryLoad() {
     if (S.sourceKey) {
       await openReviewSheet(S.context, S.sourceButton, S.sourceKey, S.sourceOpTd);
     } else {
@@ -6845,8 +6832,8 @@
     } catch (e) {
       S.issueLoading = false;
       if (e.code === 'NEED_LOGIN') {
-        S.step = 'auth';
-        S.error = '登录状态已失效，请重新登录后继续。';
+        /* 登录步已移除：留在编辑步展示详细错误，修复登录态后可重试切换 */
+        S.error = e.message;
         render();
         return;
       }
@@ -6867,37 +6854,10 @@
     S.step = 'loading';
     S.error = '';
     S.result = null;
+    S.authFailed = false;
     ensureUI();
-    /* 不做前置登录校验：直接复用运维系统登录态拉取目录，拿不到 token 时由 NEED_LOGIN 兜底进登录步 */
+    /* 不做前置登录校验：直接复用运维系统登录态拉取目录，拿不到 token 时展示详细错误并支持重试 */
     await prepareForm();
-  }
-
-  async function doLogin(form) {
-    if (S.authBusy) return;
-    const account = clean(form.querySelector('[name="account"]').value);
-    const password = form.querySelector('[name="password"]').value;
-    if (!account || !password) {
-      S.error = '请输入账号和密码';
-      S.step = 'auth';
-      S.account = account;
-      render();
-      return;
-    }
-    S.account = account;
-    S.authBusy = true;
-    S.error = '';
-    render();
-    try {
-      const session = await opsLogin(account, password);
-      gmSet(LAST_ACCOUNT_KEY, session.account || account);
-      S.authBusy = false;
-      await continueAfterAuth();
-    } catch (e) {
-      S.authBusy = false;
-      S.step = 'auth';
-      S.error = e.message;
-      render();
-    }
   }
 
   async function onClick(event) {
@@ -6963,25 +6923,6 @@
       closeSheet();
       return;
     }
-    if (action === 'sync-ops') {
-      event.preventDefault();
-      if (S.authBusy) return;
-      S.authBusy = true;
-      S.error = '';
-      render();
-      try {
-        await ensureOpsSession(false);
-        S.authBusy = false;
-        toast('已同步工单系统登录态', 'ok');
-        await continueAfterAuth();
-      } catch (e) {
-        S.authBusy = false;
-        S.step = 'auth';
-        S.error = '仍未读取到登录态：请在已打开的工单系统页面登录后重试。';
-        render();
-      }
-      return;
-    }
     if (action === 'remove-attach') {
       event.preventDefault();
       if (S.form) S.form = Object.assign({}, S.form, readForm());
@@ -6990,7 +6931,8 @@
         revokeAttachmentUrl(S.attachments[idx]);
         S.attachments.splice(idx, 1);
       }
-      render();
+      /* 原位刷新附件区，不整树重绘 */
+      if (!patchAttachmentsDom()) render();
       return;
     }
     if (action === 'preview-attach') {
@@ -7076,16 +7018,10 @@
       return;
     }
     if (action === 'retry-load') {
-      await prepareForm();
+      event.preventDefault();
+      await retryLoad();
       return;
     }
-  }
-
-  async function onSubmit(event) {
-    const form = event.target;
-    if (!form || form.getAttribute('data-form') !== 'login') return;
-    event.preventDefault();
-    await doLogin(form);
   }
 
   async function onChange(event) {
@@ -7295,7 +7231,7 @@
       if (e.code === 'NEED_LOGIN') {
         openOpsSyncTab();
         S.step = 'edit';
-        S.error = '工单系统登录态已过期，已尝试后台重新同步；稍等几秒后再点“确认创建工单”，或重新登录。';
+        S.error = '工单系统登录态已失效，已尝试后台重新同步；请确认新打开的运维系统页签已登录后，再点“确认创建工单”重试。';
         render();
         return;
       }

@@ -3578,6 +3578,7 @@ function createWizardNodeFactory() {
         if (tgt) home = (tgt[1] === 'qsbtAssigneePanel' ? containers.assignee : containers.scoped) || into;
         else if (bm[1] === 'pick-assignee') home = containers.assignee || into;
         else if (bm[1] === 'clear-multi') home = containers.scoped || into;
+        else if (bm[1] === 'remove-attach' || bm[1] === 'preview-attach') home = containers.attach || into;
         home.appendChild(b);
       }
     };
@@ -3603,6 +3604,10 @@ function createWizardNodeFactory() {
       const ivCap = mk('span');
       ivCap.className = 'cap';
       imgview.appendChild(ivCap);
+      const ivClose = mk('button');
+      ivClose.className = 'close';
+      ivClose.setAttribute('data-a', 'close-imgview');
+      imgview.appendChild(ivClose);
       container.appendChild(imgview);
       return;
     }
@@ -3624,27 +3629,12 @@ function createWizardNodeFactory() {
       body.appendChild(eb);
     }
 
-    // 登录步
-    if (html.includes('data-form="login"')) {
-      const form = mk('form');
-      form.setAttribute('data-form', 'login');
-      const accM = html.match(/id="qsbtAccount"[^>]*value="([^"]*)"/);
-      const acc = inputById('qsbtAccount', accM ? accM[1] : '');
-      acc.setAttribute('name', 'account');
-      form.appendChild(acc);
-      const pwd = inputById('qsbtPassword', '');
-      pwd.setAttribute('name', 'password');
-      form.appendChild(pwd);
-      const submit = mk('button');
-      submit.setAttribute('type', 'submit');
-      form.appendChild(submit);
-      body.appendChild(form);
-    }
+    // 登录步已移除：自动同步失败态复用加载步（错误条 + 重试按钮），无需单独物化
 
     let containers = {};
     // 编辑/提交步表单控件
     if (html.includes('qsbtTicketTitle')) {
-      // 类型作用域 / 负责人盒子物化为真实节点，供 patchIssueTypeDom 原位替换定位
+      // 类型作用域 / 负责人盒子 / 附件动态块物化为真实节点，供原位补丁定位
       if (html.includes('id="qsbtTypeScoped"')) {
         const scoped = el('qsbt-typescoped');
         scoped.id = 'qsbtTypeScoped';
@@ -3656,6 +3646,12 @@ function createWizardNodeFactory() {
         box.id = 'qsbtAssigneeBox';
         body.appendChild(box);
         containers.assignee = box;
+      }
+      if (html.includes('id="qsbtAttachDynamic"')) {
+        const att = el('qsbt-attach-dynamic');
+        att.id = 'qsbtAttachDynamic';
+        body.appendChild(att);
+        containers.attach = att;
       }
       materializeEditControls(body, html, containers);
     }
@@ -4186,7 +4182,7 @@ test('一键提工单向导：Work 单选互斥并按所选 Work 联动连接器
   assert.equal(createReq.payload.robotStopEndTime, '23:59:00', '默认可停结束时间应为全天终点（分钟粒度，秒位由 payload 统一补 :00）');
 });
 
-test('一键提工单向导：未登录进入登录步、账号密码登录续跑、环境异常切换与可停时间校验与附件上传', async () => {
+test('一键提工单向导：无登录态自动同步失败展示详细错误可重试、环境异常切换与可停时间校验与附件上传', async () => {
   const gmStore = {};
   const gmRequests = [];
   const { makeNode, setRoot } = createWizardNodeFactory();
@@ -4292,7 +4288,7 @@ test('一键提工单向导：未登录进入登录步、账号密码登录续�
     GM_getValue: (k, fb) => (k in gmStore ? gmStore[k] : fb),
     GM_setValue: (k, v) => { gmStore[k] = v; },
     GM_deleteValue: k => delete gmStore[k],
-    // 故意不提供 GM_openInTab：同步通道快速失败（截止 1 秒），走账号密码登录
+    // 故意不提供 GM_openInTab：自动同步快速失败（截止 1 秒），展示详细错误与重试入口
     GM_xmlhttpRequest: opts => {
       if (opts.url.includes('/work/file/upload')) {
         gmRequests.push({ url: opts.url });
@@ -4302,9 +4298,7 @@ test('一键提工单向导：未登录进入登录步、账号密码登录续�
       const payload = JSON.parse(opts.data || '{}');
       gmRequests.push({ url: opts.url, payload });
       let res = { success: true, bizData: {} };
-      if (opts.url.includes('/user/login')) {
-        res = { success: true, bizData: { token: 'login-tok-1', userId: '2094965593290600449', account: 'qingteng', name: '青藤' } };
-      } else if (opts.url.includes('/work-order/meta')) {
+      if (opts.url.includes('/work-order/meta')) {
         res = {
           success: true,
           bizData: {
@@ -4352,32 +4346,34 @@ test('一键提工单向导：未登录进入登录步、账号密码登录续�
     return h && h.shadowRoot ? h.shadowRoot : null;
   };
 
-  // 1. 点击行按钮：无登录态 → 同步失败（1 秒截止）→ 进入登录步
+  // 1. 点击行按钮：无登录态 → 自动同步失败（1 秒截止）→ 详细错误 + 重试入口，不再有登录表单
   row.querySelector('.qsb-ticket-btn').click();
-  const shadowEl = await waitShadow('qsbtAccount');
+  const shadowEl = await waitShadow('qsbt-stage');
   assert.ok(shadowEl, '未登录也应打开向导');
-  assert.ok(shadowEl.querySelector('#qsbtAccount'), '应进入登录步');
+  await drain(20);  // 假时钟推进跨过 1 秒同步截止，等失败态渲染
   assert.ok(
-    (shadowEl.querySelector('.qsbt-errorbar') || { textContent: '' }).textContent.includes('尚未连接工单系统'),
-    '应提示未连接工单系统');
+    (shadowEl.querySelector('.qsbt-errorbar') || { textContent: '' }).textContent.includes('自动同步登录态失败'),
+    '自动同步失败应展示详细错误');
+  assert.ok(!shadowEl.querySelector('#qsbtAccount'), '登录步已移除，不应出现登录表单');
+  assert.ok(shadowEl.querySelector('[data-a="retry-load"]'), '失败态应提供重试入口');
+  assert.ok(shadowEl.querySelector('[data-a="close"]'), '失败态应保留关闭入口');
   assert.ok(!gmRequests.some(r => r.url.endsWith('/work-order/create')), '未登录不应发出建单请求');
 
-  // 2. 账号密码登录 → 会话写入 OPS_SESSION_KEY → 自动续跑目录加载回到编辑步
-  shadowEl.querySelector('#qsbtAccount').value = 'qingteng';
-  shadowEl.querySelector('#qsbtPassword').value = 'pwd-123';
-  shadowEl.fire('submit', shadowEl.querySelector('form[data-form="login"]'));
-  await drain();
+  // 2. 补写会话后点「重试」→ 自动同步命中缓存 → 直接回编辑步（无登录步）
+  gmStore.qsb_ops_session_v1 = { token: 'login-tok-1', userId: '2094965593290600449', account: 'qingteng', name: '青藤', syncedAt: fakeNow };
+  shadowEl.fire('click', shadowEl.querySelector('[data-a="retry-load"]'));
+  await waitShadow('qsbtTicketTitle');
+  assert.ok(shadowEl.querySelector('#qsbtTicketTitle'), '重试同步成功后应回到编辑步');
+  assert.ok(!shadowEl.querySelector('#qsbtAccount'), '重试成功也不应出现登录表单');
 
-  assert.equal(gmStore.qsb_ops_session_v1?.token, 'login-tok-1', '账号密码登录应写入会话');
-  assert.ok(gmRequests.some(r => r.url.includes('/user/login')), '应调用登录接口');
-  assert.ok(shadowEl.querySelector('#qsbtTicketTitle'), '登录成功后应回到编辑步');
-
-  // 3. 附件上传
+  // 3. 附件上传：原位补丁不整树重绘（标题节点对象保持）
+  const titleEl3 = shadowEl.querySelector('#qsbtTicketTitle');
   const fileIn = shadowEl.querySelector('#qsbtAttachInput');
   fileIn.files = [{ name: 'err.png', size: 2048, type: 'image/png', lastModified: 1 }];
   shadowEl.fire('change', fileIn);
   await drain();
   assert.ok(gmRequests.some(r => r.url.includes('/work/file/upload')), '应调用附件上传接口');
+  assert.ok(shadowEl.querySelector('#qsbtTicketTitle') === titleEl3, '附件上传不应整树重绘（标题节点保持原引用）');
 
   // 4. 切换「环境异常」→ 云电脑下拉
   const typeSel = shadowEl.querySelector('#qsbtIssueType');
@@ -4593,18 +4589,26 @@ test('一键提工单：缓存登录态免校验直连编辑步、图片小眼�
     { name: 'err.png', size: 2048, type: 'image/png', lastModified: 1 },
     { name: 'log.txt', size: 128, type: 'text/plain', lastModified: 2 }
   ];
+  const titleEl2 = shadowEl.querySelector('#qsbtTicketTitle');
   shadowEl.fire('change', fileIn);
   await drain();
   const eyeBtns = shadowEl.querySelectorAll('[data-a="preview-attach"]');
   assert.equal(eyeBtns.length, 1, '仅图片附件应出现小眼睛预览按钮');
+  assert.ok(shadowEl.querySelector('#qsbtTicketTitle') === titleEl2, '上传/粘贴附件不应整树重绘（标题节点保持原引用）');
 
-  // 3. 点击小眼睛 → lightbox 显示 blob 预览地址；点击遮罩关闭
+  // 3. 点击小眼睛 → lightbox 显示 blob 预览地址；叉叉按钮与遮罩点击均可退出
   shadowEl.fire('click', eyeBtns[0]);
   const imgview = shadowEl.querySelector('#qsbt-imgview');
   assert.ok(imgview && !imgview.hidden, '点击小眼睛应点亮图片预览层');
   assert.equal(imgview.querySelector('img').src, 'blob:mock-1', '预览层应加载图片 blob 地址');
+  const closeBtn = imgview.querySelector('.close');
+  assert.ok(closeBtn, '预览层应提供叉叉关闭按钮');
+  shadowEl.fire('click', closeBtn);
+  assert.ok(imgview.hidden, '点击叉叉应退出预览');
+  shadowEl.fire('click', eyeBtns[0]);
+  assert.ok(!imgview.hidden, '再次点击小眼睛应重新打开预览');
   shadowEl.fire('click', imgview);
-  assert.ok(imgview.hidden, '点击预览层应关闭');
+  assert.ok(imgview.hidden, '点击预览层遮罩应关闭');
 
   // 4. 类型切换原位补丁：结构区替换、整树不重建（标题节点对象保持同一引用）
   const titleEl = shadowEl.querySelector('#qsbtTicketTitle');
