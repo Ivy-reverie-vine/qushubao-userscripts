@@ -3,7 +3,7 @@
 // @namespace    https://dep.ai-indeed.com/qushubao-userscripts
 // @version      1.7.1
 // @description  任务运行记录店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 运维系统工单号直达 + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
-// @author       青藤
+// @author       青藤 / 临夏
 // @icon         http://dep-cloud-fe-ops.ii-ai.tech/favicon.png
 // @match        https://dep.ai-indeed.com/*
 // @match        https://dep-cloud-fe-ops.ii-ai.tech/*
