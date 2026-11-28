@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         取数宝后台助手
 // @namespace    https://dep.ai-indeed.com/qushubao-userscripts
-// @version      1.7.2
+// @version      1.8.0
 // @description  任务运行记录店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 运维系统工单号直达 + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
 // @author       青藤 / 临夏
 // @icon         http://dep-cloud-fe-ops.ii-ai.tech/favicon.png
@@ -29,7 +29,7 @@
   // 常量与配置
   // ═══════════════════════════════════════════════════════════════
   const LOG_TAG = '[qushubao-userscripts.user.js]';  // 控制台统一前缀，与脚本文件名一致
-  const VERSION = 'v1.7.2';            // 与头部 @version 保持一致，发版时同步修改
+  const VERSION = 'v1.8.0';            // 与头部 @version 保持一致，发版时同步修改
   const TASK_EXECUTE_ROUTE = /^\/mallQuan\/taskExecuteManagementV2/;  // 任务执行页路由，按此激活对应页面模块
   const TASK_MANAGEMENT_ROUTE = /^\/mallQuan\/taskManagement(?:\/|$)/; // 计划管理页路由
   const DATA_CENTER_ROUTE = /^\/mallQuan\/dataCenter/;                // 数据中心页路由
@@ -4928,10 +4928,23 @@
 .qsbt-mini-seg{display:inline-flex;padding:2px;border-radius:7px;background:#eef2f8;gap:2px}
 .qsbt-mini-seg button{border:0;border-radius:5px;background:transparent;color:#77859b;padding:4px 8px;font-size:11px;font-weight:650;cursor:pointer}
 .qsbt-mini-seg button.active{background:#fff;color:#2457d6;box-shadow:0 1px 3px rgba(18,40,80,.12)}
-.qsbt-priority{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
-.qsbt-priority button{height:36px;border:1px solid #dee5ef;border-radius:9px;background:#fff;color:#637188;font-size:12.5px;font-weight:600;cursor:pointer;transition:.14s}
-.qsbt-priority button:hover{border-color:#a9bef0;background:#f8faff}
-.qsbt-priority button.active{border-color:#3a6fe0;background:#edf3ff;color:#2457d6;box-shadow:inset 0 0 0 1px #3a6fe0}
+/* ── 四档优先级进度条 ── */
+.qsbt-ps-mount{min-height:44px}
+.qsbt-ps{position:relative;height:44px;width:100%;max-width:300px;touch-action:none;cursor:pointer;user-select:none;-webkit-user-select:none}
+.qsbt-ps-track{position:absolute;left:0;right:0;top:16px;height:12px;border-radius:999px;background:#98a6b8;overflow:hidden;box-shadow:inset 0 1px 2px rgba(23,37,60,.18),inset 0 -1px 1px rgba(255,255,255,.22)}
+.qsbt-ps-canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.qsbt-ps-glow{position:absolute;left:-7px;right:-7px;top:9px;height:26px;border-radius:999px;pointer-events:none;opacity:0;transition:opacity .4s;box-shadow:0 0 16px 2px rgba(245,158,11,.52),0 0 5px 1px rgba(253,224,71,.5)}
+.qsbt-ps[data-level="high"] .qsbt-ps-glow{opacity:1}
+.qsbt-ps[data-level="urgent"] .qsbt-ps-glow{opacity:0;transition:none}
+.qsbt-ps-arc{position:absolute;left:-13px;right:-13px;top:3px;height:38px;overflow:visible;pointer-events:none;opacity:0}
+.qsbt-ps-arc .s1{animation:qsbtArcFlick 1.15s linear infinite}
+.qsbt-ps-arc .s2{animation:qsbtArcFlick2 .9s linear infinite}
+.qsbt-ps-thumb{position:absolute;top:9px;left:0;width:26px;height:26px;margin-left:-13px;border-radius:50%;background:#fff;box-shadow:0 1px 5px rgba(15,30,60,.3),0 4px 10px rgba(15,30,60,.14),0 0 0 .5px rgba(20,35,60,.06);transform:translateX(0);will-change:transform;pointer-events:none}
+.qsbt-ps-thumb:focus-visible{box-shadow:0 0 0 3px rgba(58,111,224,.4),0 1px 5px rgba(15,30,60,.3)}
+.qsbt-ps[data-level="urgent"] .qsbt-ps-thumb{box-shadow:0 1px 5px rgba(190,24,50,.45),0 4px 12px rgba(255,42,85,.28),0 0 0 .5px rgba(255,42,85,.3)}
+@keyframes qsbtArcFlick{0%{stroke-opacity:.9}9%{stroke-opacity:.3}14%{stroke-opacity:1}23%{stroke-opacity:.45}31%{stroke-opacity:.95}44%{stroke-opacity:.6}57%{stroke-opacity:1}66%{stroke-opacity:.35}78%{stroke-opacity:.9}89%{stroke-opacity:.55}100%{stroke-opacity:.9}}
+@keyframes qsbtArcFlick2{0%{stroke-opacity:.5}18%{stroke-opacity:.95}27%{stroke-opacity:.35}41%{stroke-opacity:.85}55%{stroke-opacity:.5}70%{stroke-opacity:1}83%{stroke-opacity:.4}100%{stroke-opacity:.5}}
+@media (prefers-reduced-motion:reduce){.qsbt-ps-arc .s1,.qsbt-ps-arc .s2{animation:none}}
 .qsbt-suggestion{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:8px;color:#98a3b4;font-size:11.5px}
 .qsbt-suggestion>svg{width:13px;height:13px;flex:none;color:#6688c7}
 .qsbt-suggestion button{border:1px solid #dce4f1;border-radius:6px;background:#f9fbff;color:#4b648f;padding:3px 7px;font-size:11px;cursor:pointer}
@@ -5004,6 +5017,474 @@
     ? requestAnimationFrame
     : fn => setTimeout(fn, 0);
 
+  // ═══ 四档优先级进度条组件（low / medium / high / urgent）═══
+  /* 视觉状态 = f(p)：单一连续进度值 p 驱动滑块位移、Canvas 渐变逐帧插值与
+     粒子速度/密度/RGB 色调；逻辑档位在点击/拖拽抬起、键盘与 setValue 时立即
+     提交（防快点提交漏传新值），视觉 p 随后平滑 tween 收敛。
+     渐变与粒子画在同一 Canvas：底层按填充宽跨度插值 4-stop 渐变，上层叠加半透
+     明光点粒子；档位间永不重置粒子位置，仅平滑加减速与色调/密度过渡。 */
+  const PRIORITY_LEVELS = ['low', 'medium', 'high', 'urgent'];
+  const PRIORITY_VALUE_BY_LEVEL = { low: 'LOW', medium: 'MEDIUM', high: 'HIGH', urgent: 'URGENT' };
+  const PRIORITY_LEVEL_BY_VALUE = { LOW: 'low', MEDIUM: 'medium', HIGH: 'high', URGENT: 'urgent' };
+  const PRIORITY_LABELS = { low: '低', medium: '中', high: '高', urgent: '紧急' };
+  const PRIORITY_STOPS = [0, 1 / 3, 2 / 3, 1];
+  /* 各档 4-stop 渐变：{p, c} 位置与颜色同时插值；3-stop 档位以中点补位对齐，
+     避免跨档过渡时右侧出现平色带 */
+  const PRIORITY_GRADIENTS = {
+    low: [{ p: 0, c: [152, 166, 184] }, { p: 1 / 3, c: [152, 166, 184] }, { p: 2 / 3, c: [152, 166, 184] }, { p: 1, c: [152, 166, 184] }],
+    medium: [{ p: 0, c: [90, 193, 142] }, { p: 1 / 3, c: [0, 184, 169] }, { p: 2 / 3, c: [0, 153, 255] }, { p: 1, c: [59, 130, 246] }],
+    high: [{ p: 0, c: [253, 224, 71] }, { p: 0.5, c: [245, 158, 11] }, { p: 0.5, c: [245, 158, 11] }, { p: 1, c: [217, 119, 6] }],
+    urgent: [{ p: 0, c: [220, 38, 38] }, { p: 0.5, c: [239, 68, 68] }, { p: 0.5, c: [239, 68, 68] }, { p: 1, c: [255, 42, 85] }]
+  };
+  /* 粒子参数：count 目标密度、speed 基准流速（px/s）、tint 粒子 RGB 色调 */
+  const PRIORITY_PARTICLES = {
+    low: { count: 0, speed: 0, tint: [255, 255, 255] },
+    medium: { count: 26, speed: 22, tint: [255, 255, 255] },
+    high: { count: 34, speed: 30, tint: [255, 240, 200] },
+    urgent: { count: 44, speed: 42, tint: [255, 214, 224] }
+  };
+  const PRIORITY_PARTICLE_MAX = 44;     // 粒子池上限（各档 count 最大值）
+  const PRIORITY_TRACK_H = 12;          // 轨道高度
+  const PRIORITY_THUMB = 26;            // 滑块直径
+  const PRIORITY_EDGE_FADE = 16;        // 距填充右端多少 px 内粒子平滑淡出
+  const PRIORITY_TWEEN_MS = 480;        // 档位间位移/色彩过渡时长
+  const PRIORITY_REDUCED_MS = 120;      // prefers-reduced-motion 下的过渡时长
+  const PRIORITY_DRAG_THRESHOLD = 4;    // 位移超过该 px 才由「点击意图」切换为实时拖拽
+  const PRIORITY_ARC_DELAY = 0.55;      // 电弧随填充推进点亮：p 越过该比例后渐显
+
+  function clamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+
+  /* 位置 p → 最近档位（停靠点 0 / 1/3 / 2/3 / 1） */
+  function snapPriorityLevel(p) {
+    return PRIORITY_LEVELS[Math.round(clamp01(p) * 3)] || 'low';
+  }
+
+  /* p → 档位间连续插值状态：渐变 stops（位置+颜色）、粒子密度/流速/色调 */
+  function levelMixAt(p) {
+    const x = clamp01(p) * 3;
+    const i = Math.min(2, Math.floor(x));
+    const t = x - i;
+    const ga = PRIORITY_GRADIENTS[PRIORITY_LEVELS[i]];
+    const gb = PRIORITY_GRADIENTS[PRIORITY_LEVELS[i + 1]];
+    const stops = ga.map((s, k) => ({
+      p: s.p + (gb[k].p - s.p) * t,
+      c: s.c.map((v, ch) => Math.round(v + (gb[k].c[ch] - v) * t))
+    }));
+    const pa = PRIORITY_PARTICLES[PRIORITY_LEVELS[i]];
+    const pb = PRIORITY_PARTICLES[PRIORITY_LEVELS[i + 1]];
+    return {
+      index: i,
+      t,
+      stops,
+      count: pa.count + (pb.count - pa.count) * t,
+      speed: pa.speed + (pb.speed - pa.speed) * t,
+      tint: pa.tint.map((v, ch) => Math.round(v + (pb.tint[ch] - v) * t))
+    };
+  }
+
+  /* cubic-bezier(0.22, 1, 0.36, 1) 采样：牛顿迭代解 x(t) 后取 y(t) */
+  function priorityEase(x) {
+    const x1 = 0.22, x2 = 0.36, y1 = 1, y2 = 1;
+    const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
+    const cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+    const px = clamp01(x);
+    const sampleX = t => ((ax * t + bx) * t + cx) * t;
+    const sampleY = t => ((ay * t + by) * t + cy) * t;
+    const sampleDX = t => (3 * ax * t + 2 * bx) * t + cx;
+    let t = px;
+    for (let i = 0; i < 8; i++) {
+      const err = sampleX(t) - px;
+      if (Math.abs(err) < 1e-5) break;
+      const d = sampleDX(t);
+      if (Math.abs(d) < 1e-6) break;
+      t -= err / d;
+    }
+    return sampleY(Math.max(0, Math.min(1, t)));
+  }
+
+  let sliderUidSeq = 0;
+
+  /* 创建四档优先级进度条。mount 为挂载容器；value 为初始档位（组件自身默认
+     low，业务侧显式传入当前值实现无动画落位）；onChange(level, value) 在逻辑
+     档位提交时同步回调；返回 { el, getValue, setValue, refresh, destroy }。 */
+  function createPrioritySlider(options) {
+    const opts = options || {};
+    const mount = opts.mount;
+    if (!mount || typeof mount.appendChild !== 'function') return null;
+    const uid = ++sliderUidSeq;
+    const onChange = typeof opts.onChange === 'function' ? opts.onChange : null;
+    const levelValue = lv => (opts.valueByLevel && opts.valueByLevel[lv]) || PRIORITY_VALUE_BY_LEVEL[lv];
+
+    const startLevel = PRIORITY_LEVELS.includes(opts.value) ? opts.value : 'low';
+    const root = document.createElement('div');
+    root.className = 'qsbt-ps';
+    root.setAttribute('data-level', startLevel);
+    root.innerHTML = `
+      <div class="qsbt-ps-track"><canvas class="qsbt-ps-canvas"></canvas></div>
+      <div class="qsbt-ps-glow"></div>
+      <svg class="qsbt-ps-arc" aria-hidden="true">
+        <defs>
+          <filter id="qsbt-ps-arc-f-${uid}" x="-20%" y="-150%" width="140%" height="400%">
+            <feTurbulence type="turbulence" baseFrequency="0.012 0.45" numOctaves="2" seed="7" result="n"/>
+            <feDisplacementMap in="SourceGraphic" in2="n" scale="10" xChannelSelector="R" yChannelSelector="G"/>
+          </filter>
+        </defs>
+        <g filter="url(#qsbt-ps-arc-f-${uid})">
+          <rect class="s1" x="13" y="13" width="240" height="12" rx="6" fill="none" stroke="#ff2a55" stroke-width="2.6" stroke-opacity="0.45"/>
+          <rect class="s2" x="13" y="13" width="240" height="12" rx="6" fill="none" stroke="#ff5c7d" stroke-width="1.2" stroke-opacity="0.9"/>
+        </g>
+      </svg>
+      <div class="qsbt-ps-thumb" role="slider" tabindex="0" aria-label="优先级" aria-valuemin="0" aria-valuemax="3" aria-valuenow="${PRIORITY_LEVELS.indexOf(startLevel)}" aria-valuetext="${PRIORITY_LABELS[startLevel]}"></div>`;
+    mount.appendChild(root);
+
+    const track = root.querySelector('.qsbt-ps-track');
+    const canvas = root.querySelector('.qsbt-ps-canvas');
+    const thumb = root.querySelector('.qsbt-ps-thumb');
+    const arc = root.querySelector('.qsbt-ps-arc');
+    const arcRects = arc ? Array.prototype.slice.call(arc.querySelectorAll('.s1,.s2')) : [];
+    const turbulence = arc ? arc.querySelector('feTurbulence') : null;
+
+    const thumbR = PRIORITY_THUMB / 2;
+    let destroyed = false;
+    let committedLevel = startLevel;
+    let p = PRIORITY_STOPS[Math.max(0, PRIORITY_LEVELS.indexOf(startLevel))];
+    let tween = null;          // { from, to, startMs, dur }
+    let dragging = false;
+    let pending = null;        // pointerdown 后未超阈值的「点击意图」
+    let W = 240;
+    let ctx = null;
+    let layerAlpha = startLevel === 'low' ? 0 : 1;   // 粒子层整体透明度
+    let arcAlpha = 0;          // 电弧亮度（独立 lerp，防进出紧急档跳变闪断）
+    let clockMs = 0;
+    let lastRaw = null;
+    let lastSeedMs = -1e9;
+    let running = false;
+    let frameId = 0;
+    let paused = false;
+    let ro = null;
+    let io = null;
+    let mqReduce = null;
+    try { mqReduce = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null; } catch (e) { mqReduce = null; }
+    const reduced = () => { try { return !!(mqReduce && mqReduce.matches); } catch (e) { return false; } };
+
+    const particles = [];
+    for (let i = 0; i < PRIORITY_PARTICLE_MAX; i++) {
+      particles.push({ on: false, x: 0, y0: 6, r: 2, a: 0.4, phase: 0, tw: 1, vx: 1, fade: 0 });
+    }
+
+    const usable = () => Math.max(1, W - thumbR * 2);
+    const xOf = pv => thumbR + clamp01(pv) * usable();
+    const posFromClientX = clientX => {
+      let left = 0, width = W;
+      try {
+        const rect = root.getBoundingClientRect ? root.getBoundingClientRect() : null;
+        if (rect) { left = rect.left || 0; width = rect.width || W; }
+      } catch (e) { /* 桩环境无几何信息 */ }
+      return clamp01(((clientX || 0) - left - thumbR) / Math.max(1, width - thumbR * 2));
+    };
+
+    function reducedDur() { return reduced() ? PRIORITY_REDUCED_MS : PRIORITY_TWEEN_MS; }
+
+    function measure() {
+      if (destroyed) return;
+      let w = 0;
+      try { w = track && track.getBoundingClientRect ? track.getBoundingClientRect().width : 0; } catch (e) { w = 0; }
+      W = Math.max(60, Math.round(w) || 240);
+      const dpr = Math.min((typeof devicePixelRatio === 'number' && devicePixelRatio > 0) ? devicePixelRatio : 1, 2);
+      if (canvas) {
+        canvas.width = Math.max(1, Math.round(W * dpr));
+        canvas.height = Math.max(1, Math.round(PRIORITY_TRACK_H * dpr));
+      }
+      ctx = canvas && typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
+      if (ctx && typeof ctx.setTransform === 'function') ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      arcRects.forEach(r => { try { r.setAttribute('width', String(W)); } catch (e) { } });
+      applyVisual();
+    }
+
+    function applyVisual() {
+      if (destroyed) return;
+      if (thumb) thumb.style.transform = `translateX(${xOf(p)}px)`;
+      drawFrame(clockMs / 1000);
+    }
+
+    function drawFrame(timeSec) {
+      if (!ctx || destroyed) return;
+      const fillW = xOf(p);
+      ctx.clearRect(0, 0, W, PRIORITY_TRACK_H);
+      if (fillW < 0.5) return;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, fillW, PRIORITY_TRACK_H);
+      ctx.clip();
+      const mix = levelMixAt(p);
+      /* 渐变跨度跟填充宽：33% 宽即完整呈现青绿→蔚蓝，66% 宽即完整呈现鎏金三段 */
+      const grad = ctx.createLinearGradient(0, 0, Math.max(fillW, 1), 0);
+      mix.stops.forEach(s => grad.addColorStop(clamp01(s.p), `rgb(${s.c[0]},${s.c[1]},${s.c[2]})`));
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, fillW, PRIORITY_TRACK_H);
+      if (layerAlpha > 0.01) {
+        const tintCss = `rgb(${mix.tint[0]},${mix.tint[1]},${mix.tint[2]})`;
+        for (const pt of particles) {
+          if (!pt.on || pt.fade <= 0.01) continue;
+          const edge = Math.max(0, Math.min(1, (fillW - pt.x) / PRIORITY_EDGE_FADE));
+          const y = Math.max(pt.r, Math.min(PRIORITY_TRACK_H - pt.r, pt.y0 + Math.sin(timeSec * 1.1 + pt.phase) * 1.4));
+          const a = pt.a * pt.fade * layerAlpha * edge * (0.78 + 0.22 * Math.sin(timeSec * pt.tw * 2 + pt.phase));
+          if (a <= 0.01) continue;
+          ctx.globalAlpha = Math.max(0, Math.min(1, a));
+          ctx.fillStyle = tintCss;
+          ctx.beginPath();
+          ctx.arc(pt.x, y, pt.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+      }
+      ctx.restore();
+    }
+
+    function updateParticles(dt, timeSec) {
+      if (!ctx) return;   // 无 2D 上下文（Node 桩环境）不做粒子模拟，避免空转帧
+      const mix = levelMixAt(p);
+      const target = Math.round(mix.count);
+      const speedPx = mix.speed;
+      const right = xOf(p);
+      for (let i = 0; i < particles.length; i++) {
+        const pt = particles[i];
+        const want = i < target;
+        if (!pt.on && want) {
+          pt.on = true;
+          pt.x = -Math.random() * 10;
+          pt.y0 = 3 + Math.random() * (PRIORITY_TRACK_H - 6);
+          pt.r = 1 + Math.random() * 2;
+          pt.a = 0.2 + Math.random() * 0.4;
+          pt.phase = Math.random() * Math.PI * 2;
+          pt.tw = 0.6 + Math.random() * 1.2;
+          pt.vx = 0.6 + Math.random() * 0.8;
+          pt.fade = 0;
+        } else if (pt.on && !want) {
+          pt.fade -= dt * 2.4;              // 档位降密度：原粒子平滑淡出消散
+          if (pt.fade <= 0) { pt.on = false; continue; }
+        }
+        if (!pt.on) continue;
+        if (pt.fade < 1) pt.fade = Math.min(1, pt.fade + dt * 1.7);   // 渐显缓起（Ease-in）
+        pt.x += pt.vx * speedPx * dt;
+        if (pt.x > right + 2) pt.x = -Math.random() * 6;              // 右端滑块处消散后左侧循环重生
+      }
+    }
+
+    function tick(rawNow) {
+      let dt = 0.0167;
+      if (typeof rawNow === 'number' && rawNow > 0 && lastRaw != null) {
+        dt = Math.max(0, Math.min(0.05, (rawNow - lastRaw) / 1000));
+      }
+      lastRaw = typeof rawNow === 'number' && rawNow > 0 ? rawNow : null;
+      clockMs += dt * 1000;
+      const timeSec = clockMs / 1000;
+
+      let tweenActive = false;
+      if (tween) {
+        const t = Math.max(0, Math.min(1, (clockMs - tween.startMs) / tween.dur));
+        p = tween.from + (tween.to - tween.from) * priorityEase(t);
+        if (t >= 1) { p = tween.to; tween = null; } else tweenActive = true;
+      }
+
+      if (thumb) thumb.style.transform = `translateX(${xOf(p)}px)`;
+      const reduce = reduced();
+      const targetCount = reduce ? 0 : Math.round(levelMixAt(p).count);
+      const layerTarget = targetCount > 0 ? 1 : 0;
+
+      if (ctx) {
+        layerAlpha += (layerTarget - layerAlpha) * Math.min(1, dt * 4.5);
+        if (layerAlpha < 0.005) layerAlpha = 0;
+        if (layerAlpha > 0.995) layerAlpha = 1;
+        updateParticles(dt, timeSec);
+        drawFrame(timeSec);
+      } else {
+        /* Node 桩环境：无 2D 上下文时跳过逐帧模拟，状态直达目标，动画帧即停 */
+        layerAlpha = layerTarget;
+      }
+
+      /* 电弧独立衰减：目标 = 已提交紧急档且非拖拽中，随填充推进点亮，退出自然熄灭 */
+      const arcTarget = (committedLevel === 'urgent' && !dragging)
+        ? clamp01((p - PRIORITY_ARC_DELAY) / (1 - PRIORITY_ARC_DELAY))
+        : 0;
+      if (ctx) {
+        arcAlpha += (arcTarget - arcAlpha) * Math.min(1, dt * 6);
+        if (arcAlpha < 0.005) arcAlpha = 0;
+        if (arcAlpha > 0.995) arcAlpha = 1;
+        if (arc) arc.style.opacity = arcAlpha.toFixed(3);
+        if (arcAlpha > 0.05 && !reduce && clockMs - lastSeedMs > 100) {
+          lastSeedMs = clockMs;
+          if (turbulence) { try { turbulence.setAttribute('seed', String((Math.random() * 1000) | 0)); } catch (e) { } }
+        }
+      } else {
+        arcAlpha = arcTarget;
+      }
+
+      /* 停止条件：p 已到位且粒子层/电弧均归零（无 ctx 时特效视为不活跃） */
+      const particleActive = ctx ? (targetCount > 0 || layerAlpha > 0.01) : false;
+      const arcActive = ctx ? (arcTarget > 0 || arcAlpha > 0.01) : false;
+      return tweenActive || dragging || particleActive || arcActive;
+    }
+
+    const rafFn = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn => setTimeout(fn, 16));
+    const cancelFn = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : (id => clearTimeout(id));
+
+    function schedule() {
+      if (destroyed || paused || running) return;
+      running = true;
+      frameId = rafFn(step);
+    }
+
+    function step(rawNow) {
+      running = false;
+      frameId = 0;
+      if (destroyed || paused) return;
+      if (tick(rawNow)) schedule();
+    }
+
+    function commit(level, opts2) {
+      const lv = PRIORITY_LEVELS.includes(level) ? level : 'low';
+      const changed = lv !== committedLevel;
+      committedLevel = lv;
+      try { root.setAttribute('data-level', lv); } catch (e) { }
+      if (thumb) {
+        try { thumb.setAttribute('aria-valuenow', String(PRIORITY_LEVELS.indexOf(lv))); } catch (e) { }
+        try { thumb.setAttribute('aria-valuetext', PRIORITY_LABELS[lv]); } catch (e) { }
+      }
+      if (changed || (opts2 && opts2.force)) {
+        const value = levelValue(lv);
+        if (onChange) { try { onChange(lv, value); } catch (e) { } }
+        try {
+          if (typeof root.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+            root.dispatchEvent(new CustomEvent('qsbt-priority-change', { detail: { level: lv, value }, bubbles: true, composed: true }));
+          }
+        } catch (e) { /* 桩环境无 CustomEvent */ }
+      }
+    }
+
+    function tweenTo(level) {
+      const idx = PRIORITY_LEVELS.indexOf(level);
+      tween = { from: p, to: PRIORITY_STOPS[idx < 0 ? 0 : idx], startMs: clockMs, dur: reducedDur() };
+    }
+
+    function jumpTo(level) {
+      tween = null;
+      p = PRIORITY_STOPS[Math.max(0, PRIORITY_LEVELS.indexOf(level))];
+      applyVisual();
+    }
+
+    function onPointerDown(e) {
+      if (destroyed || paused) return;
+      if (e && typeof e.button === 'number' && e.button !== 0) return;
+      pending = { x: e ? e.clientX : 0, id: e ? e.pointerId : null };
+      dragging = false;
+      try { if (typeof root.setPointerCapture === 'function' && e && e.pointerId != null) root.setPointerCapture(e.pointerId); } catch (err) { }
+      if (e && e.preventDefault) { try { e.preventDefault(); } catch (err) { } }
+    }
+
+    function onPointerMove(e) {
+      if (destroyed || paused || !pending) return;
+      if (e && pending.id != null && e.pointerId != null && e.pointerId !== pending.id) return;
+      const cx = e ? e.clientX : 0;
+      if (!dragging) {
+        if (Math.abs(cx - pending.x) <= PRIORITY_DRAG_THRESHOLD) return;   // 4px 内仍视为点击意图
+        dragging = true;
+        tween = null;   // 实时拖拽接管，取消进行中的点击 tween
+      }
+      p = posFromClientX(cx);   // 拖拽实时预览视觉 f(p)，逻辑档位抬起才提交
+      applyVisual();
+      schedule();
+    }
+
+    function onPointerUp(e) {
+      if (destroyed || !pending) return;
+      const wasDragging = dragging;
+      const clickX = pending.x;
+      pending = null;
+      try { if (typeof root.releasePointerCapture === 'function' && e && e.pointerId != null) root.releasePointerCapture(e.pointerId); } catch (err) { }
+      const level = wasDragging
+        ? snapPriorityLevel(p)
+        : snapPriorityLevel(posFromClientX(e ? e.clientX : clickX));
+      dragging = false;
+      commit(level);   // 抬起即提交逻辑值，视觉随后 tween 收敛
+      tweenTo(level);
+      schedule();
+    }
+
+    function onKeyDown(e) {
+      if (destroyed || paused) return;
+      const key = e && e.key;
+      const idx = Math.max(0, PRIORITY_LEVELS.indexOf(committedLevel));
+      let lv = null;
+      if (key === 'ArrowRight' || key === 'ArrowUp') lv = PRIORITY_LEVELS[Math.min(3, idx + 1)];
+      else if (key === 'ArrowLeft' || key === 'ArrowDown') lv = PRIORITY_LEVELS[Math.max(0, idx - 1)];
+      else if (key === 'Home') lv = 'low';
+      else if (key === 'End') lv = 'urgent';
+      else if (key === 'Enter' || key === ' ') lv = PRIORITY_LEVELS[(idx + 1) % 4];   // 无指针设备的循环换档
+      else return;
+      if (e && e.preventDefault) { try { e.preventDefault(); } catch (err) { } }
+      commit(lv);
+      tweenTo(lv);
+      schedule();
+    }
+
+    /* pointerdown 绑定在 44px 根节点上扩大点击热区（滑块本体 pointer-events:none） */
+    root.addEventListener('pointerdown', onPointerDown);
+    root.addEventListener('pointermove', onPointerMove);
+    root.addEventListener('pointerup', onPointerUp);
+    root.addEventListener('pointercancel', onPointerUp);
+    if (thumb && typeof thumb.addEventListener === 'function') thumb.addEventListener('keydown', onKeyDown);
+
+    if (typeof ResizeObserver === 'function') {
+      try {
+        ro = new ResizeObserver(() => { if (!destroyed) measure(); });
+        ro.observe(track || root);
+      } catch (e) { ro = null; }
+    }
+    if (typeof IntersectionObserver === 'function') {
+      try {
+        io = new IntersectionObserver(entries => {
+          const visible = entries && entries.some(en => en.isIntersecting);
+          paused = !visible;
+          if (!paused && !destroyed) schedule();
+        });
+        io.observe(root);
+      } catch (e) { io = null; }
+    }
+
+    measure();
+
+    return {
+      el: root,
+      getValue: () => committedLevel,
+      setValue(level, opts2) {
+        const lv = PRIORITY_LEVELS.includes(level) ? level : 'low';
+        const animate = !(opts2 && opts2.animate === false);
+        if (lv === committedLevel && !dragging) {
+          if (!animate) jumpTo(lv);   // 重挂同步：值未变仅对齐视觉
+          return;
+        }
+        commit(lv, { force: !!(opts2 && opts2.force) });
+        if (animate) tweenTo(lv); else jumpTo(lv);
+        schedule();
+      },
+      refresh() { measure(); },
+      destroy() {
+        if (destroyed) return;
+        destroyed = true;
+        try { if (frameId) cancelFn(frameId); } catch (e) { }
+        frameId = 0;
+        try { if (ro && typeof ro.disconnect === 'function') ro.disconnect(); } catch (e) { }
+        try { if (io && typeof io.disconnect === 'function') io.disconnect(); } catch (e) { }
+        if (thumb && typeof thumb.removeEventListener === 'function') thumb.removeEventListener('keydown', onKeyDown);
+        try { if (typeof root.remove === 'function') root.remove(); } catch (e) { }
+      },
+      get destroyed() { return destroyed; }
+    };
+  }
+
+  let prioritySliderInst = null;
+
   function getAuth() {
     const s = gmGet(OPS_SESSION_KEY, null);
     if (!s || !s.token) return null;
@@ -5062,6 +5543,42 @@
         if (input) { if (input.focus) input.focus(); if (input.select) input.select(); }
       });
     }
+    if (S.open && S.step === 'edit') {
+      raf(() => {
+        if (shadow && S.open && S.step === 'edit') mountPrioritySlider();
+      });
+    } else if (prioritySliderInst) {
+      /* 离开编辑步（关闭/预览/提交）即销毁，杜绝分离 DOM 上的空转动画帧 */
+      prioritySliderInst.destroy();
+      prioritySliderInst = null;
+    }
+  }
+
+  /* 编辑步渲染后挂载/复用四档优先级进度条（幂等）。
+     重绘时优先把已有实例的节点原样重挂回新 mount（粒子与动效状态不重置）；
+     实例不存在（如预览步往返销毁重建）时按当前 #qsbtPriority 值无动画初始化。 */
+  function mountPrioritySlider() {
+    if (!shadow) return;
+    const mount = shadow.querySelector('.qsbt-ps-mount');
+    if (!mount) return;
+    const hidden = shadow.querySelector('#qsbtPriority');
+    const level = PRIORITY_LEVEL_BY_VALUE[(hidden && hidden.value) || ''] || 'low';
+    if (prioritySliderInst && !prioritySliderInst.destroyed) {
+      if (prioritySliderInst.el.parentElement !== mount) mount.appendChild(prioritySliderInst.el);
+      prioritySliderInst.setValue(level, { animate: false });
+      prioritySliderInst.refresh();
+      return;
+    }
+    prioritySliderInst = createPrioritySlider({
+      mount,
+      value: level,
+      onChange: lv => {
+        /* 逻辑档位提交时立即写回隐藏域（readForm/预览回显/payload 均依赖它） */
+        const h = shadow && shadow.querySelector('#qsbtPriority');
+        const v = PRIORITY_VALUE_BY_LEVEL[lv];
+        if (h && h.value !== v) h.value = v;
+      }
+    });
   }
 
   function renderOverlay() {
@@ -5631,10 +6148,8 @@
         </div>
         <div class="qsbt-field">
           <label class="qsbt-label">优先级</label>
-          <div class="qsbt-priority" data-a="priority-group">
-            ${(meta.priorities || FALLBACK_TICKET_META.priorities).map(p => `<button type="button" data-a="priority" data-priority="${esc(p.value)}" class="${p.value === priority ? 'active' : ''}">${esc(p.label)}</button>`).join('')}
-            <input type="hidden" id="qsbtPriority" value="${esc(priority)}">
-          </div>
+          <div class="qsbt-ps-mount"></div>
+          <input type="hidden" id="qsbtPriority" value="${esc(priority)}">
         </div>
       </div>
 
@@ -5821,6 +6336,10 @@
 
   function destroy() {
     closeSheet();
+    if (prioritySliderInst) {
+      prioritySliderInst.destroy();
+      prioritySliderInst = null;
+    }
     if (host) {
       host.remove();
       host = null;
@@ -6398,12 +6917,6 @@
       await prepareForm();
       return;
     }
-    if (action === 'priority' || actionEl.hasAttribute('data-priority')) {
-      const hidden = shadow.querySelector('#qsbtPriority');
-      if (hidden) hidden.value = actionEl.getAttribute('data-priority');
-      actionEl.parentElement.querySelectorAll('[data-priority]').forEach(b => b.classList.toggle('active', b === actionEl));
-      return;
-    }
   }
 
   async function onSubmit(event) {
@@ -6639,7 +7152,17 @@
     openSheet,
     openReviewSheet,
     closeSheet,
-    getState: () => ({ open: S.open, step: S.step, error: S.error, form: S.form, context: S.context, assignees: S.assignees })
+    getState: () => ({ open: S.open, step: S.step, error: S.error, form: S.form, context: S.context, assignees: S.assignees }),
+    getPrioritySlider: () => prioritySliderInst,
+    /* 供 chrome-devtools 热注入调试与回归测试使用 */
+    prioritySlider: {
+      create: createPrioritySlider,
+      snap: snapPriorityLevel,
+      mix: levelMixAt,
+      ease: priorityEase,
+      LEVELS: PRIORITY_LEVELS,
+      VALUE_BY_LEVEL: PRIORITY_VALUE_BY_LEVEL
+    }
   };
 
   return { openReviewSheet, openSheet, closeSheet, destroy, getState: pageWin.__QSBT_TICKET__.getState };

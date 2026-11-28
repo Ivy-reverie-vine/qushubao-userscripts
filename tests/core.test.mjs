@@ -378,6 +378,7 @@ function createEnv({
     fetchCalls,
     downloads,
     blobRegistry,
+    ctx,
     FakeXHR,
     bar,
     sessionStore,
@@ -3595,6 +3596,7 @@ function createWizardNodeFactory() {
       }
       if (html.includes('id="qsbtAttachInput"')) body.appendChild(inputById('qsbtAttachInput', ''));
       if (html.includes('id="qsbtPaste"')) body.appendChild(inputById('qsbtPaste', ''));
+      if (html.includes('qsbt-ps-mount')) body.appendChild(el('qsbt-ps-mount'));
     }
 
     // 成功步工单号
@@ -4752,4 +4754,304 @@ test('一键提工单：采集经 work/list 展开执行订单内 RPA 失败 wor
   pageWinObj.history.pushState({}, '', '/mallQuan/otherPage');
   await drain();
   assert.equal(body.querySelector('#qsb-ticket-root'), null, 'teardown 应移除向导宿主');
+});
+
+// ═══ 四档优先级进度条 ═══
+test('四档优先级进度条：吸附边界、档位插值与缓动采样', () => {
+  const env = createEnv();
+  env.boot();
+  const ps = env.ctx.__QSBT_TICKET__.prioritySlider;
+  assert.ok(ps, '应导出进度条纯函数集');
+
+  // 吸附：停靠点 0 / 1/3 / 2/3 / 1，边界在 1/6、1/2、5/6
+  assert.equal(ps.snap(0), 'low');
+  assert.equal(ps.snap(0.16), 'low');
+  assert.equal(ps.snap(0.17), 'medium');
+  assert.equal(ps.snap(0.34), 'medium');
+  assert.equal(ps.snap(0.5), 'high');
+  assert.equal(ps.snap(0.66), 'high');
+  assert.equal(ps.snap(0.67), 'high');
+  assert.equal(ps.snap(0.83), 'high');
+  assert.equal(ps.snap(0.84), 'urgent');
+  assert.equal(ps.snap(1), 'urgent');
+  assert.equal(ps.snap(-2), 'low', '越界应钳制到 low');
+  assert.equal(ps.snap(9), 'urgent', '越界应钳制到 urgent');
+
+  // 插值：medium↔high 中点，位置与颜色同时插值（3-stop 档以中点补位无平色带）
+  const mix = ps.mix(0.5);
+  assert.equal(mix.index, 1);
+  assert.ok(Math.abs(mix.t - 0.5) < 1e-9);
+  assert.equal(mix.count, 30, '粒子密度应线性插值 26→34 中点 30');
+  assert.equal(JSON.stringify(mix.tint), JSON.stringify([255, 248, 228]), '粒子 RGB 色调应跨档平滑过渡');
+  assert.equal(JSON.stringify(mix.stops[0].c), JSON.stringify([172, 209, 107]), '首 stop 颜色应取两档中点');
+  assert.ok(Math.abs(mix.stops[1].p - 5 / 12) < 1e-9, 'stop 位置应同时插值');
+  assert.ok(Math.abs(mix.stops[2].p - 7 / 12) < 1e-9, 'stop 位置应同时插值');
+
+  // 任意 p 下 stops 位置保持单调（防渐变反转）
+  for (const pv of [0.1, 0.3, 0.5, 0.7, 0.9, 1]) {
+    const m = ps.mix(pv);
+    for (let k = 1; k < 4; k++) {
+      assert.ok(m.stops[k].p >= m.stops[k - 1].p - 1e-9, `stops 位置应单调 @p=${pv}`);
+    }
+  }
+
+  // 缓动：cubic-bezier(0.22,1,0.36,1) 端点精确、单调、不越界
+  assert.equal(ps.ease(0), 0);
+  assert.equal(ps.ease(1), 1);
+  assert.ok(ps.ease(0.5) > 0.7 && ps.ease(0.5) < 1, 'ease(0.5) 应接近但不越过 1');
+  assert.ok(ps.ease(0.25) < ps.ease(0.5) && ps.ease(0.5) < ps.ease(0.75), 'ease 应单调递增');
+});
+
+test('四档优先级进度条：编辑步挂载同步、点击/拖拽提交分离、重绘复用与 teardown 清理', async () => {
+  const gmStore = {
+    qsb_ops_session_v1: { token: 'ops-tok-ps', userId: '2094965593290600449', account: '青藤', name: '青藤', syncedAt: Date.now() }
+  };
+  const gmRequests = [];
+  const { makeNode, setRoot } = createWizardNodeFactory();
+  const timers = [];
+  const drain = async (limit = 400) => {
+    for (let i = 0; i < limit && timers.length; i++) {
+      timers.shift()();
+      await new Promise(r => setImmediate(r));
+    }
+    for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
+  };
+  /* 向导打开/重绘由微任务推进，编辑步的 raf 挂载钩子常在 drain 尾随 yield 期间
+     才入队，需再跑一轮 drain 才会执行——settle = 连续多轮 drain 直至静止 */
+  const settle = async (rounds = 4) => { for (let i = 0; i < rounds; i++) await drain(); };
+  const today = localYmd();
+
+  const body = makeNode('body');
+  setRoot(body);
+  const head = makeNode('head');
+  const accountEl = makeNode('span');
+  accountEl.className = 'account-name___cklle';
+  accountEl.textContent = '运维_青藤';
+  body.appendChild(accountEl);
+
+  const table = makeNode('div'); table.className = 'ant-table';
+  const thead = makeNode('div'); thead.className = 'ant-table-thead';
+  ['计划名称', '店铺', '取数执行', '最近运行开始时间', '操作'].forEach(h => {
+    const th = makeNode('th'); th.textContent = h; thead.appendChild(th);
+  });
+  const tbody = makeNode('div'); tbody.className = 'ant-table-tbody';
+  const row = makeNode('tr'); row.className = 'ant-table-row';
+  row.setAttribute('data-row-key', '9805e731c6ffc46d4fdd58f3cc44cc5b');
+  ['033抖音千川推广任务-默认', 'DP-狂想登山专卖店-鞋类', '运行失败', `${today} 09:41:00`, ''].forEach((txt, idx) => {
+    const td = makeNode('td');
+    if (idx === 4) {
+      const a = makeNode('a'); a.textContent = '运行详情';
+      td.appendChild(a);
+      td.textContent = '运行详情';
+    } else {
+      td.textContent = txt;
+    }
+    row.appendChild(td);
+  });
+  tbody.appendChild(row);
+  table.appendChild(thead);
+  table.appendChild(tbody);
+  body.appendChild(table);
+
+  const doc = {
+    readyState: 'complete',
+    title: '广州凯乐石运动科技有限公司',
+    cookie: 'SHIZAI_DIGITAL_EMPLOYEE_PORTAL_USER_TOKEN=portal-tok',
+    body,
+    head,
+    documentElement: (() => { const html = makeNode('html'); html.appendChild = c => { body.appendChild(c); return c; }; return html; })(),
+    getElementById: id => body.querySelector('#' + id) || head.querySelector('#' + id),
+    createElement: tag => makeNode(tag),
+    querySelector: sel => (sel === '.ant-table' ? table : body.querySelector(sel)),
+    querySelectorAll: sel => body.querySelectorAll(sel),
+    addEventListener() { },
+    removeEventListener() { }
+  };
+
+  const pageWinObj = {
+    XMLHttpRequest: class { open() { } setRequestHeader() { } send() { } addEventListener() { } },
+    fetch: async url => {
+      let json = { code: '10000', bizData: {} };
+      if (String(url).includes('/job/record/detail/new')) {
+        json = {
+          code: '10000',
+          bizData: {
+            records: [{
+              exeOrderUuid: 'exe-1', workUuid: 'work-1', planName: '033抖音千川推广任务-默认',
+              storeName: 'DP-狂想登山专卖店-鞋类', startTime: `${today} 09:41:00`, endTime: `${today} 09:51:00`
+            }]
+          }
+        };
+      } else if (String(url).includes('/work/result/new')) {
+        json = {
+          code: '10000',
+          bizData: {
+            output: {
+              result: [{
+                appName: '巨量千川-直播明细', blockName: '登录流程块', shopName: 'DP-狂想登山专卖店-鞋类',
+                errCode: '3101', errMessage: '页面元素可能改版，正在排查中', description: '3101#超时详情',
+                dbStatus: '3', workUuid: 'work-1', executeOrderUuid: 'exe-1', startTime: `${today} 09:42:00`
+              }]
+            }
+          }
+        };
+      }
+      return { ok: true, json: async () => json, clone: () => ({ json: async () => json }) };
+    },
+    history: { pushState(_s, _t, u) { if (u) loc.pathname = u; }, replaceState(_s, _t, u) { if (u) loc.pathname = u; } },
+    addEventListener() { }
+  };
+  const loc = { hostname: 'dep.ai-indeed.com', pathname: '/mallQuan/taskExecuteManagementV2', search: '?tenantId=1812751274640736258' };
+
+  const sandbox = {
+    console: { log() { }, warn() { }, error() { }, info() { } },
+    location: loc,
+    document: doc,
+    unsafeWindow: pageWinObj,
+    XMLHttpRequest: pageWinObj.XMLHttpRequest,
+    fetch: pageWinObj.fetch,
+    history: pageWinObj.history,
+    navigator: { clipboard: { writeText: async () => { } } },
+    sessionStorage: { getItem: () => null, setItem() { }, removeItem() { } },
+    localStorage: { getItem: () => null, setItem() { }, removeItem() { } },
+    GM_getValue: (k, fb) => (k in gmStore ? gmStore[k] : fb),
+    GM_setValue: (k, v) => { gmStore[k] = v; },
+    GM_deleteValue: k => { delete gmStore[k]; },
+    GM_openInTab: () => { },
+    GM_xmlhttpRequest: opts => {
+      if (opts.url.includes('/work/file/upload')) {
+        gmRequests.push({ url: opts.url, payload: { isFormData: true } });
+        opts.onload({ status: 200, responseText: JSON.stringify({ success: true, bizData: 'file-999' }) });
+        return;
+      }
+      const payload = JSON.parse(opts.data || '{}');
+      gmRequests.push({ url: opts.url, payload });
+      let res = { success: true, bizData: {} };
+      if (opts.url.includes('/work-order/meta')) {
+        res = {
+          success: true,
+          bizData: {
+            issueTypes: [
+              { value: 'DATA_EXECUTION_EXCEPTION', label: '取数执行异常' },
+              { value: 'ENVIRONMENT_EXCEPTION', label: '环境异常' },
+              { value: 'OTHER', label: '其他' }
+            ],
+            priorities: [{ value: 'MEDIUM', label: '中' }]
+          }
+        };
+      } else if (opts.url.includes('/create/assignees')) {
+        res = {
+          success: true,
+          bizData: [
+            { type: 'DEPT', deptId: '3', label: '工单运维' },
+            { type: 'USER', userId: '2094977308468211714', deptId: '3', label: 'L2工单组（国内）' }
+          ]
+        };
+      } else if (opts.url.includes('/create/tenants')) {
+        res = { success: true, bizData: [{ tenantId: '1812751274640736258', label: '广州凯乐石运动科技有限公司' }] };
+      } else if (opts.url.includes('/create/connectors')) {
+        res = { success: true, bizData: [{ connectorId: '1846545247451852801', label: '巨量千川-直播明细' }] };
+      } else if (opts.url.includes('/create/stores')) {
+        res = { success: true, bizData: [{ storeId: '2122530557786095628', storeName: 'DP-狂想登山专卖店-鞋类' }] };
+      } else if (opts.url.includes('/create/works')) {
+        res = { success: true, bizData: [{ workUuid: 'work-1', executeOrderUuid: 'exe-1' }] };
+      }
+      opts.onload({ status: 200, responseText: JSON.stringify(res) });
+    },
+    MutationObserver: class { observe() { } disconnect() { } },
+    Headers: class { get() { return null; } },
+    FormData: class { constructor() { this.items = []; } append(k, v) { this.items.push([k, v]); } },
+    AbortController: class { constructor() { this.signal = { aborted: false }; } abort() { } },
+    NodeFilter: { SHOW_TEXT: 4 },
+    URLSearchParams,
+    URL,
+    TextEncoder,
+    Blob: class { },
+    setTimeout: (fn, ms = 0) => { timers.push(fn); return timers.length; },
+    clearTimeout() { },
+    setInterval() { return 1; },
+    clearInterval() { },
+    addEventListener() { },
+    removeEventListener() { },
+    alert() { }
+  };
+  sandbox.window = { open: () => { }, addEventListener() { }, removeEventListener() { } };
+
+  vm.runInContext(SRC, vm.createContext(sandbox));
+  await drain();
+
+  const rowBtn = row.querySelector('.qsb-ticket-btn');
+  assert.ok(rowBtn, '任务行操作列应注入工单按钮');
+  rowBtn.click();
+  await drain();
+  await settle();
+
+  const shadowEl = body.querySelector('#qsb-ticket-root').shadowRoot;
+  const psApi = pageWinObj.__QSBT_TICKET__;
+
+  // 1. 编辑步挂载：实例按隐藏域当前值初始化（组件自身默认 low 不生效）
+  const inst = psApi.getPrioritySlider();
+  assert.ok(inst, '编辑步应挂载四档优先级进度条实例');
+  assert.equal(inst.getValue(), 'medium', '应按 #qsbtPriority 当前值 MEDIUM 无动画初始化而非组件默认 low');
+  assert.equal(inst.el.getAttribute('data-level'), 'medium');
+  assert.equal(shadowEl.querySelector('#qsbtPriority').value, 'MEDIUM');
+  assert.ok(shadowEl.querySelector('.qsbt-ps-mount'), '渲染物化桩应提供挂载点');
+
+  // 2. setValue 立即提交逻辑值（防快点提交漏传），桩环境动画帧随后自然停摆
+  inst.setValue('urgent');
+  assert.equal(shadowEl.querySelector('#qsbtPriority').value, 'URGENT', 'setValue 应同步写回隐藏域');
+  assert.equal(inst.el.getAttribute('data-level'), 'urgent');
+  await drain();
+  assert.equal(timers.length, 0, '桩环境（无 canvas）动画帧应在 tween 结束后停摆');
+
+  // 3. 点击 = 平滑 tween 到点击位置最近档位，抬起即提交
+  const rootEl = inst.el;
+  rootEl.dispatch('pointerdown', { clientX: 20, pointerId: 7, button: 0 });
+  rootEl.dispatch('pointerup', { clientX: 156, pointerId: 7 });
+  assert.equal(shadowEl.querySelector('#qsbtPriority').value, 'HIGH', '点击 66% 位置应立即提交 HIGH');
+  assert.equal(rootEl.getAttribute('data-level'), 'high');
+  await drain();
+
+  // 4. 拖拽：≤4px 仍是点击意图；跨档实时预览不提交；抬起吸附提交
+  inst.setValue('medium', { animate: false });
+  assert.equal(shadowEl.querySelector('#qsbtPriority').value, 'MEDIUM');
+  rootEl.dispatch('pointerdown', { clientX: 20, pointerId: 9, button: 0 });
+  rootEl.dispatch('pointermove', { clientX: 24, pointerId: 9 });
+  assert.equal(shadowEl.querySelector('#qsbtPriority').value, 'MEDIUM', '≤4px 位移不进入拖拽、不提交');
+  rootEl.dispatch('pointermove', { clientX: 200, pointerId: 9 });
+  assert.equal(shadowEl.querySelector('#qsbtPriority').value, 'MEDIUM', '拖拽中仅实时预览视觉，逻辑值不提前提交');
+  assert.equal(rootEl.getAttribute('data-level'), 'medium', '拖拽中 data-level 保持已提交档位');
+  rootEl.dispatch('pointerup', { clientX: 200, pointerId: 9 });
+  assert.equal(shadowEl.querySelector('#qsbtPriority').value, 'URGENT', '抬起应吸附最近档位 URGENT');
+  await drain();
+
+  // 5. 重绘复用实例：issueType 变更触发整树重绘，实例对象保持、节点重挂回新挂载点
+  const instBefore = psApi.getPrioritySlider();
+  const issueEl = shadowEl.querySelector('#qsbtIssueType');
+  issueEl.value = 'OTHER';
+  shadowEl.fire('change', issueEl);
+  await drain();
+  await settle();
+  const instAfter = psApi.getPrioritySlider();
+  assert.ok(instAfter && instAfter === instBefore, '重绘应复用同一实例而非销毁重建');
+  assert.equal(instAfter.el.parentElement.className, 'qsbt-ps-mount', '实例节点应重挂回新挂载点');
+  assert.equal(instAfter.getValue(), 'urgent', '复用实例不应重置档位');
+  assert.equal(shadowEl.querySelector('#qsbtPriority').value, 'URGENT', '重绘后隐藏域应保留已提交值');
+
+  // 6. 关闭重建：销毁后重开按隐藏域当前值初始化
+  psApi.closeSheet();
+  await drain();
+  assert.equal(psApi.getPrioritySlider(), null, '离开编辑步应销毁实例');
+  rowBtn.click();
+  await drain();
+  await settle();
+  const inst2 = psApi.getPrioritySlider();
+  assert.ok(inst2 && inst2 !== instBefore, '重开向导应重建实例');
+  assert.equal(inst2.getValue(), 'medium', '重建实例应按重建后隐藏域 MEDIUM 初始化（而非组件默认 low）');
+
+  // 7. 路由 teardown 彻底清理
+  pageWinObj.history.pushState({}, '', '/mallQuan/otherPage');
+  await drain();
+  assert.equal(psApi.getPrioritySlider(), null, 'teardown 后实例应销毁');
+  assert.equal(timers.length, 0, 'teardown 后不应残留动画帧定时器');
 });
