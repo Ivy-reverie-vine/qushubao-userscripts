@@ -3308,3 +3308,903 @@ test('计划管理：关闭重开二次导出不互相污染状态，且普通�
   await env.flushAsync();
   assert.equal(doc.downloads.length, 1, '第 2 次导出应正常完成下载');
 });
+
+// ═══ 一键提工单向导测试设施：支持 attachShadow / data-a 委托事件 / innerHTML 物化 ═══
+function createWizardNodeFactory() {
+  let root = null;
+  const setRoot = r => { root = r; };
+
+  function matchesSimple(el, seg) {
+    if (!el || !el.tagName) return false;
+    let s = seg;
+    const checked = s.endsWith(':checked');
+    if (checked) s = s.slice(0, -8);
+    if (checked && !el.checked) return false;
+    let tag = '*';
+    if (!/^[.#\[]/.test(s)) {
+      const dot = s.search(/[.#\[]/);
+      if (dot < 0) { tag = s; s = ''; }
+      else { tag = s.slice(0, dot); s = s.slice(dot); }
+    }
+    if (tag !== '*' && el.tagName !== tag.toUpperCase()) return false;
+    if (!s) return true;
+    if (s.startsWith('[')) {
+      const m = s.match(/^\[([^\]=~^$|*]+)(?:="([^"]*)")?\]$/);
+      if (!m) return false;
+      const got = el.getAttribute?.(m[1]);
+      return m[2] === undefined ? got != null : got === m[2];
+    }
+    if (s.startsWith('#')) return el.id === s.slice(1);
+    if (s.startsWith('.')) return Boolean(el.classList?.contains(s.slice(1)));
+    return false;
+  }
+
+  function makeNode(tag = 'div') {
+    const attrs = {};
+    const listeners = {};
+    const classes = new Set();
+    let shadowRoot = null;
+    let _html = '';
+    const node = {
+      tagName: String(tag).toUpperCase(),
+      style: { setProperty() { } },
+      dataset: {},
+      children: [],
+      textContent: '',
+      value: '',
+      checked: false,
+      disabled: false,
+      hidden: false,
+      files: [],
+      scrollTop: 0,
+      offsetParent: {},
+      get className() { return Array.from(classes).join(' '); },
+      set className(v) {
+        classes.clear();
+        String(v || '').split(/\s+/).filter(Boolean).forEach(c => classes.add(c));
+      },
+      classList: {
+        add: (...cs) => cs.forEach(c => classes.add(c)),
+        remove: (...cs) => cs.forEach(c => classes.delete(c)),
+        contains: c => classes.has(c),
+        toggle: (c, force) => {
+          const want = force === undefined ? !classes.has(c) : Boolean(force);
+          if (want) classes.add(c); else classes.delete(c);
+          return want;
+        }
+      },
+      get isConnected() {
+        let cur = node;
+        while (cur && cur.parentElement) cur = cur.parentElement;
+        return cur === root;
+      },
+      setAttribute: (k, v) => { attrs[k] = String(v); },
+      getAttribute: k => (k in attrs ? attrs[k] : null),
+      hasAttribute: k => k in attrs,
+      removeAttribute: k => { delete attrs[k]; },
+      appendChild(c) { if (c) { c.parentElement = node; node.children.push(c); } return c; },
+      insertBefore(c, ref) {
+        if (!c) return c;
+        c.parentElement = node;
+        const idx = ref ? node.children.indexOf(ref) : -1;
+        if (idx >= 0) node.children.splice(idx, 0, c);
+        else node.children.push(c);
+        return c;
+      },
+      insertAdjacentElement() { },
+      remove() {
+        const p = node.parentElement;
+        if (p?.children) {
+          const i = p.children.indexOf(node);
+          if (i >= 0) p.children.splice(i, 1);
+        }
+        node.parentElement = null;
+      },
+      addEventListener: (t, fn) => { (listeners[t] ||= []).push(fn); },
+      removeEventListener: (t, fn) => {
+        if (listeners[t]) listeners[t] = listeners[t].filter(f => f !== fn);
+      },
+      dispatch(type, extra = {}) {
+        (listeners[type] || []).forEach(fn => fn({
+          target: node,
+          preventDefault() { },
+          stopPropagation() { },
+          stopImmediatePropagation() { },
+          ...extra
+        }));
+      },
+      fire(type, targetEl, extra = {}) {
+        const ev = {
+          target: targetEl || node,
+          preventDefault() { },
+          stopPropagation() { },
+          stopImmediatePropagation() { },
+          ...extra
+        };
+        (listeners[type] || []).forEach(fn => fn(ev));
+      },
+      click() { node.dispatch('click'); },
+      focus() { },
+      select() { },
+      getBoundingClientRect() { return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }; },
+      attachShadow() {
+        if (!shadowRoot) {
+          shadowRoot = makeNode('#shadow-root');
+          shadowRoot.parentElement = node;
+          node.shadowRoot = shadowRoot;
+        }
+        return shadowRoot;
+      },
+      closest(sel) {
+        const parts = String(sel).split(',').map(s => s.trim()).filter(Boolean);
+        let cur = node;
+        while (cur) {
+          if (parts.some(p => {
+            const segs = p.split(/\s+/).filter(Boolean);
+            let walker = cur;
+            for (let i = segs.length - 1; i >= 0; i--) {
+              if (!matchesSimple(walker, segs[i])) return false;
+              walker = walker.parentElement;
+            }
+            return true;
+          })) return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      },
+      querySelectorAll(sel) {
+        const out = [];
+        const paths = String(sel).split(',').map(s => s.trim()).filter(Boolean);
+        const matchesPath = (el, path) => {
+          const segs = path.split(/\s+/).filter(Boolean);
+          let walker = el;
+          for (let i = segs.length - 1; i >= 0; i--) {
+            if (!walker || !matchesSimple(walker, segs[i])) return false;
+            walker = walker.parentElement;
+          }
+          return true;
+        };
+        const walk = cur => {
+          for (const ch of (cur.children || [])) {
+            if (paths.some(p => matchesPath(ch, p))) out.push(ch);
+            walk(ch);
+          }
+        };
+        walk(node);
+        return out;
+      },
+      querySelector(sel) { return node.querySelectorAll(sel)[0] || null; }
+    };
+
+    Object.defineProperty(node, 'innerHTML', {
+      get: () => _html,
+      set: v => {
+        _html = String(v || '');
+        node.children = [];
+        materialize(node, _html);
+      }
+    });
+    return node;
+  }
+
+  /* 把向导渲染出的关键 HTML 物化为可交互节点（测试只需控件级粒度） */
+  function materialize(container, html) {
+    const mk = makeNode;
+    const el = (cls, tag = 'div') => { const n = mk(tag); n.className = cls; return n; };
+    const inputById = (id, value, tag = 'input') => {
+      const n = mk(tag);
+      n.id = id;
+      n.value = value == null ? '' : value;
+      return n;
+    };
+    const selectedOf = id => {
+      const idx = html.indexOf(`id="${id}"`);
+      if (idx < 0) return null;
+      const end = html.indexOf('</select>', idx);
+      if (end < 0) return '';
+      const m = html.slice(idx, end).match(/<option value="([^"]*)" selected/);
+      return m ? m[1] : '';
+    };
+
+    // ShadowRoot 引导内容
+    if (html.includes('id="qsbt-stage"')) {
+      container.appendChild(inputById('qsbt-stage', '', 'div'));
+      const toastEl = el('qsbt-toast');
+      toastEl.id = 'qsbt-toast';
+      container.appendChild(toastEl);
+      const prog = el('qsbt-progress');
+      prog.id = 'qsbt-progress';
+      const mini = mk('span'); mini.className = 'mini'; prog.appendChild(mini);
+      const progText = mk('span'); progText.id = 'qsbt-progress-text'; prog.appendChild(progText);
+      container.appendChild(prog);
+      return;
+    }
+    if (!html.includes('qsbt-overlay')) return;
+
+    const body = el('qsbt-body');
+    container.appendChild(body);
+
+    // 错误条
+    const errM = html.match(/class="qsbt-errorbar"><svg[\s\S]*?<span>([\s\S]*?)<\/span>/);
+    if (errM) {
+      const eb = el('qsbt-errorbar');
+      eb.textContent = errM[1];
+      body.appendChild(eb);
+    }
+
+    // 登录步
+    if (html.includes('data-form="login"')) {
+      const form = mk('form');
+      form.setAttribute('data-form', 'login');
+      const accM = html.match(/id="qsbtAccount"[^>]*value="([^"]*)"/);
+      const acc = inputById('qsbtAccount', accM ? accM[1] : '');
+      acc.setAttribute('name', 'account');
+      form.appendChild(acc);
+      const pwd = inputById('qsbtPassword', '');
+      pwd.setAttribute('name', 'password');
+      form.appendChild(pwd);
+      const submit = mk('button');
+      submit.setAttribute('type', 'submit');
+      form.appendChild(submit);
+      body.appendChild(form);
+    }
+
+    // 编辑/提交步表单控件
+    if (html.includes('qsbtTicketTitle')) {
+      const titleM = html.match(/id="qsbtTicketTitle"[^>]*value="([^"]*)"/);
+      body.appendChild(inputById('qsbtTicketTitle', titleM ? titleM[1] : ''));
+      body.appendChild(inputById('qsbtIssueType', selectedOf('qsbtIssueType') || '', 'select'));
+      const prioM = html.match(/id="qsbtPriority"[^>]*value="([^"]*)"/);
+      body.appendChild(inputById('qsbtPriority', prioM ? prioM[1] : 'MEDIUM'));
+      const descM = html.match(/id="qsbtDescription"[^>]*>([\s\S]*?)<\/textarea>/);
+      body.appendChild(inputById('qsbtDescription', descM ? descM[1] : '', 'textarea'));
+      const asgM = html.match(/id="qsbtAssigneeValue"[^>]*value="([^"]*)"/);
+      body.appendChild(inputById('qsbtAssigneeValue', asgM ? asgM[1] : ''));
+      ['qsbtConnector', 'qsbtDesktop', 'qsbtMainPlatform', 'qsbtSubPlatform', 'qsbtRobotCanStop',
+        'qsbtRobotStopStartHour', 'qsbtRobotStopStartMinute', 'qsbtRobotStopEndHour', 'qsbtRobotStopEndMinute'
+      ].forEach(id => {
+        const v = selectedOf(id);
+        if (v !== null) body.appendChild(inputById(id, v, 'select'));
+      });
+      ['qsbtTenantName', 'qsbtRunDate', 'qsbtPlanName'].forEach(id => {
+        const m = html.match(new RegExp(`id="${id}"[^>]*value="([^"]*)"`));
+        if (m) body.appendChild(inputById(id, m[1]));
+      });
+      const cbRe = /<input type="checkbox" name="(qsbtWorkItem|qsbtStoreItem)" value="([^"]*)"?( checked)?>/g;
+      let cm;
+      while ((cm = cbRe.exec(html)) !== null) {
+        const cb = mk('input');
+        cb.setAttribute('name', cm[1]);
+        cb.setAttribute('value', cm[2]);
+        cb.value = cm[2];           // readForm 读取 .value 属性
+        cb.checked = Boolean(cm[3]);
+        body.appendChild(cb);
+      }
+      const trigRe = /id="qsbt(Works|Stores|Assignee)Trigger"[\s\S]*?class="qsbt-combo-summary">([^<]*)</g;
+      let tm;
+      while ((tm = trigRe.exec(html)) !== null) {
+        const trig = mk('button');
+        trig.id = `qsbt${tm[1]}Trigger`;
+        trig.className = 'qsbt-combo-trigger';
+        const span = mk('span');
+        span.className = 'qsbt-combo-summary';
+        span.textContent = tm[2];
+        trig.appendChild(span);
+        body.appendChild(trig);
+      }
+      if (html.includes('id="qsbtAttachInput"')) body.appendChild(inputById('qsbtAttachInput', ''));
+      if (html.includes('id="qsbtPaste"')) body.appendChild(inputById('qsbtPaste', ''));
+    }
+
+    // 成功步工单号
+    const ordM = html.match(/class="qsbt-orderno"[^>]*>([^<]*)</);
+    if (ordM) {
+      const od = el('qsbt-orderno');
+      od.textContent = ordM[1];
+      body.appendChild(od);
+    }
+
+    // data-a 交互按钮（页头关闭 / 页脚提交 / 建议按钮等）
+    const btnRe = /data-a="([a-z-]+)"/g;
+    let bm;
+    while ((bm = btnRe.exec(html)) !== null) {
+      const b = mk('button');
+      b.setAttribute('data-a', bm[1]);
+      const rest = html.slice(bm.index, bm.index + 200);
+      const prio = rest.match(/^data-a="priority" data-priority="([^"]+)"/);
+      if (prio) b.setAttribute('data-priority', prio[1]);
+      const rm = rest.match(/^data-a="remove-attach" data-index="(\d+)"/);
+      if (rm) b.setAttribute('data-index', rm[1]);
+      const tgt = rest.match(/^data-a="combo-toggle" data-target="([^"]+)"/);
+      if (tgt) b.setAttribute('data-target', tgt[1]);
+      body.appendChild(b);
+    }
+  }
+
+  return { makeNode, setRoot };
+}
+
+function localYmd() {
+  const d = new Date();
+  const p = n => (n < 10 ? '0' : '') + n;
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+test('一键提工单向导：行内按钮采集上下文、默认负责人、建单回填与 teardown 清理', async () => {
+  const gmStore = {
+    qsb_ops_session_v1: { token: 'ops-tok-1', userId: '2094965593290600449', account: '青藤', name: '青藤', syncedAt: Date.now() }
+  };
+  const gmRequests = [];
+  const { makeNode, setRoot } = createWizardNodeFactory();
+  const timers = [];
+  const drain = async (limit = 400) => {
+    for (let i = 0; i < limit && timers.length; i++) {
+      timers.shift()();
+      await new Promise(r => setImmediate(r));
+    }
+    for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
+  };
+  const today = localYmd();
+
+  const body = makeNode('body');
+  setRoot(body);
+  const head = makeNode('head');
+  const accountEl = makeNode('span');
+  accountEl.className = 'account-name___cklle';
+  accountEl.textContent = '运维_青藤';
+  body.appendChild(accountEl);
+
+  const table = makeNode('div'); table.className = 'ant-table';
+  const thead = makeNode('div'); thead.className = 'ant-table-thead';
+  ['计划名称', '店铺', '取数执行', '最近运行开始时间', '操作'].forEach(h => {
+    const th = makeNode('th'); th.textContent = h; thead.appendChild(th);
+  });
+  const tbody = makeNode('div'); tbody.className = 'ant-table-tbody';
+  const row = makeNode('tr'); row.className = 'ant-table-row';
+  row.setAttribute('data-row-key', '9805e731c6ffc46d4fdd58f3cc44cc5b');
+  ['033抖音千川推广任务-默认', 'DP-狂想登山专卖店-鞋类', '运行失败', `${today} 09:41:00`, ''].forEach((txt, idx) => {
+    const td = makeNode('td');
+    if (idx === 4) {
+      const a = makeNode('a'); a.textContent = '运行详情';
+      td.appendChild(a);
+      td.textContent = '运行详情';
+    } else {
+      td.textContent = txt;
+    }
+    row.appendChild(td);
+  });
+  tbody.appendChild(row);
+  table.appendChild(thead);
+  table.appendChild(tbody);
+  body.appendChild(table);
+
+  const doc = {
+    readyState: 'complete',
+    title: '广州凯乐石运动科技有限公司',
+    cookie: 'SHIZAI_DIGITAL_EMPLOYEE_PORTAL_USER_TOKEN=portal-tok',
+    body,
+    head,
+    documentElement: (() => { const html = makeNode('html'); html.appendChild = c => { body.appendChild(c); return c; }; return html; })(),
+    getElementById: id => body.querySelector('#' + id) || head.querySelector('#' + id),
+    createElement: tag => makeNode(tag),
+    querySelector: sel => (sel === '.ant-table' ? table : body.querySelector(sel)),
+    querySelectorAll: sel => body.querySelectorAll(sel),
+    addEventListener() { },
+    removeEventListener() { }
+  };
+
+  const pageWinObj = {
+    XMLHttpRequest: class { open() { } setRequestHeader() { } send() { } addEventListener() { } },
+    fetch: async url => {
+      let json = { code: '10000', bizData: {} };
+      if (String(url).includes('/job/record/detail/new')) {
+        json = {
+          code: '10000',
+          bizData: {
+            records: [{
+              exeOrderUuid: 'exe-1', workUuid: 'work-1', planName: '033抖音千川推广任务-默认',
+              storeName: 'DP-狂想登山专卖店-鞋类', startTime: `${today} 09:41:00`, endTime: `${today} 09:51:00`
+            }]
+          }
+        };
+      } else if (String(url).includes('/work/result/new')) {
+        json = {
+          code: '10000',
+          bizData: {
+            output: {
+              result: [{
+                appName: '巨量千川-直播明细', blockName: '登录流程块', shopName: 'DP-狂想登山专卖店-鞋类',
+                errCode: '3101', errMessage: '页面元素可能改版，正在排查中', description: '3101#超时详情',
+                dbStatus: '3', workUuid: 'work-1', executeOrderUuid: 'exe-1', startTime: `${today} 09:42:00`
+              }]
+            }
+          }
+        };
+      }
+      return { ok: true, json: async () => json, clone: () => ({ json: async () => json }) };
+    },
+    history: { pushState(_s, _t, u) { if (u) loc.pathname = u; }, replaceState(_s, _t, u) { if (u) loc.pathname = u; } },
+    addEventListener() { }
+  };
+  const loc = { hostname: 'dep.ai-indeed.com', pathname: '/mallQuan/taskExecuteManagementV2', search: '?tenantId=1812751274640736258' };
+
+  const sandbox = {
+    console: { log() { }, warn() { }, error() { }, info() { } },
+    location: loc,
+    document: doc,
+    unsafeWindow: pageWinObj,
+    XMLHttpRequest: pageWinObj.XMLHttpRequest,
+    fetch: pageWinObj.fetch,
+    history: pageWinObj.history,
+    navigator: { clipboard: { writeText: async () => { } } },
+    sessionStorage: { getItem: () => null, setItem() { }, removeItem() { } },
+    localStorage: { getItem: () => null, setItem() { }, removeItem() { } },
+    GM_getValue: (k, fb) => (k in gmStore ? gmStore[k] : fb),
+    GM_setValue: (k, v) => { gmStore[k] = v; },
+    GM_deleteValue: k => { delete gmStore[k]; },
+    GM_openInTab: () => { },
+    GM_xmlhttpRequest: opts => {
+      if (opts.url.includes('/work/file/upload')) {
+        gmRequests.push({ url: opts.url, payload: { isFormData: true } });
+        opts.onload({ status: 200, responseText: JSON.stringify({ success: true, bizData: 'file-999' }) });
+        return;
+      }
+      const payload = JSON.parse(opts.data || '{}');
+      gmRequests.push({ url: opts.url, payload });
+      let res = { success: true, bizData: {} };
+      if (opts.url.includes('/work-order/meta')) {
+        res = {
+          success: true,
+          bizData: {
+            issueTypes: [
+              { value: 'DATA_EXECUTION_EXCEPTION', label: '取数执行异常' },
+              { value: 'ENVIRONMENT_EXCEPTION', label: '环境异常' },
+              { value: 'CONNECTOR_DEVELOPMENT', label: '连接器开发' }
+            ],
+            priorities: [{ value: 'MEDIUM', label: '中' }]
+          }
+        };
+      } else if (opts.url.includes('/create/assignees')) {
+        res = {
+          success: true,
+          bizData: [
+            { type: 'DEPT', deptId: '3', label: '工单运维' },
+            { type: 'DEPT', deptId: '2', label: '数据运维' },
+            { type: 'USER', userId: '2094977308468211714', deptId: '3', label: 'L2工单组（国内）' },
+            { type: 'USER', userId: '2108513808199741441', deptId: '3', label: 'L2工单组（跨境）' },
+            { type: 'USER', userId: '2094965593290600449', deptId: '2', label: '青藤' }
+          ]
+        };
+      } else if (opts.url.includes('/create/tenants')) {
+        res = { success: true, bizData: [{ tenantId: '1812751274640736258', label: '广州凯乐石运动科技有限公司' }] };
+      } else if (opts.url.includes('/create/connectors')) {
+        res = { success: true, bizData: [{ connectorId: '1846545247451852801', label: '巨量千川-直播明细' }] };
+      } else if (opts.url.includes('/create/stores')) {
+        res = { success: true, bizData: [{ storeId: '2122530557786095628', storeName: 'DP-狂想登山专卖店-鞋类' }] };
+      } else if (opts.url.includes('/create/works')) {
+        res = { success: true, bizData: [{ workUuid: 'work-1', executeOrderUuid: 'exe-1' }] };
+      } else if (opts.url.includes('/work-order/create')) {
+        res = { success: true, bizData: { id: '2126999000000000001', orderNo: 'WO202611272250000000001' } };
+      }
+      opts.onload({ status: 200, responseText: JSON.stringify(res) });
+    },
+    MutationObserver: class { observe() { } disconnect() { } },
+    Headers: class { get() { return null; } },
+    FormData: class { constructor() { this.items = []; } append(k, v) { this.items.push([k, v]); } },
+    AbortController: class { constructor() { this.signal = { aborted: false }; } abort() { } },
+    NodeFilter: { SHOW_TEXT: 4 },
+    URLSearchParams,
+    URL,
+    TextEncoder,
+    Blob: class { },
+    setTimeout: (fn, ms = 0) => { timers.push(fn); return timers.length; },
+    clearTimeout() { },
+    setInterval() { return 1; },
+    clearInterval() { },
+    addEventListener() { },
+    removeEventListener() { },
+    alert() { }
+  };
+  sandbox.window = { open: () => { }, addEventListener() { }, removeEventListener() { } };
+
+  vm.runInContext(SRC, vm.createContext(sandbox));
+  await drain();
+
+  // 1. 行内注入「工单」按钮并点击 → 打开向导
+  const rowBtn = row.querySelector('.qsb-ticket-btn');
+  assert.ok(rowBtn, '任务行操作列应注入工单按钮');
+  assert.equal(rowBtn.textContent, '工单');
+  rowBtn.click();
+  await drain();
+
+  const hostEl = body.querySelector('#qsb-ticket-root');
+  assert.ok(hostEl, '应创建 Shadow DOM 宿主');
+  const shadowEl = hostEl.shadowRoot;
+  assert.ok(shadowEl, 'ShadowRoot 应存在');
+
+  assert.ok(gmRequests.some(r => r.url.includes('/work-order/meta')), '应请求工单 meta（兼作登录态探针）');
+  assert.ok(gmRequests.some(r => r.url.includes('/create/tenants')), '应请求租户目录用于纠偏');
+  assert.ok(gmRequests.some(r => r.url.includes('/create/connectors')), '应请求连接器目录');
+  assert.ok(gmRequests.some(r => r.url.includes('/create/works')), '应请求 Work 目录');
+
+  const title = shadowEl.querySelector('#qsbtTicketTitle');
+  assert.ok(title, '应进入编辑步并渲染标题');
+  assert.equal(title.value, '巨量千川-直播明细｜页面元素可能改版，正在排查中', '标题应使用连接器名｜报错摘要');
+  assert.equal(shadowEl.querySelector('#qsbtDescription').value, '3101#超时详情', '描述默认带入 rpa运行详情');
+  assert.equal(shadowEl.querySelector('#qsbtAssigneeValue').value, '2094977308468211714', '默认负责人应为 L2工单组（国内）');
+  assert.deepEqual(
+    shadowEl.querySelectorAll('input[name="qsbtStoreItem"]:checked').map(el => el.getAttribute('value')),
+    ['2122530557786095628'], '应默认勾选失败店铺');
+  assert.deepEqual(
+    shadowEl.querySelectorAll('input[name="qsbtWorkItem"]:checked').map(el => el.getAttribute('value')),
+    ['work-1'], '应默认勾选最新失败 Work');
+
+  // 2. 提交工单并校验 payload 与成功页
+  shadowEl.fire('click', shadowEl.querySelector('[data-a="submit-review"]'));
+  await drain();
+
+  const createReq = gmRequests.find(r => r.url.endsWith('/work-order/create'));
+  assert.ok(createReq, '应发出建单请求');
+  assert.equal(createReq.payload.handlerUserId, '2094977308468211714');
+  assert.equal(createReq.payload.tenantId, '1812751274640736258');
+  assert.equal(createReq.payload.connectorId, '1846545247451852801');
+  assert.equal(createReq.payload.priority, 'MEDIUM');
+  assert.ok(createReq.payload.requestId, '应携带 requestId');
+  assert.equal(createReq.payload.runStartDate, createReq.payload.runEndDate, '运行起止应为同一天');
+  assert.deepEqual(
+    createReq.payload.workItems,
+    [{ workUuid: 'work-1', executeOrderUuid: 'exe-1', storeIds: ['2122530557786095628'] }]
+  );
+
+  const orderEl = shadowEl.querySelector('.qsbt-orderno');
+  assert.ok(orderEl, '应进入成功步');
+  assert.equal(orderEl.textContent, 'WO202611272250000000001');
+  const doneLink = row.querySelector('.qsb-ticket-done-link');
+  assert.ok(doneLink, '建单成功后应在旁渲染已建链接');
+  assert.equal(doneLink.href, 'https://dep-cloud-fe-ops.ii-ai.tech/tickets?workOrderId=2126999000000000001&from=message');
+  assert.equal(rowBtn.textContent, '工单', '原工单按钮应复位以支持同任务再建单');
+
+  // 3. 离开页面 teardown 应彻底清理
+  pageWinObj.history.pushState({}, '', '/mallQuan/otherPage');
+  await drain();
+  assert.equal(row.querySelector('.qsb-ticket-btn'), null, 'teardown 应移除工单按钮');
+  assert.equal(row.querySelector('.qsb-ticket-done-link'), null, 'teardown 应移除已建链接');
+  assert.equal(body.querySelector('#qsb-ticket-root'), null, 'teardown 应移除向导宿主');
+});
+
+test('一键提工单向导：未登录进入登录步、账号密码登录续跑、环境异常切换与可停时间校验与附件上传', async () => {
+  const gmStore = {};
+  const gmRequests = [];
+  const { makeNode, setRoot } = createWizardNodeFactory();
+  const timers = [];
+  const today = localYmd();
+
+  // 假时钟：每 drain 一个定时器推进 400ms，保证 ensureOpsSession 轮询能在测试内到达截止时间
+  let fakeNow = Date.now();
+  const RealDate = Date;
+  const FakeDate = function (...args) {
+    if (new.target) return args.length ? new RealDate(...args) : new RealDate(fakeNow);
+    return new RealDate(fakeNow).toString();
+  };
+  FakeDate.now = () => fakeNow;
+  FakeDate.parse = RealDate.parse;
+  FakeDate.UTC = RealDate.UTC;
+  FakeDate.prototype = RealDate.prototype;
+  const advanceClock = () => { fakeNow += 400; };
+  const drain = async (limit = 400) => {
+    for (let i = 0; i < limit && timers.length; i++) {
+      timers.shift()();
+      advanceClock();
+      await new Promise(r => setImmediate(r));
+    }
+    for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
+  };
+
+  const body = makeNode('body');
+  setRoot(body);
+  const head = makeNode('head');
+
+  const table = makeNode('div'); table.className = 'ant-table';
+  const thead = makeNode('div'); thead.className = 'ant-table-thead';
+  ['计划名称', '店铺', '取数执行', '最近运行开始时间', '操作'].forEach(h => {
+    const th = makeNode('th'); th.textContent = h; thead.appendChild(th);
+  });
+  const tbody = makeNode('div'); tbody.className = 'ant-table-tbody';
+  const row = makeNode('tr'); row.className = 'ant-table-row';
+  row.setAttribute('data-row-key', '9805e731c6ffc46d4fdd58f3cc44cc5b');
+  ['测试计划', '店铺A', '运行失败', `${today} 09:00:00`, '运行详情'].forEach((txt, idx) => {
+    const td = makeNode('td');
+    if (idx === 4) {
+      const a = makeNode('a'); a.textContent = '运行详情';
+      td.appendChild(a);
+      td.textContent = '运行详情';
+    } else {
+      td.textContent = txt;
+    }
+    row.appendChild(td);
+  });
+  tbody.appendChild(row);
+  table.appendChild(thead);
+  table.appendChild(tbody);
+  body.appendChild(table);
+
+  const doc = {
+    readyState: 'complete',
+    title: '测试租户',
+    cookie: 'SHIZAI_DIGITAL_EMPLOYEE_PORTAL_USER_TOKEN=portal-tok',
+    body,
+    head,
+    documentElement: (() => { const html = makeNode('html'); html.appendChild = c => { body.appendChild(c); return c; }; return html; })(),
+    getElementById: () => null,
+    createElement: tag => makeNode(tag),
+    querySelector: sel => (sel === '.ant-table' ? table : body.querySelector(sel)),
+    querySelectorAll: sel => body.querySelectorAll(sel),
+    addEventListener() { },
+    removeEventListener() { }
+  };
+
+  const pageWinObj = {
+    XMLHttpRequest: class { open() { } setRequestHeader() { } send() { } addEventListener() { } },
+    fetch: async url => {
+      let json = { code: '10000', bizData: {} };
+      if (String(url).includes('/job/record/detail/new')) {
+        json = {
+          code: '10000',
+          bizData: { records: [{ exeOrderUuid: 'exe-2', workUuid: 'work-2', planName: '测试计划', startTime: `${today} 08:00:00` }] }
+        };
+      } else if (String(url).includes('/work/result/new')) {
+        json = {
+          code: '10000',
+          bizData: { output: { result: [{ appName: '库存连接器', shopName: '店铺A', errCode: '3001', errMessage: '执行超时', description: '3001#详情', workUuid: 'work-2', executeOrderUuid: 'exe-2' }] } }
+        };
+      }
+      return { ok: true, json: async () => json, clone: () => ({ json: async () => json }) };
+    },
+    history: { pushState() { }, replaceState() { } },
+    addEventListener() { }
+  };
+
+  const sandbox = {
+    console: { log() { }, warn() { }, error() { }, info() { } },
+    location: { hostname: 'dep.ai-indeed.com', pathname: '/mallQuan/taskExecuteManagementV2', search: '?tenantId=1234567890123456789' },
+    document: doc,
+    unsafeWindow: pageWinObj,
+    XMLHttpRequest: pageWinObj.XMLHttpRequest,
+    fetch: pageWinObj.fetch,
+    history: pageWinObj.history,
+    navigator: { clipboard: { writeText: async () => { } } },
+    sessionStorage: { getItem: () => null, setItem() { }, removeItem() { } },
+    localStorage: { getItem: () => null, setItem() { }, removeItem() { } },
+    GM_getValue: (k, fb) => (k in gmStore ? gmStore[k] : fb),
+    GM_setValue: (k, v) => { gmStore[k] = v; },
+    GM_deleteValue: k => delete gmStore[k],
+    // 故意不提供 GM_openInTab：同步通道快速失败（截止 1 秒），走账号密码登录
+    GM_xmlhttpRequest: opts => {
+      if (opts.url.includes('/work/file/upload')) {
+        gmRequests.push({ url: opts.url });
+        opts.onload({ status: 200, responseText: JSON.stringify({ success: true, bizData: 'file-777' }) });
+        return;
+      }
+      const payload = JSON.parse(opts.data || '{}');
+      gmRequests.push({ url: opts.url, payload });
+      let res = { success: true, bizData: {} };
+      if (opts.url.includes('/user/login')) {
+        res = { success: true, bizData: { token: 'login-tok-1', userId: '2094965593290600449', account: 'qingteng', name: '青藤' } };
+      } else if (opts.url.includes('/work-order/meta')) {
+        res = {
+          success: true,
+          bizData: {
+            issueTypes: [{ value: 'DATA_EXECUTION_EXCEPTION', label: '取数执行异常' }, { value: 'ENVIRONMENT_EXCEPTION', label: '环境异常' }, { value: 'CONNECTOR_DEVELOPMENT', label: '连接器开发' }],
+            priorities: [{ value: 'MEDIUM', label: '中' }]
+          }
+        };
+      } else if (opts.url.includes('/create/assignees')) {
+        res = { success: true, bizData: [{ type: 'USER', userId: '2094977308468211714', label: 'L2工单组（国内）' }] };
+      } else if (opts.url.includes('/create/tenants')) {
+        res = { success: true, bizData: [{ tenantId: '1234567890123456789', label: '测试租户' }] };
+      } else if (opts.url.includes('/create/desktops')) {
+        res = { success: true, bizData: [{ desktopId: 'desk-100', label: '001' }] };
+      } else if (opts.url.includes('/sys-dict/tree')) {
+        res = { success: true, bizData: [{ code: 'tx', name: '淘系', children: [{ code: 'sycm', name: '生意参谋' }] }] };
+      } else if (opts.url.includes('/work-order/create')) {
+        res = { success: true, bizData: { id: '2127000000000000009', orderNo: 'WO202611280900000000001' } };
+      }
+      opts.onload({ status: 200, responseText: JSON.stringify(res) });
+    },
+    Date: FakeDate,
+    MutationObserver: class { observe() { } disconnect() { } },
+    Headers: class { get() { return null; } },
+    FormData: class { constructor() { this.items = []; } append(k, v) { this.items.push([k, v]); } },
+    AbortController: class { constructor() { this.signal = { aborted: false }; } abort() { } },
+    NodeFilter: { SHOW_TEXT: 4 }, URLSearchParams, URL, TextEncoder, Blob: class { },
+    setTimeout: (fn, ms = 0) => { timers.push(fn); return timers.length; },
+    clearTimeout() { }, setInterval() { return 1; }, clearInterval() { },
+    addEventListener() { }, removeEventListener() { }, alert() { }
+  };
+  sandbox.window = { open() { }, addEventListener() { }, removeEventListener() { } };
+
+  vm.runInContext(SRC, vm.createContext(sandbox));
+  await drain();
+
+  /* 等待向导出现指定控件的轮询（对微任务/定时器泵送节奏稳健） */
+  const waitShadow = async (markerId, rounds = 40) => {
+    for (let i = 0; i < rounds; i++) {
+      const h = body.querySelector('#qsb-ticket-root');
+      const sh = h && h.shadowRoot;
+      if (sh && sh.querySelector(`#${markerId}`)) return sh;
+      await drain(20);
+    }
+    const h = body.querySelector('#qsb-ticket-root');
+    return h && h.shadowRoot ? h.shadowRoot : null;
+  };
+
+  // 1. 点击行按钮：无登录态 → 同步失败（1 秒截止）→ 进入登录步
+  row.querySelector('.qsb-ticket-btn').click();
+  const shadowEl = await waitShadow('qsbtAccount');
+  assert.ok(shadowEl, '未登录也应打开向导');
+  assert.ok(shadowEl.querySelector('#qsbtAccount'), '应进入登录步');
+  assert.ok(
+    (shadowEl.querySelector('.qsbt-errorbar') || { textContent: '' }).textContent.includes('尚未连接工单系统'),
+    '应提示未连接工单系统');
+  assert.ok(!gmRequests.some(r => r.url.endsWith('/work-order/create')), '未登录不应发出建单请求');
+
+  // 2. 账号密码登录 → 会话写入 OPS_SESSION_KEY → 自动续跑目录加载回到编辑步
+  shadowEl.querySelector('#qsbtAccount').value = 'qingteng';
+  shadowEl.querySelector('#qsbtPassword').value = 'pwd-123';
+  shadowEl.fire('submit', shadowEl.querySelector('form[data-form="login"]'));
+  await drain();
+
+  assert.equal(gmStore.qsb_ops_session_v1?.token, 'login-tok-1', '账号密码登录应写入会话');
+  assert.ok(gmRequests.some(r => r.url.includes('/user/login')), '应调用登录接口');
+  assert.ok(shadowEl.querySelector('#qsbtTicketTitle'), '登录成功后应回到编辑步');
+
+  // 3. 附件上传
+  const fileIn = shadowEl.querySelector('#qsbtAttachInput');
+  fileIn.files = [{ name: 'err.png', size: 2048, type: 'image/png', lastModified: 1 }];
+  shadowEl.fire('change', fileIn);
+  await drain();
+  assert.ok(gmRequests.some(r => r.url.includes('/work/file/upload')), '应调用附件上传接口');
+
+  // 4. 切换「环境异常」→ 云电脑下拉
+  const typeSel = shadowEl.querySelector('#qsbtIssueType');
+  typeSel.value = 'ENVIRONMENT_EXCEPTION';
+  shadowEl.fire('change', typeSel);
+  await drain();
+  assert.ok(shadowEl.querySelector('#qsbtDesktop'), '环境异常应显示云电脑下拉');
+  shadowEl.querySelector('#qsbtDesktop').value = 'desk-100';
+
+  // 5. 机器人可停时间校验：结束早于开始应拦截
+  const stopSel = shadowEl.querySelector('#qsbtRobotCanStop');
+  stopSel.value = '1';
+  shadowEl.fire('change', stopSel);
+  shadowEl.querySelector('#qsbtRobotStopStartHour').value = '18';
+  shadowEl.querySelector('#qsbtRobotStopStartMinute').value = '00';
+  shadowEl.querySelector('#qsbtRobotStopEndHour').value = '12';
+  shadowEl.querySelector('#qsbtRobotStopEndMinute').value = '00';
+
+  shadowEl.fire('click', shadowEl.querySelector('[data-a="submit-review"]'));
+  await drain();
+  assert.ok(
+    (shadowEl.querySelector('.qsbt-errorbar') || { textContent: '' }).textContent.includes('晚于开始时间'),
+    '可停结束早于开始应拦截');
+
+  // 6. 修正结束时间后重新提交
+  shadowEl.querySelector('#qsbtRobotStopEndHour').value = '20';
+  shadowEl.querySelector('#qsbtRobotStopEndMinute').value = '30';
+  shadowEl.fire('click', shadowEl.querySelector('[data-a="submit-review"]'));
+  await drain();
+
+  const envCreate = gmRequests.find(r => r.url.endsWith('/work-order/create'));
+  assert.ok(envCreate, '应发出建单请求');
+  assert.equal(envCreate.payload.desktopId, 'desk-100');
+  assert.equal(envCreate.payload.connectorId, undefined);
+  assert.equal(envCreate.payload.robotCanStop, 1);
+  assert.equal(envCreate.payload.robotStopStartTime, '18:00:00');
+  assert.equal(envCreate.payload.robotStopEndTime, '20:30:00');
+  assert.equal(envCreate.payload.attachments[0]?.fileId, 'file-777');
+  assert.equal(envCreate.payload.runStartDate, envCreate.payload.runEndDate, '运行起止应为同一天');
+  assert.equal(envCreate.payload.handlerUserId, '2094977308468211714');
+});
+
+test('运维系统端：同步 localStorage 登录态并按工单号直达详情URL', async () => {
+  const gmStore = {};
+  const loc = { hostname: 'dep-cloud-fe-ops.ii-ai.tech', pathname: '/tickets', search: '', href: 'https://dep-cloud-fe-ops.ii-ai.tech/tickets' };
+  const tail = {
+    children: [],
+    listeners: {},
+    querySelector: sel => (sel === '.qsb-ops-jump' ? tail.children.find(c => c.className === 'qsb-ops-jump') || null : null),
+    appendChild(c) { tail.children.push(c); return c; },
+    insertBefore(c) { tail.children.push(c); return c; }
+  };
+  let jumpInputEl, jumpBtnEl, jumpMsgEl;
+  const makeOpsEl = tag => {
+    const ls = {};
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      style: {},
+      className: '',
+      value: '',
+      textContent: '',
+      disabled: false,
+      addEventListener: (t, fn) => { (ls[t] ||= []).push(fn); },
+      click: () => (ls.click || []).forEach(fn => fn()),
+      querySelector: sel => {
+        if (sel === '.qsb-ops-jump-input') return jumpInputEl;
+        if (sel === '.qsb-ops-jump-btn') return jumpBtnEl;
+        if (sel === '.qsb-ops-jump-msg') return jumpMsgEl;
+        return null;
+      }
+    };
+    Object.defineProperty(el, 'innerHTML', {
+      set() {
+        jumpInputEl = makeOpsEl('input');
+        jumpBtnEl = makeOpsEl('button');
+        jumpMsgEl = makeOpsEl('span');
+      }
+    });
+    return el;
+  };
+  const timers = [];
+  const doc = {
+    readyState: 'complete',
+    visibilityState: 'visible',
+    head: { appendChild() {} },
+    body: { appendChild() {} },
+    documentElement: { appendChild() {} },
+    getElementById: () => null,
+    createElement: makeOpsEl,
+    querySelector: sel => (sel === '.ticket-query-tail' ? tail : null),
+    querySelectorAll: () => [],
+    addEventListener() {}
+  };
+  const localMap = { ops_token: '2094965593290600449.abc', ops_userId: '2094965593290600449', ops_account: '青藤', ops_name: '青藤' };
+  const sandbox = {
+    console: { log() {}, warn() {}, error() {} },
+    location: loc,
+    document: doc,
+    localStorage: { getItem: k => localMap[k] ?? null, setItem() {}, removeItem() {} },
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    GM_getValue: (k, fb) => (k in gmStore ? gmStore[k] : fb),
+    GM_setValue: (k, v) => { gmStore[k] = v; },
+    GM_deleteValue: k => delete gmStore[k],
+    fetch: async (_url, opts) => {
+      const body = JSON.parse(opts.body || '{}');
+      assert.equal(body.createStartDate, '2026-11-27');
+      assert.equal(body.createEndDate, '2026-11-27');
+      return {
+        json: async () => ({
+          success: true,
+          bizData: {
+            total: '1',
+            records: [{ id: '2126322673905643522', orderNo: 'WO202611272230052813746' }]
+          }
+        })
+      };
+    },
+    MutationObserver: class { observe() {} disconnect() {} },
+    URLSearchParams,
+    setTimeout: fn => { timers.push(fn); return timers.length; },
+    clearTimeout() {},
+    setInterval() { return 1; },
+    clearInterval() {},
+    addEventListener() {},
+    removeEventListener() {}
+  };
+  sandbox.window = sandbox;
+
+  vm.runInContext(SRC, vm.createContext(sandbox));
+  while (timers.length) timers.shift()();
+
+  assert.equal(gmStore.qsb_ops_session_v1?.token, '2094965593290600449.abc', '运维页应自动同步 ops_token 到 GM 存储');
+  assert.ok(jumpInputEl && jumpBtnEl, '运维页顶部应挂载工单号直达控件');
+
+  jumpInputEl.value = 'WO202611272230052813746';
+  jumpBtnEl.click();
+  for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r));
+
+  assert.equal(
+    loc.href,
+    'https://dep-cloud-fe-ops.ii-ai.tech/tickets?workOrderId=2126322673905643522&from=message',
+    '按 WO 工单号查询后应跳转到对应工单详情 URL'
+  );
+});

@@ -4,9 +4,9 @@
 
 ## 1. 项目边界与核心约束
 
-- **目标站点**：`https://dep.ai-indeed.com`（取数宝 / mallQuan 后台）。
-- **唯一产物**：`qushubao-userscripts.user.js`（单文件 IIFE，跑在页面上下文）。
-- **特权限制**：严格保持 `@grant none`。禁止使用任何 `GM_*` API；所有网络请求、DOM 操作、剪贴板读写必须使用页面原生 API（`fetch` / `XMLHttpRequest` / `navigator.clipboard`）。
+- **目标站点**：`https://dep.ai-indeed.com`（取数宝 / mallQuan 后台）与 `https://dep-cloud-fe-ops.ii-ai.tech`（取数宝运维系统，仅用于工单登录态桥接与工单号直达）。
+- **唯一产物**：`qushubao-userscripts.user.js`（单文件 IIFE）。
+- **特权限制**：仅因跨域调用运维工单接口允许声明 `GM_xmlhttpRequest`、`GM_getValue`、`GM_setValue`、`GM_deleteValue`、`GM_openInTab`、`unsafeWindow` 与 `@connect dep-cloud-fe-ops.ii-ai.tech`；门户业务请求与剪贴板读写仍使用页面原生 API（`fetch` / `XMLHttpRequest` / `navigator.clipboard`），`fetch`/`XHR`/`history` 拦截挂载到 `unsafeWindow ?? window`。
 - **零依赖与纯内联**：禁止引入构建工具、打包器与 npm 依赖；样式必须动态注入 `<style>` 或行内样式，禁止外部外链。
 - **数据精度陷阱**：取数宝 19 位雪花 ID 全程必须保持 `string`，**严禁**使用 `parseInt` 或 `Number()` 转换。
 

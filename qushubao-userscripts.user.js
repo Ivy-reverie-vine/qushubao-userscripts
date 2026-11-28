@@ -1,25 +1,35 @@
 // ==UserScript==
 // @name         取数宝后台助手
 // @namespace    https://dep.ai-indeed.com/qushubao-userscripts
-// @version      1.6.2
-// @description  任务运行记录店铺筛选、异常外显与「机器人」自定义列 + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
+// @version      1.7.0
+// @description  任务运行记录店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 运维系统工单号直达 + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
 // @author       青藤
 // @icon         http://dep-cloud-fe-ops.ii-ai.tech/favicon.png
 // @match        https://dep.ai-indeed.com/*
+// @match        https://dep-cloud-fe-ops.ii-ai.tech/*
+// @connect      dep-cloud-fe-ops.ii-ai.tech
 // @updateURL    https://ivy-reverie-vine.github.io/qushubao-userscripts/qushubao-userscripts.user.js
 // @downloadURL  https://ivy-reverie-vine.github.io/qushubao-userscripts/qushubao-userscripts.user.js
-// @grant        none
+// @grant        GM_xmlhttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_deleteValue
+// @grant        GM_openInTab
+// @grant        unsafeWindow
 // @run-at       document-idle
 // ==/UserScript==
 
 (function () {
   'use strict';
 
+  // Tampermonkey 使用 GM_* 时脚本跑在隔离沙箱，页面拦截必须挂载到宿主 window
+  const pageWin = (typeof unsafeWindow !== 'undefined' && unsafeWindow) ? unsafeWindow : window;
+
   // ═══════════════════════════════════════════════════════════════
   // 常量与配置
   // ═══════════════════════════════════════════════════════════════
   const LOG_TAG = '[qushubao-userscripts.user.js]';  // 控制台统一前缀，与脚本文件名一致
-  const VERSION = 'v1.6.2';            // 与头部 @version 保持一致，发版时同步修改
+  const VERSION = 'v1.7.0';            // 与头部 @version 保持一致，发版时同步修改
   const TASK_EXECUTE_ROUTE = /^\/mallQuan\/taskExecuteManagementV2/;  // 任务执行页路由，按此激活对应页面模块
   const TASK_MANAGEMENT_ROUTE = /^\/mallQuan\/taskManagement(?:\/|$)/; // 计划管理页路由
   const DATA_CENTER_ROUTE = /^\/mallQuan\/dataCenter/;                // 数据中心页路由
@@ -882,6 +892,71 @@
         color: #a8071a;
         border-color: #ff4d4f;
       }
+
+      /* 任务运行记录：一键提工单行内按钮 */
+      .qsb-ticket-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        margin-left: 8px;
+        padding: 1px 7px;
+        height: 22px;
+        border: 1px solid #91d5ff;
+        border-radius: 4px;
+        background: #f0f7ff;
+        color: #1890ff;
+        font-size: 12px;
+        line-height: 18px;
+        cursor: pointer;
+        vertical-align: middle;
+        white-space: nowrap;
+        transition: all 0.15s;
+      }
+      .qsb-ticket-btn:hover:not([disabled]) { background: #e6f7ff; border-color: #40a9ff; }
+      .qsb-ticket-btn[disabled] { opacity: 0.6; cursor: wait; }
+      .qsb-ticket-btn--done {
+        background: #f6ffed;
+        border-color: #b7eb8f;
+        color: #389e0d;
+        cursor: pointer;
+      }
+      .qsb-ticket-btn--done:hover { background: #d9f7be; border-color: #73d13d; }
+      .qsb-ticket-done-link {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        margin-left: 4px;
+        padding: 1px 6px;
+        height: 22px;
+        border: 1px solid #b7eb8f;
+        border-radius: 4px;
+        background: #f6ffed;
+        color: #389e0d;
+        font-size: 11.5px;
+        line-height: 18px;
+        cursor: pointer;
+        vertical-align: middle;
+        white-space: nowrap;
+        text-decoration: none;
+      }
+      .qsb-ticket-done-link:hover { background: #d9f7be; border-color: #73d13d; color: #237804; }
+      .qsb-modal-ticket-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        margin-left: 12px;
+        padding: 2px 9px;
+        height: 24px;
+        border: 1px solid #91d5ff;
+        border-radius: 4px;
+        background: #f0f7ff;
+        color: #1890ff;
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        vertical-align: middle;
+      }
+      .qsb-modal-ticket-btn:hover { background: #e6f7ff; border-color: #40a9ff; }
     `;
     document.head.appendChild(style);
   }
@@ -1164,16 +1239,17 @@
   // ── 拦截 XHR 和 fetch，把命中的请求分发给注册的钩子 ──
   function setupResponseInterceptor() {
     // --- XHR ---
-    const origXHROpen = XMLHttpRequest.prototype.open;
-    const origXHRSetHeader = XMLHttpRequest.prototype.setRequestHeader;
-    const origXHRSend = XMLHttpRequest.prototype.send;
+    const PageXHR = pageWin.XMLHttpRequest || XMLHttpRequest;
+    const origXHROpen = PageXHR.prototype.open;
+    const origXHRSetHeader = PageXHR.prototype.setRequestHeader;
+    const origXHRSend = PageXHR.prototype.send;
 
-    XMLHttpRequest.prototype.open = function (method, url, ...args) {
+    PageXHR.prototype.open = function (method, url, ...args) {
       this._qsbUrl = url;
       return origXHROpen.call(this, method, url, ...args);
     };
 
-    XMLHttpRequest.prototype.setRequestHeader = function (header, value) {
+    PageXHR.prototype.setRequestHeader = function (header, value) {
       const hLower = header.toLowerCase();
       if ((hLower === 'auth_token' || hLower === 'authorization') && value) {
         interceptedAuthToken = String(value).replace(/^Bearer\s+/i, '').trim();
@@ -1181,7 +1257,7 @@
       return origXHRSetHeader.call(this, header, value);
     };
 
-    XMLHttpRequest.prototype.send = function (body) {
+    PageXHR.prototype.send = function (body) {
       const hooks = hooksForUrl(this._qsbUrl);
       if (hooks.length) {
         const reqContext = {};
@@ -1196,8 +1272,8 @@
     };
 
     // --- fetch ---
-    const origFetch = window.fetch;
-    window.fetch = function (input, init) {
+    const origFetch = pageWin.fetch || fetch;
+    pageWin.fetch = function (input, init) {
       const url = typeof input === 'string' ? input : (input?.url || '');
 
       // 尝试从 fetch 的 headers 提取 token
@@ -1331,6 +1407,7 @@
       if (!isTaskExecuteActive()) return;
       if (botColConfig.visible) ensureBotMapLoaded();
       syncBotColumn();
+      syncTicketButtons();
       _storeColIdx = -1; // 重新探测列索引
       _statusColCache = { table: null, idx: -1 };
       findStoreColumnIndex();
@@ -2021,13 +2098,17 @@
       // 2. 过滤掉脚本自身引起的 DOM 变化
       const isBotColNode = n => n && n.nodeType === 1 && (
         n.hasAttribute?.('data-qsb-bot-col') ||
+        n.hasAttribute?.('data-qsbt-ignore') ||
         n.classList?.contains('qsb-status-bar') ||
         n.classList?.contains('qsb-tooltip') ||
-        n.classList?.contains('qsb-highlight')
+        n.classList?.contains('qsb-highlight') ||
+        n.classList?.contains('qsb-ticket-btn') ||
+        n.classList?.contains('qsb-ticket-done-link') ||
+        n.classList?.contains('qsb-modal-ticket-btn')
       );
       const isOwnChange = mutations.every(m => {
         const t = m.target;
-        if (t.closest?.('.qsb-tooltip, .qsb-status-bar, .qsb-filter-bar, .qsb-filter-form-item, [data-qsb-bot-col]')) return true;
+        if (t.closest?.('.qsb-tooltip, .qsb-status-bar, .qsb-filter-bar, .qsb-filter-form-item, [data-qsb-bot-col], #qsb-ticket-root, .qsb-ticket-btn, .qsb-ticket-done-link, .qsb-modal-ticket-btn')) return true;
         if (t.classList?.contains('qsb-highlight')) return true;
         for (const n of m.addedNodes) {
           if (isBotColNode(n)) return true;
@@ -2078,6 +2159,7 @@
       mutationDebounce = setTimeout(() => {
         if (!isTaskExecuteActive()) return;
         syncBotColumn();
+        syncTicketButtons();
         attachTooltipListeners();
         if (filterInput?.value) applyFilter(filterInput.value);
       }, 500);
@@ -2551,16 +2633,17 @@
 
   function watchRoute() {
     // 站内跳转（vue-router / react-router）最终都走 pushState / replaceState
+    const hist = pageWin.history || history;
     ['pushState', 'replaceState'].forEach(name => {
-      const orig = history[name];
-      history[name] = function (...args) {
+      const orig = hist[name];
+      hist[name] = function (...args) {
         const ret = orig.apply(this, args);
         try { onRouteMaybeChanged(); } catch (_) { }
         return ret;
       };
     });
-    window.addEventListener('popstate', onRouteMaybeChanged);
-    window.addEventListener('hashchange', onRouteMaybeChanged);
+    (pageWin.addEventListener ? pageWin : window).addEventListener('popstate', onRouteMaybeChanged);
+    (pageWin.addEventListener ? pageWin : window).addEventListener('hashchange', onRouteMaybeChanged);
 
     // 兜底：部分框架在异步守卫后才改 URL，或直接赋值 location
     let lastPath = location.pathname;
@@ -3610,7 +3693,2781 @@
   }
 
   // ═══════════════════════════════════════════════════════════════
-  // 注册：任务运行记录页（筛选 + 报错外显 + 机器人列）
+  // 功能 4：一键提工单（Shadow DOM 分步向导）+ 运维系统登录态桥接与工单号直达
+  // ═══════════════════════════════════════════════════════════════
+  const OPS_HOST = 'dep-cloud-fe-ops.ii-ai.tech';
+  const OPS_ORIGIN = `https://${OPS_HOST}`;
+  const OPS_API_BASE = `${OPS_ORIGIN}/ops-api`;
+  const OPS_SESSION_KEY = 'qsb_ops_session_v1';
+  const CREATED_TICKETS_KEY = 'qsb_created_tickets_v1';
+  const LAST_ASSIGNEE_KEY = 'qsb_ticket_last_assignee_v1';   // 向导记住上次选择的负责人
+  const LAST_ACCOUNT_KEY = 'qsb_ticket_last_account_v1';    // 向导登录步记住上次输入的账号
+
+  const L2_DOMESTIC_ASSIGNEE = { userId: '2094977308468211714', label: 'L2工单组（国内）' };
+
+  const FALLBACK_TICKET_META = {
+    issueTypes: [
+      { value: 'DATA_EXECUTION_EXCEPTION', label: '取数执行异常' },
+      { value: 'DATA_STORAGE_EXCEPTION', label: '数据入库异常' },
+      { value: 'DATA_VALIDATION_EXCEPTION', label: '数据校验异常' },
+      { value: 'CONNECTOR_EXCEPTION', label: '连接器异常' },
+      { value: 'TASK_EXECUTION_TIMEOUT', label: '任务执行超时' },
+      { value: 'STORE_ACCOUNT_EXCEPTION', label: '店铺账号异常' },
+      { value: 'PLATFORM_EXCEPTION', label: '平台异常' },
+      { value: 'ENVIRONMENT_EXCEPTION', label: '环境异常' },
+      { value: 'CONNECTOR_DEVELOPMENT', label: '连接器开发' },
+      { value: 'OTHER', label: '其他' }
+    ],
+    priorities: [
+      { value: 'LOW', label: '低' },
+      { value: 'MEDIUM', label: '中' },
+      { value: 'HIGH', label: '高' },
+      { value: 'URGENT', label: '紧急' }
+    ]
+  };
+
+  function isOpsHost() {
+    return location.hostname === OPS_HOST;
+  }
+
+  function gmGet(key, fallback) {
+    try {
+      if (typeof GM_getValue === 'function') return GM_getValue(key, fallback);
+      const raw = localStorage.getItem(key);
+      return raw == null ? fallback : JSON.parse(raw);
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  function gmSet(key, value) {
+    try {
+      if (typeof GM_setValue === 'function') return GM_setValue(key, value);
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch (_) { }
+  }
+
+  function gmDel(key) {
+    try {
+      if (typeof GM_deleteValue === 'function') return GM_deleteValue(key);
+      localStorage.removeItem(key);
+    } catch (_) { }
+  }
+
+  function needLoginError(message) {
+    const e = new Error(message || '请先登录工单系统');
+    e.code = 'NEED_LOGIN';
+    return e;
+  }
+
+  function clearOpsSession() {
+    gmDel(OPS_SESSION_KEY);
+  }
+
+  /* 账号密码直接登录运维系统：令牌写入 OPS_SESSION_KEY（带 7.5h 过期），密码不落盘 */
+  async function opsLogin(account, password) {
+    const r = await gmHttpPost('/1.0.0/user/login', { account, password }, null);
+    const body = r.body || {};
+    const d = body.bizData;
+    if (body.success !== true || !d || !d.token) {
+      throw new Error(body.msg || body.message || '登录失败，请检查账号或密码');
+    }
+    const session = {
+      token: String(d.token),
+      userId: d.userId != null ? String(d.userId) : '',
+      account: tkClean(d.account || account),
+      name: tkClean(d.name || d.account || account),
+      syncedAt: Date.now(),
+      expiresAt: Date.now() + 7.5 * 60 * 60 * 1000
+    };
+    gmSet(OPS_SESSION_KEY, session);
+    return session;
+  }
+
+  function tkClean(v) {
+    return String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+  }
+
+  function ticketDetailUrl(workOrderId) {
+    if (!workOrderId) return `${OPS_ORIGIN}/tickets`;
+    return `${OPS_ORIGIN}/tickets?workOrderId=${encodeURIComponent(String(workOrderId))}&from=message`;
+  }
+
+  function parseOrderNoDate(orderNo) {
+    const m = String(orderNo || '').trim().match(/^WO(\d{4})(\d{2})(\d{2})/i);
+    if (!m) return '';
+    const month = Number(m[2]);
+    const day = Number(m[3]);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return '';
+    return `${m[1]}-${m[2]}-${m[3]}`;
+  }
+
+  function recentDaysRange(days = 29) {
+    const end = new Date();
+    const start = new Date(end.getTime() - days * 86400000);
+    const fmt = d => {
+      const bj = new Date(d.getTime() + (d.getTimezoneOffset() + 480) * 60000);
+      return bj.toISOString().slice(0, 10);
+    };
+    return { createStartDate: fmt(start), createEndDate: fmt(end) };
+  }
+
+  // ── 运维系统页：登录态静默同步 + 工单号直达 ────────────────────
+  let opsSyncTimer = null;
+  let opsToolbarObserver = null;
+
+  function readOpsLocalSession() {
+    try {
+      const token = localStorage.getItem('ops_token') || '';
+      const userId = localStorage.getItem('ops_userId') || '';
+      if (!token || !userId) return null;
+      return {
+        token: String(token),
+        userId: String(userId),
+        account: tkClean(localStorage.getItem('ops_account') || ''),
+        name: tkClean(localStorage.getItem('ops_name') || localStorage.getItem('ops_account') || ''),
+        syncedAt: Date.now()
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function syncOpsSessionOnce() {
+    const session = readOpsLocalSession();
+    if (!session) return false;
+    gmSet(OPS_SESSION_KEY, session);
+    return true;
+  }
+
+  async function findWorkOrderIdByOrderNo(orderNo, fetchFn) {
+    const target = String(orderNo || '').trim().toUpperCase();
+    if (!target) return '';
+    const token = localStorage.getItem('ops_token') || '';
+    const req = fetchFn || ((path, body) =>
+      fetch(`${OPS_API_BASE}${path}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify(body)
+      }).then(r => r.json())
+    );
+
+    const searchRange = async (createStartDate, createEndDate, maxPages) => {
+      for (let pageNo = 1; pageNo <= maxPages; pageNo++) {
+        const res = await req('/1.0.0/work-order/page', {
+          pageNo,
+          pageSize: 100,
+          createStartDate,
+          createEndDate,
+          sortField: 'createTime',
+          sortOrder: 'descend'
+        });
+        const records = res?.bizData?.records;
+        if (!Array.isArray(records) || !records.length) break;
+        const hit = records.find(r => String(r?.orderNo || '').trim().toUpperCase() === target);
+        if (hit && hit.id) return String(hit.id);
+        const total = Number(res?.bizData?.total || 0);
+        if (pageNo * 100 >= total || records.length < 100) break;
+      }
+      return '';
+    };
+
+    const date = parseOrderNoDate(target);
+    if (date) {
+      const id = await searchRange(date, date, 20);
+      if (id) return id;
+    }
+    const range = recentDaysRange(29);
+    return searchRange(range.createStartDate, range.createEndDate, 10);
+  }
+
+  function injectOpsJumpStyles() {
+    if (document.getElementById('qsb-ops-style')) return;
+    const style = document.createElement('style');
+    style.id = 'qsb-ops-style';
+    style.textContent = `
+      .qsb-ops-jump {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        margin-left: 8px;
+      }
+      .qsb-ops-jump--float {
+        position: fixed;
+        right: 20px;
+        bottom: 20px;
+        z-index: 9999;
+        margin-left: 0;
+        padding: 8px 10px;
+        border: 1px solid #d9d9d9;
+        border-radius: 8px;
+        background: rgba(255, 255, 255, 0.96);
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+      }
+      .qsb-ops-jump-input {
+        width: 210px;
+        height: 32px;
+        padding: 4px 10px;
+        border: 1px solid #d9d9d9;
+        border-radius: 6px;
+        font-size: 13px;
+        outline: none;
+        background: #fff;
+        color: #262626;
+      }
+      .qsb-ops-jump-input:focus {
+        border-color: #1677ff;
+        box-shadow: 0 0 0 2px rgba(22, 119, 255, 0.14);
+      }
+      .qsb-ops-jump-btn {
+        height: 32px;
+        padding: 0 12px;
+        border: 1px solid #1677ff;
+        border-radius: 6px;
+        background: #fff;
+        color: #1677ff;
+        font-size: 13px;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .qsb-ops-jump-btn:hover:not([disabled]) { background: #e6f4ff; }
+      .qsb-ops-jump-btn[disabled] { opacity: 0.6; cursor: wait; }
+      .qsb-ops-jump-msg { font-size: 12px; color: #cf1322; white-space: nowrap; }
+    `;
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  function buildOpsJumpControl(isFloat) {
+    const wrap = document.createElement('span');
+    wrap.className = isFloat ? 'qsb-ops-jump qsb-ops-jump--float' : 'qsb-ops-jump';
+    wrap.innerHTML = `
+      <input class="qsb-ops-jump-input" type="text" placeholder="工单号直达 (WO... 或 ID)" />
+      <button class="qsb-ops-jump-btn" type="button">直达</button>
+      <span class="qsb-ops-jump-msg"></span>
+    `;
+    const input = wrap.querySelector('.qsb-ops-jump-input');
+    const btn = wrap.querySelector('.qsb-ops-jump-btn');
+    const msg = wrap.querySelector('.qsb-ops-jump-msg');
+
+    const doJump = async () => {
+      const val = String(input.value || '').replace(/\s+/g, '');
+      if (!val) {
+        msg.textContent = '请输入工单号';
+        return;
+      }
+      msg.textContent = '';
+      if (/^\d{15,22}$/.test(val)) {
+        location.href = ticketDetailUrl(val);
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = '查找中';
+      try {
+        const id = await findWorkOrderIdByOrderNo(val);
+        if (!id) {
+          msg.textContent = '未找到该工单';
+          return;
+        }
+        location.href = ticketDetailUrl(id);
+      } catch (e) {
+        msg.textContent = e?.message || '查询失败';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '直达';
+      }
+    };
+
+    btn.addEventListener('click', doJump);
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        doJump();
+      } else if (msg.textContent) {
+        msg.textContent = '';
+      }
+    });
+    return wrap;
+  }
+
+  function mountOpsJumpBar() {
+    const onTickets = /^\/tickets(?:\/|$)/.test(location.pathname);
+    if (onTickets) {
+      document.querySelectorAll('.qsb-ops-jump--float').forEach(el => el.remove());
+      const tail = document.querySelector('.ticket-query-tail');
+      if (!tail || tail.querySelector('.qsb-ops-jump')) return;
+      const wrap = buildOpsJumpControl(false);
+      const createBtn = tail.querySelector('.ticket-create-button');
+      if (createBtn) tail.insertBefore(wrap, createBtn);
+      else tail.appendChild(wrap);
+      return;
+    }
+    if (!document.body || document.querySelector('.qsb-ops-jump--float')) return;
+    document.body.appendChild(buildOpsJumpControl(true));
+  }
+
+  function startOpsHost() {
+    const syncMode = new URLSearchParams(location.search || '').has('qsb_sync');
+    const trySync = () => {
+      if (!syncOpsSessionOnce()) return false;
+      if (syncMode) {
+        setTimeout(() => { try { window.close(); } catch (_) { } }, 500);
+      }
+      return true;
+    };
+
+    trySync();
+    let attempts = 0;
+    opsSyncTimer = setInterval(() => {
+      attempts++;
+      if (trySync() || attempts > 120) {
+        clearInterval(opsSyncTimer);
+        opsSyncTimer = null;
+      }
+    }, 1000);
+
+    window.addEventListener('storage', syncOpsSessionOnce);
+    window.addEventListener('focus', syncOpsSessionOnce);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') syncOpsSessionOnce();
+    });
+
+    if (syncMode) return;
+    injectOpsJumpStyles();
+    mountOpsJumpBar();
+    opsToolbarObserver = new MutationObserver(() => mountOpsJumpBar());
+    if (document.body) {
+      opsToolbarObserver.observe(document.body, { childList: true, subtree: true });
+    }
+  }
+
+  // ── 门户任务运行记录页：一键提工单完整实现 ──────────────────────
+  const MAX_TICKET_ATTACHMENTS = 3;
+  const createdTicketMap = new Map();
+  let createdTicketsLoaded = false;
+  let ticketRowBusy = false;
+  let ticketSyncOpeningAt = 0;
+  let resultModalBound = false;
+  let resultModalTimers = [];
+
+  function loadCreatedTicketMap() {
+    if (createdTicketsLoaded) return;
+    createdTicketsLoaded = true;
+    const ingest = obj => {
+      if (!obj || typeof obj !== 'object') return;
+      Object.entries(obj).forEach(([k, v]) => {
+        if (v && (v.orderNo || v.id)) createdTicketMap.set(k, v);
+      });
+    };
+    try { ingest(gmGet(CREATED_TICKETS_KEY, null)); } catch (_) { }
+    try {
+      const raw = sessionStorage.getItem(CREATED_TICKETS_KEY);
+      if (raw) ingest(JSON.parse(raw));
+    } catch (_) { }
+  }
+
+  function saveCreatedTicket(key, info) {
+    if (!key || !info) return;
+    loadCreatedTicketMap();
+    createdTicketMap.set(key, { ...info, at: Date.now() });
+    // 控制持久体积：仅保留最近 200 条
+    if (createdTicketMap.size > 200) {
+      const sorted = Array.from(createdTicketMap.entries()).sort((a, b) => (a[1]?.at || 0) - (b[1]?.at || 0));
+      for (let i = 0; i < sorted.length - 200; i++) createdTicketMap.delete(sorted[i][0]);
+    }
+    const obj = {};
+    createdTicketMap.forEach((v, k) => { obj[k] = v; });
+    gmSet(CREATED_TICKETS_KEY, obj);
+    try { sessionStorage.setItem(CREATED_TICKETS_KEY, JSON.stringify(obj)); } catch (_) { }
+  }
+
+  function getPortalTenantId() {
+    try { return new URLSearchParams(location.search || '').get('tenantId') || ''; }
+    catch (_) { return ''; }
+  }
+
+  function getPortalTenantName() {
+    const t = tkClean(document.title);
+    if (t && t !== '智能门户' && t !== '电商门户' && t !== '取数宝运维系统') return t;
+    return '';
+  }
+
+  function stripOpsPrefix(name) {
+    return tkClean(name)
+      .replace(/\s*认证.*$/, '')
+      .replace(/^运维[\s_\-·]*/i, '')
+      .trim();
+  }
+
+  function getPortalNickName() {
+    const isVis = el => Boolean(el && (el.offsetParent !== null || el.getClientRects?.().length > 0));
+    const selectors = ['.account-name___cklle', '[class*="account-name"]'];
+    for (const sel of selectors) {
+      const el = Array.from(document.querySelectorAll(sel)).find(isVis);
+      if (el) {
+        const name = stripOpsPrefix(el.getAttribute('title') || el.textContent || '');
+        if (name) return name;
+      }
+    }
+    const trigger = Array.from(document.querySelectorAll('.ant-dropdown-trigger'))
+      .find(el => isVis(el) && el.querySelector('.ant-avatar') && tkClean(el.textContent));
+    return trigger ? stripOpsPrefix(trigger.textContent) : '';
+  }
+
+  function gmHttpPost(path, body, token) {
+    return new Promise((resolve, reject) => {
+      const url = `${OPS_API_BASE}${path}`;
+      const headers = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const payload = JSON.stringify(body || {});
+      const parse = (status, text) => {
+        try {
+          resolve({ status, body: JSON.parse(text || '{}') });
+        } catch (_) {
+          reject(new Error(`工单系统返回非 JSON（HTTP ${status}）`));
+        }
+      };
+
+      if (typeof GM_xmlhttpRequest === 'function') {
+        GM_xmlhttpRequest({
+          method: 'POST',
+          url,
+          headers,
+          data: payload,
+          timeout: 30000,
+          onload: r => parse(r.status, r.responseText),
+          onerror: () => reject(new Error('无法连接工单系统，请确认网络/内网正常')),
+          ontimeout: () => reject(new Error('工单系统响应超时'))
+        });
+        return;
+      }
+      fetch(url, { method: 'POST', headers, body: payload })
+        .then(async r => parse(r.status, await r.text()))
+        .catch(() => reject(new Error('无法连接工单系统')));
+    });
+  }
+
+  function openOpsSyncTab() {
+    if (Date.now() - ticketSyncOpeningAt < 10000) return false;
+    ticketSyncOpeningAt = Date.now();
+    try {
+      if (typeof GM_openInTab === 'function') {
+        GM_openInTab(`${OPS_ORIGIN}/tickets?qsb_sync=1`, { active: false, insert: false, setParent: true });
+        return true;
+      }
+    } catch (_) { }
+    return false;
+  }
+
+  async function ensureOpsSession(forceRefresh = false) {
+    if (!forceRefresh) {
+      const cached = gmGet(OPS_SESSION_KEY, null);
+      if (cached && cached.token && !(cached.expiresAt && Number(cached.expiresAt) <= Date.now())) return cached;
+    } else {
+      gmDel(OPS_SESSION_KEY);
+    }
+    const started = Date.now();
+    const opened = openOpsSyncTab();
+    const deadline = started + (opened ? 12000 : 1000);
+    while (Date.now() < deadline) {
+      const s = gmGet(OPS_SESSION_KEY, null);
+      if (s && s.token && (!forceRefresh || Number(s.syncedAt || 0) >= started - 1000)) {
+        return s;
+      }
+      await sleep(350);
+    }
+    throw needLoginError('未读取到工单系统登录态，请确认运维系统页面已登录，或在提工单弹窗内直接登录');
+  }
+
+  async function opsPost(path, body, retried = false) {
+    const session = await ensureOpsSession(false);
+    const r = await gmHttpPost(path, body, session.token);
+    const res = r.body || {};
+    if (res.success === true) return res.bizData;
+    const msg = res.msg || res.message || `工单接口失败（HTTP ${r.status}）`;
+    const isAuthErr = r.status === 401 || /token|登录|授权|认证|过期|expire/i.test(String(msg));
+    if (isAuthErr && !retried) {
+      await ensureOpsSession(true);
+      return opsPost(path, body, true);
+    }
+    if (isAuthErr) throw needLoginError(msg);
+    throw new Error(msg);
+  }
+
+  async function uploadOpsAttachment(file, retried = false) {
+    const session = await ensureOpsSession(false);
+    if (typeof GM_xmlhttpRequest !== 'function') {
+      throw new Error('当前环境不支持跨域附件上传');
+    }
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('fileMd5', [file.name || 'file', file.size || 0, file.lastModified || 0].join('-'));
+
+    return new Promise((resolve, reject) => {
+      GM_xmlhttpRequest({
+        method: 'POST',
+        url: `${OPS_API_BASE}/1.0.0/work/file/upload`,
+        headers: { Authorization: `Bearer ${session.token}` },
+        data: fd,
+        timeout: 120000,
+        onload: async r => {
+          let body = {};
+          try { body = JSON.parse(r.responseText || '{}'); } catch (_) {
+            reject(new Error('附件上传响应解析失败'));
+            return;
+          }
+          const isAuthErr = r.status === 401 || /token|登录|授权|认证|过期|expire/i.test(String(body.msg || ''));
+          if (isAuthErr && !retried) {
+            try {
+              await ensureOpsSession(true);
+              resolve(await uploadOpsAttachment(file, true));
+            } catch (err) {
+              reject(err);
+            }
+            return;
+          }
+          if (r.status < 200 || r.status >= 300 || body.success === false) {
+            reject(new Error(body.msg || `附件上传失败（HTTP ${r.status}）`));
+            return;
+          }
+          const fileId = body.bizData || body.data?.bizData || body.data?.fileId || body.fileId;
+          if (!fileId) {
+            reject(new Error('附件上传成功但未返回 fileId'));
+            return;
+          }
+          resolve({
+            fileId: String(fileId),
+            fileName: file.name || '粘贴的附件',
+            mimeType: file.type || 'application/octet-stream',
+            fileSize: Number(file.size || 0)
+          });
+        },
+        onerror: () => reject(new Error('附件上传失败，无法连接工单系统')),
+        ontimeout: () => reject(new Error('附件上传超时'))
+      });
+    });
+  }
+
+  function humanFileSize(bytes) {
+    const n = Number(bytes) || 0;
+    if (n < 1024) return `${n} B`;
+    if (n < 1048576) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / 1048576).toFixed(1)} MB`;
+  }
+
+  function rowCellMapByHeader(row) {
+    const map = {};
+    const mainTable = getMainTable();
+    const ths = mainTable
+      ? Array.from(mainTable.querySelectorAll('.ant-table-thead th'))
+      : Array.from(row.closest('table')?.querySelectorAll('thead th') || []);
+    const cells = Array.from(row.querySelectorAll('td'));
+    ths.forEach((th, i) => {
+      const label = tkClean(th.textContent);
+      const cell = cells[i];
+      if (!label || !cell) return;
+      map[label] = tkClean(cell.getAttribute?.('title') || cell.textContent || '');
+    });
+    return map;
+  }
+
+  // ── 门户运行上下文采集（移植自独立「一键提工单」v1.7.3：±1 天窗口 + 业务日锚定）──
+  function activeRunDate() {
+    /* 以运行记录页选中的日期页签为准，而不是任务行最近一次开始时间（重试可能跨天） */
+    const spans = Array.from(document.querySelectorAll('span')).filter(el =>
+      /^\d{4}-\d{2}-\d{2}$/.test(tkClean(el.textContent)));
+    const selected = spans.find(el => /FE7039|checked|active|selected/i.test(el.className || '') ||
+      (/FE7039|checked|active|selected/i.test((el.parentElement && el.parentElement.className) || '')));
+    return selected ? tkClean(selected.textContent) : '';
+  }
+
+  function formatDateOnly(value) {
+    const m = String(value || '').match(/\d{4}-\d{2}-\d{2}/);
+    return m ? m[0] : '';
+  }
+
+  function todayYmd() {
+    const d = new Date();
+    const p = n => (n < 10 ? '0' : '') + n;
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  }
+
+  function shiftYmd(ymd, offset) {
+    const parts = String(ymd || '').split('-').map(Number);
+    if (parts.length !== 3 || parts.some(x => !x)) return ymd;
+    const d = new Date(parts[0], parts[1] - 1, parts[2]);
+    d.setDate(d.getDate() + offset);
+    const p = n => (n < 10 ? '0' : '') + n;
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  }
+
+  function uniqueValues(list) {
+    return Array.from(new Set((list || []).filter(Boolean)));
+  }
+
+  async function mapLimit(items, limit, worker) {
+    const results = new Array(items.length);
+    let cursor = 0;
+    const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (cursor < items.length) {
+        const index = cursor++;
+        results[index] = await worker(items[index], index);
+      }
+    });
+    await Promise.all(runners);
+    return results;
+  }
+
+  function statusText(value) {
+    if (value === null || value === undefined || value === '') return '';
+    const n = Number(value);
+    if (!Number.isNaN(n) && /^\d+$/.test(String(value))) {
+      return ({ 0: '待运行', 1: '运行中', 2: '待运行', 3: '失败', 4: '成功', 5: '成功' })[n] || String(value);
+    }
+    return tkClean(value);
+  }
+
+  function mergeContext(...parts) {
+    const out = {};
+    for (const part of parts) {
+      if (!part) continue;
+      Object.keys(part).forEach(key => {
+        const v = part[key];
+        const text = tkClean(v);
+        if (v != null && text !== '' && text !== '--' && text !== '-' &&
+          text !== '加载中...' && text !== '加载中…' && text !== '加载中') out[key] = v;
+      });
+    }
+    return out;
+  }
+
+  function convertApiResult(raw, record, base) {
+    const dbText = statusText(raw.dbStatus);
+    const fileText = statusText(raw.fileCollectionStatus);
+    const rawInspect = raw.inspectionStatus;
+    const inspectText = (rawInspect === 0 || rawInspect === '0' || rawInspect == null || rawInspect === '')
+      ? '' : statusText(rawInspect);
+    const rpaSuccess = !raw.errCode || String(raw.errCode) === '0000';
+    return {
+      connectorName: tkClean(raw.appName || ''),
+      flowName: tkClean(raw.blockName || ''),
+      storeName: tkClean(raw.shopName || record.storeName || base.storeName || ''),
+      bizStartTime: raw.bsdateSt || record.bizStartTime || '',
+      bizEndTime: raw.bsdateEt || record.bizEndTime || '',
+      startTime: raw.startTime || record.startTime || '',
+      endTime: raw.endTime || record.endTime || '',
+      elapsed: raw.runTimes != null ? raw.runTimes : (record.elapsedTime || ''),
+      errCode: raw.errCode != null ? String(raw.errCode) : '',
+      errMessage: tkClean(raw.errMessage || ''),
+      errDetail: raw.description || '',
+      dbStatus: dbText,
+      dbMsg: raw.dbMsg || '',
+      inspectionStatus: inspectText,
+      inspectionErrMsg: raw.inspectionErrMsg || '',
+      fileCollectionStatus: fileText,
+      fileCollectionErrorMessage: raw.fileCollectionErrorMessage || '',
+      bizParam: raw.bizParam || '',
+      siteName: raw.siteName || '',
+      executeOrderUuid: raw.executeOrderUuid || record.exeOrderUuid || '',
+      workUuid: raw.workUuid || record.workUuid || '',
+      jobUuid: raw.jobUuid || base.jobUuid || '',
+      recordId: record.exeOrderUuid || record.id || '',
+      rpaSuccess,
+      failed: !rpaSuccess || /失败|异常/.test(dbText) || /失败|异常/.test(fileText) || /失败|异常/.test(inspectText)
+    };
+  }
+
+  function parseTaskRow(row) {
+    const m = rowCellMapByHeader(row);
+    return {
+      tenantId: getPortalTenantId(),
+      tenantName: getPortalTenantName(),
+      jobUuid: row.getAttribute('data-row-key') || '',
+      planName: m['计划名称'] || '',
+      storeName: m['店铺'] || '',
+      startTime: m['最近运行开始时间'] || '',
+      endTime: m['最近运行结束时间'] || '',
+      rpaStatusText: m['取数执行'] || '',
+      dbStatusText: m['数据入库'] || '',
+      fileStatusText: m['采集文件校验'] || '',
+      taskStatusText: [
+        m['取数执行'] ? `取数执行：${m['取数执行']}` : '',
+        m['数据入库'] ? `数据入库：${m['数据入库']}` : '',
+        m['采集文件校验'] ? `采集文件：${m['采集文件校验']}` : ''
+      ].filter(Boolean).join('；')
+    };
+  }
+
+  async function collectTaskContextFromApi(row) {
+    const base = parseTaskRow(row);
+    if (!base.jobUuid) throw new Error('未读取到任务的 jobUuid，请刷新页面后重试');
+    /* 运行日取页面选中的日期页签；重试跨到第二天也不改，仍按原日抓记录 */
+    const runDate = activeRunDate() || formatDateOnly(base.startTime) || getCurrentDate() || todayYmd();
+    base.runDate = runDate;
+    const dateTime = runDate;
+    /* 运行日与业务日期不是一回事：同一业务日可能连续跑两天，前一天也可能属于另一业务日 */
+    const dates = uniqueValues([shiftYmd(dateTime, -1), dateTime, shiftYmd(dateTime, 1)]);
+    const detailList = await Promise.all(dates.map(dt =>
+      apiPost('/job/record/detail/new', { pageNo: 1, pageSize: 50, jobUuid: base.jobUuid, dateTime: dt }).catch(() => null)
+    ));
+    const recordMap = new Map();
+    detailList.forEach(detail => {
+      const records = detail && detail.code === '10000' ? ((detail.bizData && detail.bizData.records) || []) : [];
+      records.forEach(r => {
+        const key = r.workUuid || r.exeOrderUuid || r.id || [r.planName, r.startTime].join('|');
+        if (key && !recordMap.has(key)) recordMap.set(key, r);
+      });
+    });
+    const allRecords = Array.from(recordMap.values());
+    if (!allRecords.length) return Object.assign(base, { detailError: '未读取到运行记录' });
+    const currentDayRecords = allRecords
+      .filter(r => formatDateOnly(r.startTime) === dateTime)
+      .sort((a, b) => String(b.startTime || '').localeCompare(String(a.startTime || '')));
+    const anchor = currentDayRecords[0] ||
+      allRecords.slice().sort((a, b) => String(b.startTime || '').localeCompare(String(a.startTime || '')))[0];
+    const targetBizDate = formatDateOnly(anchor.bizStartTime) || formatDateOnly(anchor.bizEndTime);
+    let records = allRecords.filter(r => {
+      if (!targetBizDate) return true;
+      const biz = formatDateOnly(r.bizStartTime) || formatDateOnly(r.bizEndTime);
+      return !biz || biz === targetBizDate;
+    });
+    if (!records.length) records = allRecords;
+    records = records.filter(r => !base.planName || tkClean(r.planName) === tkClean(base.planName));
+    if (!records.length) records = allRecords;
+    /* 最新运行记录排在最前，用于默认 Work / 店铺 / 问题描述 */
+    records.sort((a, b) => String(b.startTime || '').localeCompare(String(a.startTime || '')));
+
+    const workSeen = new Set();
+    const resultLists = await mapLimit(records.slice(0, 30), 3, async rec => {
+      if (!rec.workUuid || workSeen.has(rec.workUuid)) return [];
+      workSeen.add(rec.workUuid);
+      try {
+        const res = await apiPost('/work/result/new', { isProcess: 'N', status: 0, workUuid: rec.workUuid });
+        const list = res && res.code === '10000' && res.bizData && res.bizData.output &&
+          Array.isArray(res.bizData.output.result) ? res.bizData.output.result : [];
+        return list.map(item => convertApiResult(item, rec, base));
+      } catch (e) {
+        return [];
+      }
+    });
+    const allResults = resultLists.flat().sort((a, b) =>
+      String(b.startTime || '').localeCompare(String(a.startTime || '')));
+    const errorItems = allResults.filter(item => item.failed);
+    /* 最新失败记录优先，不再优先挑 RPA 错误而忽略时间 */
+    const primary = errorItems[0] || null;
+    const primaryRecord = primary
+      ? records.find(r => r.workUuid === primary.workUuid) || records[0]
+      : records[0];
+    return mergeContext(base, {
+      planName: primaryRecord.planName || base.planName,
+      /* 以失败 Work 自己的店铺为准；任务行可能包含多个店铺 */
+      storeName: (primary && primary.storeName) || primaryRecord.storeName || base.storeName,
+      channel: primaryRecord.channel || '',
+      platformName: primaryRecord.platform || '',
+      recordId: (primary && primary.executeOrderUuid) || primaryRecord.exeOrderUuid || primaryRecord.id || '',
+      /* 必须用失败详情里的 workUuid，不能用运行记录汇总行代替 */
+      executeOrderUuid: (primary && primary.executeOrderUuid) || primaryRecord.exeOrderUuid || '',
+      workUuid: (primary && primary.workUuid) || primaryRecord.workUuid || '',
+      connectorName: primary ? primary.connectorName : '',
+      flowName: primary ? primary.flowName : '',
+      bizStartTime: primaryRecord.bizStartTime || (primary && primary.bizStartTime) || '',
+      bizEndTime: primaryRecord.bizEndTime || (primary && primary.bizEndTime) || '',
+      errCode: primary ? primary.errCode : '',
+      errMessage: primary ? primary.errMessage : '',
+      errDetail: primary ? primary.errDetail : '',
+      errorItems: primary ? [primary].concat(errorItems.filter(x => x !== primary)) : errorItems,
+      allResults,
+      runRecords: records.map(r => ({
+        workUuid: r.workUuid || '',
+        executeOrderUuid: r.exeOrderUuid || r.executeOrderUuid || '',
+        planName: r.planName || '',
+        storeName: r.storeName || '',
+        startTime: r.startTime || '',
+        endTime: r.endTime || ''
+      })).filter(r => r.workUuid),
+      primaryResult: primary || {}
+    });
+  }
+
+  function collectFromResultModal(modal) {
+    const data = {};
+    modal.querySelectorAll('tr[data-row-key]').forEach(tr => {
+      const key = tr.getAttribute('data-row-key');
+      const cells = tr.querySelectorAll('td');
+      if (!key || cells.length < 2) return;
+      const valCell = cells[1];
+      const span = valCell.querySelector('span[title]');
+      data[key] = tkClean(span ? span.getAttribute('title') : valCell.textContent);
+    });
+    const dateTime = (data.startTime?.match(/\d{4}-\d{2}-\d{2}/) || data.bsdateSt?.match(/\d{4}-\d{2}-\d{2}/) || [])[0]
+      || getCurrentDate() || recentDaysRange(0).createEndDate;
+    const runStart = ((data.startTime || data.bsdateSt || '').match(/\d{4}-\d{2}-\d{2}/) || [])[0] || dateTime;
+    const runEnd = ((data.endTime || '').match(/\d{4}-\d{2}-\d{2}/) || [])[0] || runStart;
+    const item = {
+      workUuid: String(data.workUuid || ''),
+      executeOrderUuid: String(data.executeOrderUuid || ''),
+      connectorName: tkClean(data.appName || ''),
+      flowName: tkClean(data.blockName || ''),
+      storeName: tkClean(data.shopName || ''),
+      errCode: data.errCode != null ? String(data.errCode) : '',
+      errMessage: tkClean(data.errMessage || ''),
+      errDetail: String(data.description || '').trim(),
+      dbStatus: data.dbStatus != null ? String(data.dbStatus) : '',
+      dbMsg: String(data.dbMsg || '').trim(),
+      fileCollectionStatus: data.fileCollectionStatus != null ? String(data.fileCollectionStatus) : '',
+      fileCollectionErrorMessage: String(data.fileCollectionErrorMessage || '').trim(),
+      inspectionStatus: data.inspectionStatus != null ? String(data.inspectionStatus) : '',
+      inspectionErrMsg: String(data.inspectionErrMsg || '').trim()
+    };
+    return {
+      tenantId: getPortalTenantId(),
+      tenantName: getPortalTenantName(),
+      jobUuid: String(data.jobUuid || ''),
+      dateTime,
+      planName: item.flowName || item.connectorName || '运行报错详情',
+      storeName: item.storeName,
+      startTime: data.startTime || '',
+      endTime: data.endTime || '',
+      workUuid: item.workUuid,
+      executeOrderUuid: item.executeOrderUuid,
+      candidateWorks: item.workUuid ? [{ workUuid: item.workUuid, executeOrderUuid: item.executeOrderUuid }] : [],
+      runStartDate: runStart,
+      runEndDate: runEnd,
+      errorItems: [item]
+    };
+  }
+
+  function ticketKeyForRow(row) {
+    const jobUuid = extractJobUuid(row);
+    const cells = rowCellMapByHeader(row);
+    const dt = (cells['最近运行开始时间']?.match(/\d{4}-\d{2}-\d{2}/) || [])[0] || getCurrentDate() || '';
+    return `${getPortalTenantId()}|${jobUuid}|${dt}`;
+  }
+
+  function updateTicketRowBtn(opTd, createdInfo) {
+    if (!opTd) return;
+    const btn = opTd.querySelector('.qsb-ticket-btn');
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '工单';
+      btn.title = createdInfo ? '继续为该任务创建新工单' : '一键创建运维工单';
+    }
+    let doneLink = opTd.querySelector('.qsb-ticket-done-link');
+    if (createdInfo && (createdInfo.id || createdInfo.orderNo)) {
+      if (!doneLink) {
+        doneLink = document.createElement('a');
+        doneLink.className = 'qsb-ticket-done-link';
+        doneLink.target = '_blank';
+        doneLink.rel = 'noopener';
+        doneLink.textContent = '已建';
+        doneLink.addEventListener('click', e => e.stopPropagation());
+        opTd.appendChild(doneLink);
+      }
+      doneLink.href = ticketDetailUrl(createdInfo.id || '');
+      doneLink.title = `已建工单：${createdInfo.orderNo || createdInfo.id}（点击查看详情）`;
+    } else if (doneLink) {
+      doneLink.remove();
+    }
+  }
+
+  function syncTicketButtons() {
+    if (!isTaskExecuteActive()) return;
+    const mainTable = getMainTable();
+    if (!mainTable) return;
+    loadCreatedTicketMap();
+
+    const nativeThs = getNativeHeaderCells(mainTable);
+    const opColIdx = findNativeThIndex(nativeThs, 'operation', '操作');
+    const rows = mainTable.querySelectorAll('.ant-table-tbody tr.ant-table-row');
+    isSelfModifyingDOM = true;
+    try {
+      rows.forEach(row => {
+        if (row.closest?.('.ant-modal, .ant-drawer')) return;
+        const jobUuid = extractJobUuid(row);
+        if (!jobUuid) return;
+        const cells = row.querySelectorAll('td');
+        const opTd = Array.from(cells).find(td => /运行详情/.test(td.textContent || ''))
+          || (opColIdx >= 0 ? cells[opColIdx] : null);
+        if (!opTd) return;
+
+        let btn = opTd.querySelector('.qsb-ticket-btn');
+        const key = ticketKeyForRow(row);
+        const existing = createdTicketMap.get(key) || null;
+        if (!btn) {
+          btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'qsb-ticket-btn';
+          btn.addEventListener('click', e => {
+            e.preventDefault();
+            e.stopPropagation();
+            onTicketBtnClick(opTd, btn, row, ticketKeyForRow(row));
+          });
+          opTd.style.whiteSpace = 'nowrap';
+          opTd.appendChild(btn);
+        }
+        updateTicketRowBtn(opTd, existing);
+      });
+    } finally {
+      setTimeout(() => { isSelfModifyingDOM = false; }, 0);
+    }
+  }
+
+  function injectResultModalTicketBtn() {
+    if (!isTaskExecuteActive()) return;
+    const modals = Array.from(document.querySelectorAll('.ant-modal-content'));
+    for (let i = modals.length - 1; i >= 0; i--) {
+      const m = modals[i];
+      if (!m.querySelector('tr[data-row-key="errMessage"]')) continue;
+      const header = m.querySelector('.ant-modal-header');
+      if (!header || header.querySelector('.qsb-modal-ticket-btn')) continue;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'qsb-modal-ticket-btn';
+      btn.textContent = '用此报错提工单';
+      btn.addEventListener('click', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        const ctx = collectFromResultModal(m);
+        const key = `${ctx.tenantId}|${ctx.jobUuid}|${ctx.dateTime}`;
+        TicketWizard.openReviewSheet(ctx, null, key, null);
+      });
+      const title = header.querySelector('.ant-modal-title');
+      if (title) title.appendChild(btn);
+      else header.appendChild(btn);
+    }
+  }
+
+  function bindResultModalTrigger() {
+    if (resultModalBound) return;
+    resultModalBound = true;
+    document.addEventListener('click', e => {
+      if (!isTaskExecuteActive()) return;
+      const t = e.target;
+      if (!t || !/结果详情/.test(t.textContent || '')) return;
+      resultModalTimers.forEach(clearTimeout);
+      resultModalTimers = [180, 500, 1000].map(ms => setTimeout(injectResultModalTicketBtn, ms));
+    }, true);
+  }
+
+  function removeTicketButtons() {
+    document.querySelectorAll('.qsb-ticket-btn, .qsb-ticket-done-link, .qsb-modal-ticket-btn').forEach(el => el.remove());
+    resultModalTimers.forEach(clearTimeout);
+    resultModalTimers = [];
+  }
+
+  async function onTicketBtnClick(opTd, btn, row, rowKey) {
+    if (ticketRowBusy) return;
+    ticketRowBusy = true;
+    btn.disabled = true;
+    btn.textContent = '读取中';
+    try {
+      const ctx = await collectTaskContextFromApi(row);
+      if (ctx.detailError && /失败|异常/.test(ctx.taskStatusText || '')) {
+        throw new Error('读取任务详情失败：' + ctx.detailError);
+      }
+      updateTicketRowBtn(opTd, createdTicketMap.get(rowKey) || null);
+      await TicketWizard.openReviewSheet(ctx, btn, rowKey, opTd);
+    } catch (e) {
+      updateTicketRowBtn(opTd, createdTicketMap.get(rowKey) || null);
+      console.error(LOG_TAG, '读取工单上下文失败', e);
+      alert(`读取任务失败：${e?.message || e}`);
+    } finally {
+      ticketRowBusy = false;
+    }
+  }
+
+  // ═══ 一键提工单向导（移植自独立「取数宝一键提工单」v1.7.3：Shadow DOM 分步表单）═══
+  /* 前端以独立脚本实现为准：S 状态机 + 分步向导（auth→loading→edit→submitting→success）。
+     接口层走项目既有设施：opsPost / gmGet/gmSet(OPS_SESSION_KEY) / uploadOpsAttachment /
+     openOpsSyncTab / saveCreatedTicket / updateTicketRowBtn / ticketDetailUrl。 */
+  const TicketWizard = (function () {
+    const PREVIEW = pageWin.QSBT_PREVIEW === true || location.search.includes('qsbt_preview=1');
+    const DEFAULT_ASSIGNEE = L2_DOMESTIC_ASSIGNEE;
+    const MAX_ATTACHMENTS = MAX_TICKET_ATTACHMENTS;
+    const clean = tkClean;
+
+    const PREVIEW_ASSIGNEES = [
+      { type: 'USER', userId: DEFAULT_ASSIGNEE.userId, label: DEFAULT_ASSIGNEE.label, deptId: '3', deptName: '工单运维' },
+      { type: 'USER', userId: '2095127957328494594', label: '数据运维', deptId: '2', deptName: '数据运维' },
+      { type: 'USER', userId: '2094733000381448193', label: '风间彻', deptId: '1000014', deptName: '风间彻组' },
+      { type: 'USER', userId: '2094964868615532546', label: '奥丁', deptId: '1000022', deptName: '华东' },
+      { type: 'USER', userId: '2094729617633329154', label: '相里', deptId: '3', deptName: '工单运维' },
+      { type: 'USER', userId: '2094734204402548737', label: '临夏', deptId: '1000026', deptName: '学校运维' }
+    ];
+
+    const S = {
+      open: false,
+      step: 'auth',
+      context: null,
+      meta: null,
+      tenants: [],
+      assignees: [],
+      workItems: [],
+      form: null,
+      busy: false,
+      error: '',
+      notice: '',
+      result: null,
+      account: gmGet(LAST_ACCOUNT_KEY, '') || '',
+      authBusy: false,
+      sourceButton: null,
+      sourceOpTd: null,
+      sourceKey: '',
+      reviewToken: 0,
+      attachments: [],
+      uploadingCount: 0,
+      connectorOptions: [],
+      storeCatalog: [],
+      workCatalog: [],
+      platformTree: [],
+      desktopOptions: [],
+      issueLoading: false,
+      previewMode: PREVIEW,
+      focusField: '',
+      rowBusy: false
+    };
+
+    const STYLE = `
+:host{all:initial}
+*{box-sizing:border-box}
+.qsbt-overlay{position:fixed;inset:0;z-index:2147483645;background:rgba(15,23,42,.46);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:24px;animation:qsbtFade .18s ease;pointer-events:auto}
+.qsbt-sheet{width:min(820px,100%);max-height:calc(100vh - 48px);background:#fff;border:1px solid rgba(255,255,255,.7);border-radius:22px;box-shadow:0 30px 80px rgba(6,18,43,.32),0 4px 18px rgba(6,18,43,.12);display:flex;flex-direction:column;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#162033;animation:qsbtRise .24s cubic-bezier(.2,.8,.2,1)}
+.qsbt-sheet button,.qsbt-sheet input,.qsbt-sheet select,.qsbt-sheet textarea{font-family:inherit}
+.qsbt-head{padding:20px 24px 16px;background:linear-gradient(180deg,#f7faff 0%,#fff 100%);border-bottom:1px solid #e9eef7;display:flex;align-items:flex-start;gap:14px}
+.qsbt-logo{width:40px;height:40px;border-radius:13px;background:linear-gradient(145deg,#1d57df,#3885ff);display:flex;align-items:center;justify-content:center;color:#fff;box-shadow:0 6px 16px rgba(37,91,220,.24);flex:none}
+.qsbt-logo svg{width:21px;height:21px}
+.qsbt-head h2{margin:1px 0 4px;font-size:18px;line-height:1.3;font-weight:750;letter-spacing:-.2px}
+.qsbt-head p{margin:0;font-size:12.5px;color:#738099;line-height:1.55}
+.qsbt-close{margin-left:auto;width:32px;height:32px;border:0;border-radius:10px;background:transparent;color:#8693a8;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:.15s}
+.qsbt-close:hover{background:#eef2f8;color:#25334a}
+.qsbt-close svg{width:18px;height:18px}
+.qsbt-steps{display:flex;gap:0;padding:12px 24px;border-bottom:1px solid #edf1f7;background:#fbfcfe}
+.qsbt-step{display:flex;align-items:center;gap:8px;flex:1;min-width:0;font-size:12px;color:#9aa5b6;font-weight:600}
+.qsbt-step .n{width:21px;height:21px;border-radius:50%;border:1px solid #d7deea;background:#fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;flex:none}
+.qsbt-step.active{color:#2457d6}
+.qsbt-step.active .n{border-color:#2a63e8;background:#2a63e8;color:#fff}
+.qsbt-step.done{color:#12805c}
+.qsbt-step.done .n{border-color:#bfe8d9;background:#e9f8f2;color:#12805c}
+.qsbt-step-line{height:1px;background:#e2e8f2;flex:1;margin:0 10px}
+.qsbt-body{padding:20px 24px 24px;overflow-y:auto;overscroll-behavior:contain}
+.qsbt-body::-webkit-scrollbar{width:8px}.qsbt-body::-webkit-scrollbar-thumb{background:#dce3ee;border-radius:8px}
+.qsbt-source{padding:14px 16px;border:1px solid #e1e8f3;border-radius:14px;background:linear-gradient(135deg,#f8fbff,#fff);display:flex;gap:14px;align-items:flex-start;margin-bottom:17px}
+.qsbt-source-icon{width:34px;height:34px;border-radius:11px;background:#fff0ef;color:#d74343;display:flex;align-items:center;justify-content:center;flex:none;box-shadow:inset 0 0 0 1px #f7d9d7}
+.qsbt-source-icon svg{width:17px;height:17px}
+.qsbt-source-icon.ok{background:#eafaf3;color:#12805c;box-shadow:inset 0 0 0 1px #c2e9d9}
+.qsbt-source-icon.warn{background:#fff8e8;color:#a66a00;box-shadow:inset 0 0 0 1px #f2e0b5}
+.qsbt-source-main{min-width:0;flex:1}
+.qsbt-source-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13.5px;font-weight:720;color:#1b263b;line-height:1.45}
+.qsbt-chip{display:inline-flex;align-items:center;height:21px;padding:0 7px;border-radius:6px;background:#fff0ef;color:#c83d3d;font-size:11px;font-weight:700;border:1px solid #f5d4d2}
+.qsbt-chip.blue{background:#edf3ff;color:#2860d6;border-color:#d8e3ff}
+.qsbt-chip.ok{background:#eafaf3;color:#147a55;border-color:#bce5d3}
+.qsbt-chip.warn{background:#fff8e8;color:#946200;border-color:#f1dfb2}
+.qsbt-source-sub{margin-top:5px;font-size:12px;color:#718099;line-height:1.65;display:flex;flex-wrap:wrap;gap:3px 10px}
+.qsbt-source-sub b{font-weight:650;color:#46556d}
+.qsbt-errorbar{display:flex;gap:9px;padding:11px 13px;border-radius:11px;background:#fff5f4;border:1px solid #f6d6d3;color:#a93636;font-size:12.5px;line-height:1.6;margin-bottom:14px}
+.qsbt-errorbar svg{width:16px;height:16px;flex:none;margin-top:1px}
+.qsbt-auth{padding:22px;border:1px solid #dfe7f4;border-radius:16px;background:linear-gradient(160deg,#f8fbff,#fff)}
+.qsbt-auth h3{margin:0 0 5px;font-size:16px;font-weight:750}
+.qsbt-auth p{margin:0 0 16px;color:#748197;font-size:12.5px;line-height:1.7}
+.qsbt-auth .privacy{display:flex;gap:6px;align-items:flex-start;margin-top:12px;color:#8b97a9;font-size:11.5px;line-height:1.6}
+.qsbt-auth .privacy svg{width:13px;height:13px;flex:none;margin-top:1px}
+.qsbt-loading{padding:46px 20px;display:flex;flex-direction:column;align-items:center;gap:12px;color:#6e7c92;font-size:13px}
+.qsbt-spinner{width:28px;height:28px;border:3px solid #e2e9f5;border-top-color:#2c66e9;border-radius:50%;animation:qsbtSpin .8s linear infinite}
+.qsbt-field{margin-bottom:15px;min-width:0}
+.qsbt-field:last-child{margin-bottom:0}
+.qsbt-label{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;margin-bottom:7px;font-size:12.5px;font-weight:700;color:#2d3b52;line-height:1.5}
+.qsbt-label .req{color:#dd4b4b}
+.qsbt-label .hint{margin-left:auto;font-weight:500;color:#97a2b3;font-size:11px;white-space:normal;text-align:right}
+.qsbt-input,.qsbt-select,.qsbt-textarea{width:100%;border:1px solid #dce3ee;border-radius:10px;background:#fff;color:#1a2639;outline:none;transition:border-color .15s,box-shadow .15s;font-size:13.5px}
+.qsbt-input,.qsbt-select{height:40px;padding:0 12px}
+.qsbt-select{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%237a879b' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center;padding-right:32px}
+.qsbt-textarea{min-height:238px;max-height:420px;padding:11px 13px;resize:vertical;line-height:1.72;font-size:12.8px}
+.qsbt-input:focus,.qsbt-select:focus,.qsbt-textarea:focus{border-color:#5b8aef;box-shadow:0 0 0 3px rgba(55,111,235,.1)}
+.qsbt-input:disabled{background:#f5f7fa;color:#97a2b3}
+.qsbt-input[readonly]{background:#f7f9fc;color:#526178;cursor:default;border-color:#e2e8f2}
+.qsbt-section-title{display:flex;align-items:center;gap:8px;margin:3px 0 10px;font-size:11.5px;font-weight:750;letter-spacing:.3px;color:#60708a;text-transform:uppercase}
+.qsbt-section-title::after{content:"";height:1px;flex:1;background:#e8edf5}
+.qsbt-time-label{display:block;margin:0 0 5px;color:#8895a9;font-size:11px}
+.qsbt-time-parts{display:flex;align-items:center;gap:6px}
+.qsbt-time-parts .qsbt-time-select{flex:1;min-width:58px;height:36px;padding:0 8px}
+.qsbt-time-parts>span{color:#9aa6b8;font-weight:700}
+.qsbt-attach-head{display:flex;gap:8px;align-items:center}
+.qsbt-attach-upload{flex:none;display:inline-flex;align-items:center;justify-content:center;height:36px;padding:0 12px;border:1px dashed #b9c9eb;border-radius:9px;background:#f6f9ff;color:#2a62ce;font:650 12px/1 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;cursor:pointer;white-space:nowrap}
+.qsbt-attach-upload:hover{background:#eef4ff;border-color:#8daae9}
+.qsbt-attach-upload.disabled{opacity:.5;cursor:not-allowed}
+.qsbt-attach-upload input{display:none}
+.qsbt-attach-hint{margin-top:6px;color:#98a3b4;font-size:10.5px}
+.qsbt-attach-state{margin-top:7px;color:#2a62ce;font-size:11px}
+.qsbt-attach-list{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.qsbt-attach-item{display:flex;align-items:center;gap:8px;padding:6px 9px;border:1px solid #e2e9f4;border-radius:7px;background:#fbfcff;font-size:11px}
+.qsbt-attach-item .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#40516b}
+.qsbt-attach-item .size{flex:none;color:#94a0b2;font-size:10px}
+.qsbt-attach-item button{all:unset;flex:none;width:18px;height:18px;border-radius:50%;color:#9aa6b7;text-align:center;line-height:18px;cursor:pointer;font-size:15px}
+.qsbt-attach-item button:hover{background:#fff0ef;color:#c54a46}
+.qsbt-combo{position:relative}
+.qsbt-combo-trigger{all:unset;box-sizing:border-box;width:100%;height:38px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px;border:1px solid #dfe6f1;border-radius:9px;background:#fbfcff;color:#2c3b52;font:13px/1 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;cursor:pointer}
+.qsbt-combo-trigger:hover{border-color:#b9c9e8;background:#f8fbff}
+.qsbt-combo-summary{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qsbt-caret{width:0;height:0;flex:none;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid #8b98ab}
+.qsbt-combo-panel{position:absolute;top:calc(100% + 5px);left:0;right:0;z-index:40;border:1px solid #dfe6f1;border-radius:10px;background:#fff;box-shadow:0 14px 34px rgba(42,64,104,.15);padding:8px}
+.qsbt-combo-panel.up{top:auto;bottom:calc(100% + 5px)}
+.qsbt-combo-search{display:flex;align-items:center;gap:7px;padding:1px 1px 7px;border-bottom:1px solid #eef2f8}
+.qsbt-combo-search .qsbt-input{height:32px;flex:1;min-width:0;font-size:12px}
+.qsbt-combo-count,.qsbt-combo-clear{flex:none;color:#96a2b5;font-size:10.5px;white-space:nowrap}
+.qsbt-combo-clear{all:unset;cursor:pointer;color:#4f7dd9;padding:0 2px}
+.qsbt-combo-clear:hover{color:#245fd3}
+.qsbt-combo-options{max-height:var(--combo-max,224px);overflow:auto;padding-top:5px}
+.qsbt-option-group + .qsbt-option-group{margin-top:4px}
+.qsbt-option-group-title{padding:5px 7px 3px;color:#98a4b5;font-size:10px;font-weight:700}
+.qsbt-option{all:unset;box-sizing:border-box;display:flex;align-items:center;width:100%;min-height:29px;padding:4px 8px;border-radius:6px;color:#4b5b72;font-size:12px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qsbt-option:hover{background:#f4f8ff;color:#205ccf}
+.qsbt-option.selected{background:#eefffb;color:#11805a;font-weight:650}
+.qsbt-option.selected::after{content:"✓";margin-left:auto;color:#13a875;font-size:12px}
+.qsbt-option[hidden],.qsbt-option-group[hidden],.qsbt-check-item[hidden]{display:none!important}
+.qsbt-combo[data-combo="works"] .qsbt-check-item span{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:10.5px;line-height:1.5}
+.qsbt-check-list{max-height:118px;overflow:auto;border:1px solid #dfe6f1;border-radius:9px;background:#fff;padding:6px 8px;display:flex;flex-direction:column;gap:4px}
+.qsbt-check-item{display:flex;align-items:flex-start;gap:7px;padding:3px 2px;color:#4c5c73;font-size:11.5px;line-height:1.45;cursor:pointer}
+.qsbt-check-item input{margin:2px 0 0;accent-color:#2b6fe8;flex:none}
+.qsbt-check-item span{word-break:break-all}
+.qsbt-empty-check{height:44px;display:flex;align-items:center;color:#98a4b5;font-size:11px;padding-left:4px}
+.qsbt-robot-time[hidden]{display:none!important}
+.qsbt-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;min-width:0}
+.qsbt-title-row{display:flex;align-items:center;gap:6px;margin-bottom:7px}
+.qsbt-title-row .qsbt-label{margin:0;flex:1}
+.qsbt-mini-seg{display:inline-flex;padding:2px;border-radius:7px;background:#eef2f8;gap:2px}
+.qsbt-mini-seg button{border:0;border-radius:5px;background:transparent;color:#77859b;padding:4px 8px;font-size:11px;font-weight:650;cursor:pointer}
+.qsbt-mini-seg button.active{background:#fff;color:#2457d6;box-shadow:0 1px 3px rgba(18,40,80,.12)}
+.qsbt-priority{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.qsbt-priority button{height:36px;border:1px solid #dee5ef;border-radius:9px;background:#fff;color:#637188;font-size:12.5px;font-weight:600;cursor:pointer;transition:.14s}
+.qsbt-priority button:hover{border-color:#a9bef0;background:#f8faff}
+.qsbt-priority button.active{border-color:#3a6fe0;background:#edf3ff;color:#2457d6;box-shadow:inset 0 0 0 1px #3a6fe0}
+.qsbt-suggestion{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:8px;color:#98a3b4;font-size:11.5px}
+.qsbt-suggestion>svg{width:13px;height:13px;flex:none;color:#6688c7}
+.qsbt-suggestion button{border:1px solid #dce4f1;border-radius:6px;background:#f9fbff;color:#4b648f;padding:3px 7px;font-size:11px;cursor:pointer}
+.qsbt-suggestion button:hover{background:#eef4ff;color:#2659cf}
+.qsbt-assoc{margin-top:16px;border:1px solid #e5eaf2;border-radius:12px;overflow:hidden}
+.qsbt-assoc summary{padding:11px 13px;font-size:12px;font-weight:650;color:#53627a;cursor:pointer;background:#fafbfd;user-select:none}
+.qsbt-assoc-grid{padding:13px;display:grid;grid-template-columns:1fr 1fr;gap:10px 18px;border-top:1px solid #edf0f5}
+.qsbt-kv{min-width:0}.qsbt-kv span{display:block;font-size:10.5px;color:#98a2b2;margin-bottom:2px}.qsbt-kv b{display:block;font-size:11.5px;color:#48566c;font-weight:600;word-break:break-all;line-height:1.5}
+.qsbt-checkline{display:flex;align-items:flex-start;gap:8px;margin-top:12px;font-size:12px;color:#5f6e84;line-height:1.6}
+.qsbt-checkline input{width:15px;height:15px;margin:2px 0 0;accent-color:#2b63e6;flex:none}
+.qsbt-authstate{display:flex;align-items:center;gap:6px;margin-top:14px;padding-top:12px;border-top:1px dashed #e5eaf2;font-size:11.5px;color:#97a2b5}
+.qsbt-authstate .dot{width:6px;height:6px;border-radius:50%;background:#22a06b}
+.qsbt-authstate button{margin-left:auto;border:0;background:transparent;color:#8592a6;font-size:11.5px;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.qsbt-foot{display:flex;align-items:center;gap:10px;padding:15px 24px;border-top:1px solid #e9eef6;background:#fbfcfe}
+.qsbt-foot .note{font-size:11.5px;color:#939fb1;line-height:1.5;margin-right:auto}
+.qsbt-btn{height:39px;padding:0 17px;border-radius:10px;border:1px solid #dce3ee;background:#fff;color:#43516a;font-size:13px;font-weight:650;cursor:pointer;transition:.15s;display:inline-flex;align-items:center;justify-content:center;gap:7px}
+.qsbt-btn:hover{border-color:#bac8df;background:#f8fafc}
+.qsbt-btn.primary{border:0;background:linear-gradient(135deg,#245ee8,#347fff);color:#fff;box-shadow:0 7px 16px rgba(35,94,228,.22)}
+.qsbt-btn.primary:hover{box-shadow:0 9px 20px rgba(35,94,228,.3);transform:translateY(-1px)}
+.qsbt-btn.primary:disabled{opacity:.45;cursor:not-allowed;box-shadow:none;transform:none}
+.qsbt-btn.ghost{background:transparent;border-color:transparent;color:#768499}
+.qsbt-btn svg{width:15px;height:15px}
+.qsbt-preview{border:1px solid #e2e8f2;border-radius:15px;overflow:hidden;background:#fff}
+.qsbt-preview-head{padding:14px 16px;background:linear-gradient(135deg,#f6f9ff,#fff);border-bottom:1px solid #e8eef8}
+.qsbt-preview-head h3{margin:0 0 4px;font-size:15px;line-height:1.5;font-weight:750;color:#17243a}
+.qsbt-preview-head p{margin:0;font-size:11.5px;color:#8c98aa}
+.qsbt-preview-meta{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:#e9eef5;border-bottom:1px solid #e9eef5}
+.qsbt-preview-meta div{background:#fbfcfe;padding:10px 14px;min-width:0}
+.qsbt-preview-meta span{display:block;font-size:10.5px;color:#96a1b2;margin-bottom:3px}
+.qsbt-preview-meta b{display:block;font-size:12px;color:#3e4d63;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qsbt-preview-desc{padding:15px 16px;white-space:pre-wrap;word-break:break-word;font:12.3px/1.8 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:#344258;max-height:270px;overflow:auto;background:#fff}
+.qsbt-warning{display:flex;gap:9px;padding:11px 13px;margin-top:14px;border:1px solid #f4dfb7;border-radius:11px;background:#fffaf0;color:#88652b;font-size:12px;line-height:1.65}
+.qsbt-warning svg{width:16px;height:16px;flex:none;margin-top:1px}
+.qsbt-success{padding:28px 10px 18px;text-align:center}
+.qsbt-success .ok{width:62px;height:62px;border-radius:50%;background:linear-gradient(145deg,#e6f8f0,#f7fffb);border:1px solid #bfe9d8;display:flex;align-items:center;justify-content:center;margin:0 auto 16px;color:#13966a}
+.qsbt-success .ok svg{width:30px;height:30px}
+.qsbt-success h3{margin:0 0 7px;font-size:20px;font-weight:750;color:#17243a}
+.qsbt-success p{margin:0 auto 18px;max-width:440px;font-size:12.5px;line-height:1.7;color:#738097}
+.qsbt-orderno{display:inline-flex;align-items:center;gap:8px;padding:8px 13px;border:1px dashed #bad8cb;border-radius:10px;background:#f5fdf9;color:#147552;font-size:12.5px;font-weight:650;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.qsbt-success-actions{display:flex;justify-content:center;gap:9px;margin-top:20px}
+.qsbt-toast{position:fixed;top:20px;left:50%;transform:translateX(-50%) translateY(-12px);z-index:2147483647;max-width:min(600px,90vw);padding:10px 15px;border-radius:11px;background:#182338;color:#fff;font:12.5px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;box-shadow:0 10px 28px rgba(10,20,40,.25);opacity:0;pointer-events:none;transition:.2s}
+.qsbt-toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.qsbt-toast.err{background:#9f3030}
+.qsbt-toast.ok{background:#116b4b}
+.qsbt-progress{position:fixed;top:18px;left:50%;transform:translateX(-50%) translateY(-10px);z-index:2147483646;display:none;align-items:center;gap:10px;padding:10px 15px;border:1px solid #dae3f3;border-radius:12px;background:rgba(255,255,255,.97);box-shadow:0 10px 30px rgba(17,37,76,.18);font:12.5px/1.4 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:#33435c;opacity:0;transition:.18s}
+.qsbt-progress.show{display:flex;opacity:1;transform:translateX(-50%) translateY(0)}
+.qsbt-progress .mini{width:15px;height:15px;border:2px solid #dbe5f5;border-top-color:#2d66e8;border-radius:50%;animation:qsbtSpin .75s linear infinite}
+@keyframes qsbtSpin{to{transform:rotate(360deg)}}
+@keyframes qsbtFade{from{opacity:0}to{opacity:1}}
+@keyframes qsbtRise{from{opacity:0;transform:translateY(12px) scale(.985)}to{opacity:1;transform:none}}
+@media (max-width:700px){.qsbt-overlay{padding:10px}.qsbt-sheet{max-height:calc(100vh - 20px);border-radius:17px}.qsbt-head,.qsbt-body,.qsbt-foot{padding-left:16px;padding-right:16px}.qsbt-grid{grid-template-columns:1fr}.qsbt-preview-meta{grid-template-columns:1fr 1fr}.qsbt-assoc-grid{grid-template-columns:1fr}.qsbt-step span:not(.n){font-size:11px}}
+  `;
+
+  const ICONS = {
+    ticket: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h11A2.5 2.5 0 0 1 20 7.5v1.2a2.8 2.8 0 0 0 0 5.6v2.2a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5v-2.2a2.8 2.8 0 0 0 0-5.6V7.5Z" stroke="currentColor" stroke-width="1.8"/><path d="M9 5.8v12.4" stroke="currentColor" stroke-width="1.8" stroke-dasharray="2.5 2.5"/></svg>',
+    close: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>',
+    alert: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.8 21 20H3L12 3.8Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 9v4.5M12 17h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+    lock: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2.3" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 10V7.5a3.5 3.5 0 1 1 7 0V10" stroke="currentColor" stroke-width="1.8"/></svg>',
+    check: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m5 12.5 4.2 4.2L19 7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    spark: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.5c.4 4.6 2.9 7.1 7.5 7.5-4.6.4-7.1 2.9-7.5 7.5-.4-4.6-2.9-7.1-7.5-7.5 4.6-.4 7.1-2.9 7.5-7.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M19 16.5c.1 1.5 1 2.4 2.5 2.5-1.5.1-2.4 1-2.5 2.5-.1-1.5-1-2.4-2.5-2.5 1.5-.1 2.4-1 2.5-2.5Z" fill="currentColor"/></svg>',
+    copy: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" stroke="currentColor" stroke-width="1.8"/></svg>',
+    external: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M18 14v3.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 17.5v-9A1.5 1.5 0 0 1 7.5 7H11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>'
+  };
+
+  let host = null;
+  let shadow = null;
+  let toastTimer = null;
+  let progressDepth = 0;
+  const raf = typeof requestAnimationFrame === 'function'
+    ? requestAnimationFrame
+    : fn => setTimeout(fn, 0);
+
+  function getAuth() {
+    const s = gmGet(OPS_SESSION_KEY, null);
+    if (!s || !s.token) return null;
+    if (s.expiresAt && Number(s.expiresAt) <= Date.now()) return null;
+    return s;
+  }
+
+  function ensureUI() {
+    if (!document.body) return;
+    if (host && host.isConnected) return;
+    host = document.createElement('div');
+    host.id = 'qsb-ticket-root';
+    host.setAttribute('data-qsbt-ignore', '1');
+    host.style.cssText = 'position:fixed;inset:0;z-index:2147483644;pointer-events:none;';
+    shadow = host.attachShadow({ mode: 'open' });
+    shadow.innerHTML = `
+      <style>${STYLE}</style>
+      <div id="qsbt-stage"></div>
+      <div class="qsbt-toast" id="qsbt-toast"></div>
+      <div class="qsbt-progress" id="qsbt-progress"><span class="mini"></span><span id="qsbt-progress-text"></span></div>
+    `;
+    document.documentElement.appendChild(host);
+    shadow.addEventListener('click', onClick);
+    shadow.addEventListener('submit', onSubmit);
+    shadow.addEventListener('change', onChange);
+    shadow.addEventListener('input', onInput);
+    shadow.addEventListener('paste', onPaste);
+    render();
+  }
+
+  function render() {
+    if (!shadow) return;
+    const stage = shadow.querySelector('#qsbt-stage');
+    if (!stage) return;
+    const oldBody = shadow.querySelector('.qsbt-body');
+    const oldScroll = oldBody ? oldBody.scrollTop : 0;
+    stage.innerHTML = S.open ? renderOverlay() : '';
+    raf(() => {
+      if (!shadow) return;
+      const body = shadow.querySelector('.qsbt-body');
+      if (body && oldScroll) body.scrollTop = oldScroll;
+    });
+    if (S.open && S.step === 'auth' && !S.authBusy) {
+      raf(() => {
+        if (!shadow) return;
+        const input = S.account ? shadow.querySelector('#qsbtPassword') : shadow.querySelector('#qsbtAccount');
+        if (input && input.focus) input.focus();
+      });
+    }
+    if (S.open && S.step === 'edit' && S.focusField) {
+      const id = S.focusField;
+      S.focusField = '';
+      raf(() => {
+        if (!shadow) return;
+        const input = shadow.querySelector('#' + id);
+        if (input) { if (input.focus) input.focus(); if (input.select) input.select(); }
+      });
+    }
+  }
+
+  function renderOverlay() {
+    return `<div class="qsbt-overlay" role="presentation">
+      <section class="qsbt-sheet" role="dialog" aria-modal="true" aria-labelledby="qsbtTitle">
+        <header class="qsbt-head">
+          <div class="qsbt-logo">${ICONS.ticket}</div>
+          <div><h2 id="qsbtTitle">创建运维工单</h2><p>取数宝任务报错自动带入 · 确认后再提交</p></div>
+          <button class="qsbt-close" data-a="close" aria-label="关闭">${ICONS.close}</button>
+        </header>
+        ${renderSteps()}
+        <div class="qsbt-body">${renderBody()}</div>
+        ${renderFooter()}
+      </section>
+    </div>`;
+  }
+
+  function renderSteps() {
+    const order = { auth: 0, loading: 0, edit: 0, preview: 1, submitting: 1, success: 2 };
+    const active = order[S.step] || 0;
+    const labels = ['填写信息', '确认提交', '创建完成'];
+    return `<div class="qsbt-steps">${labels.map((label, i) =>
+      `<div class="qsbt-step ${i === active ? 'active' : i < active ? 'done' : ''}"><span class="n">${i < active ? '✓' : i + 1}</span><span>${label}</span></div>` +
+      (i < 2 ? '<span class="qsbt-step-line"></span>' : '')
+    ).join('')}</div>`;
+  }
+
+  function renderBody() {
+    const ctx = S.context || {};
+    let inner = '';
+    if (S.error) inner += `<div class="qsbt-errorbar">${ICONS.alert}<span>${esc(S.error)}</span></div>`;
+    if (S.step === 'auth') return inner + renderAuth();
+    if (S.step === 'loading') {
+      return inner + renderSource(ctx) + `<div class="qsbt-loading"><span class="qsbt-spinner"></span><span>正在连接工单系统并加载负责人…</span></div>`;
+    }
+    if (S.step === 'success') return renderSuccess();
+    if (S.step === 'preview' || S.step === 'submitting') return inner + renderPreview();
+    return inner + renderSource(ctx) + renderForm();
+  }
+
+  function renderAuth() {
+    return `<div class="qsbt-auth">
+      <h3>连接工单系统</h3>
+      <p>提交前需要登录运维工单系统。可以输入运维账号直接登录（密码只用于换取登录令牌，不会保存），也可以打开工单系统页面自动同步已登录的账号。</p>
+      <form data-form="login" autocomplete="off">
+        <div class="qsbt-field">
+          <label class="qsbt-label" for="qsbtAccount">账号 <span class="req">*</span></label>
+          <input class="qsbt-input" id="qsbtAccount" name="account" placeholder="请输入运维系统账号" value="${esc(S.account || '')}" autocomplete="username" ${S.authBusy ? 'disabled' : ''}>
+        </div>
+        <div class="qsbt-field">
+          <label class="qsbt-label" for="qsbtPassword">密码 <span class="req">*</span></label>
+          <input class="qsbt-input" id="qsbtPassword" name="password" type="password" placeholder="请输入密码" autocomplete="current-password" ${S.authBusy ? 'disabled' : ''}>
+        </div>
+        <button class="qsbt-btn primary" type="submit" ${S.authBusy ? 'disabled' : ''} style="width:100%;margin-top:3px">${S.authBusy ? '<span class="mini" style="width:14px;height:14px;border:2px solid #ffffff66;border-top-color:#fff;border-radius:50%;animation:qsbtSpin .8s linear infinite"></span>正在登录…' : '登录并继续'}</button>
+      </form>
+      <button type="button" class="qsbt-btn" data-a="sync-ops" ${S.authBusy ? 'disabled' : ''} style="width:100%;margin-top:10px">${S.authBusy ? '正在同步…' : '打开工单系统自动同步登录态'}</button>
+      <div class="privacy">${ICONS.lock}<span>登录令牌仅缓存在本机浏览器约 7 小时；密码不写入脚本、不写入日志。当前页面是 <b>${esc(location.hostname)}</b>。</span></div>
+    </div>`;
+  }
+
+  function renderSource(ctx) {
+    const form = S.form || {};
+    const currentConnector = form.connectorName || ctx.connectorName || '';
+    const selectedStoreNames = (S.storeCatalog || [])
+      .filter(s => (form.storeIds || []).map(String).includes(String(s.id)))
+      .map(s => s.name);
+    const currentStore = selectedStoreNames.length
+      ? selectedStoreNames.join('、')
+      : (S.form ? '未选择' : ctx.storeName);
+    const hasTask = !!(ctx.planName || currentConnector);
+    const title = ctx.planName || currentConnector || '手动创建工单';
+    const errCount = (ctx.errorItems && ctx.errorItems.length) || 0;
+    const statusTextCur = clean(ctx.rpaStatusText || ctx.dbStatusText || '');
+    const failed = /失败|异常/.test(ctx.taskStatusText || '') || /失败|异常/.test(statusTextCur);
+    const running = /运行中|待运行|等待/.test(ctx.taskStatusText || statusTextCur);
+    const chipClass = failed ? '' : (running ? 'warn' : 'ok');
+    const chipText = hasTask ? (failed ? '运行失败' : (statusTextCur || (running ? '执行中' : '任务信息'))) : '手动提单';
+    const iconClass = failed ? '' : (running ? 'warn' : 'ok');
+    return `<div class="qsbt-source">
+      <div class="qsbt-source-icon ${iconClass}">${failed ? ICONS.alert : ICONS.check}</div>
+      <div class="qsbt-source-main">
+        <div class="qsbt-source-title"><span>${esc(title)}</span><span class="qsbt-chip ${chipClass}">${esc(chipText)}</span>${errCount > 1 ? `<span class="qsbt-chip blue">已抓取 ${errCount} 条报错</span>` : ''}</div>
+        <div class="qsbt-source-sub">
+          <span>租户 <b>${esc(ctx.tenantName || ctx.tenantId || '未识别')}</b></span>
+          ${currentStore ? `<span>店铺 <b>${esc(currentStore)}</b></span>` : ''}
+          ${currentConnector ? `<span>连接器 <b>${esc(currentConnector)}</b></span>` : ''}
+          ${ctx.errCode ? `<span>错误码 <b>${esc(ctx.errCode)}</b></span>` : ''}
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function inferIssueType(ctx) {
+    const items = (ctx.errorItems && ctx.errorItems.length) ? ctx.errorItems : [];
+    const rpaFailed = items.some(item => item.errCode && String(item.errCode) !== '0000' &&
+      (item.errDetail || item.errMessage));
+    const dbFailed = items.some(item => /失败|异常/.test(String(item.dbStatus || '')) ||
+      /失败|异常/.test(String(item.dbMsg || '')));
+    const fileFailed = items.some(item => /异常|失败/.test(String(item.fileCollectionStatus || '')));
+    const rowFailed = /失败|异常/.test(String(ctx.taskStatusText || '')) ||
+      /失败|异常/.test(String(ctx.rpaStatusText || '')) ||
+      /失败|异常/.test(String(ctx.dbStatusText || ''));
+    if (!items.length && !rowFailed && !ctx.errMessage) return 'OTHER';
+    if (!rpaFailed && dbFailed) return 'DATA_STORAGE_EXCEPTION';
+    if (!rpaFailed && !dbFailed && fileFailed) return 'DATA_VALIDATION_EXCEPTION';
+    if (rpaFailed) return 'DATA_EXECUTION_EXCEPTION';
+    if (/失败|异常/.test(String(ctx.dbStatusText || ''))) return 'DATA_STORAGE_EXCEPTION';
+    if (/失败|异常/.test(String(ctx.fileStatusText || ''))) return 'DATA_VALIDATION_EXCEPTION';
+    if (rowFailed) return 'DATA_EXECUTION_EXCEPTION';
+    return 'OTHER';
+  }
+
+  function shortError(ctx) {
+    const items = (ctx.errorItems && ctx.errorItems.length) ? ctx.errorItems : [ctx];
+    let text = '';
+    for (const item of items) {
+      if (item.errCode && String(item.errCode) !== '0000' && item.errMessage &&
+        !/成功|完成/.test(item.errMessage)) { text = clean(item.errMessage); break; }
+    }
+    if (!text) {
+      const dbItem = items.find(item => /失败|异常/.test(String(item.dbStatus || '')));
+      if (dbItem) {
+        const msg = dbItem.dbMsg && dbItem.dbMsg !== '#无文件' ? clean(dbItem.dbMsg) : '';
+        text = msg ? '数据入库失败：' + msg : '数据入库失败';
+      }
+    }
+    if (!text) text = clean(ctx.errMessage || ctx.rpaErrorMsg || ctx.errDetail || '');
+    if (/^0000$/.test(String(ctx.errCode || '')) && /成功|完成/.test(text)) text = '';
+    return text.length > 46 ? text.slice(0, 46) + '…' : text;
+  }
+
+  function makeTitle(ctx) {
+    const err = shortError(ctx);
+    const subject = err ? (ctx.connectorName || ctx.planName || '取数宝任务')
+      : (ctx.planName || ctx.connectorName || '取数宝任务');
+    let title;
+    if (err) title = subject + '｜' + err;
+    else {
+      const status = clean(ctx.rpaStatusText || ctx.dbStatusText || (ctx.taskStatusText || '').split('；')[0] || '任务工单');
+      title = subject + '｜' + status;
+    }
+    if (title.length > 120) title = title.slice(0, 119) + '…';
+    return title;
+  }
+
+  function makeDescription(ctx) {
+    /* 用户要求问题描述只默认填 rpa运行详情，不再塞任务 ID 和全部报错 */
+    const items = (ctx.errorItems && ctx.errorItems.length) ? ctx.errorItems : [];
+    const primary = items[0] || ctx;
+    return String(primary.errDetail || primary.errMessage || '').trim();
+  }
+
+  function isFailedItem(item) {
+    if (!item) return false;
+    return (item.errCode && String(item.errCode) !== '0000') ||
+      /失败|异常/.test(String(item.dbStatus || '')) ||
+      /失败|异常/.test(String(item.fileCollectionStatus || '')) ||
+      /失败|异常/.test(String(item.inspectionStatus || '')) ||
+      item.failed === true;
+  }
+
+  function failedItemsForConnector(connectorName) {
+    const name = clean(connectorName);
+    return (S.context.errorItems || []).filter(item =>
+      !name || clean(item.connectorName) === name);
+  }
+
+  function buildConnectorOptions(raw, ctx) {
+    const map = new Map();
+    (Array.isArray(raw) ? raw : []).forEach(item => {
+      const label = clean(item.label || item.name || '');
+      if (!label || map.has(label)) return;
+      map.set(label, { label, connectorId: String(item.connectorId || item.id || item.value || '') });
+    });
+    [...(ctx.allResults || []), ...(ctx.errorItems || [])].forEach(item => {
+      const label = clean(item.connectorName || '');
+      if (label && !map.has(label)) map.set(label, { label, connectorId: '' });
+    });
+    if (ctx.connectorName && !map.has(clean(ctx.connectorName))) {
+      map.set(clean(ctx.connectorName), { label: clean(ctx.connectorName), connectorId: ctx.connectorId || '' });
+    }
+    return Array.from(map.values());
+  }
+
+  function buildStoreCatalog(raw, ctx) {
+    const map = new Map();
+    (Array.isArray(raw) ? raw : []).forEach(item => {
+      const name = clean(item.label || item.storeName || '');
+      if (!name || map.has(name)) return;
+      map.set(name, {
+        id: String(item.storeId || item.id || item.value || ''),
+        name
+      });
+    });
+    [...(ctx.allResults || []), ...(ctx.errorItems || [])].forEach(item => {
+      const name = clean(item.storeName || '');
+      if (name && !map.has(name)) map.set(name, { id: 'name:' + name, name, pseudo: true });
+    });
+    return Array.from(map.values());
+  }
+
+  function buildWorkCatalog(raw, ctx) {
+    const map = new Map();
+    (Array.isArray(raw) ? raw : []).forEach(item => {
+      const workUuid = clean(item.workUuid || item.value || '');
+      if (!workUuid) return;
+      map.set(workUuid, {
+        workUuid,
+        executeOrderUuid: clean(item.executeOrderUuid || ''),
+        failed: !!item.failed,
+        startTime: ''
+      });
+    });
+    (ctx.runRecords || []).forEach(item => {
+      const workUuid = clean(item.workUuid || '');
+      if (!workUuid) return;
+      const current = map.get(workUuid) || { workUuid, executeOrderUuid: '', failed: false, startTime: '' };
+      current.executeOrderUuid = current.executeOrderUuid || clean(item.executeOrderUuid || '');
+      current.startTime = current.startTime || clean(item.startTime || '');
+      map.set(workUuid, current);
+    });
+    [...(ctx.allResults || []), ...(ctx.errorItems || [])].forEach(item => {
+      const workUuid = clean(item.workUuid || '');
+      if (!workUuid) return;
+      const current = map.get(workUuid) || { workUuid, executeOrderUuid: '', failed: false, startTime: '' };
+      current.executeOrderUuid = current.executeOrderUuid || clean(item.executeOrderUuid || '');
+      current.startTime = current.startTime || clean(item.startTime || '');
+      current.failed = current.failed || isFailedItem(item);
+      map.set(workUuid, current);
+    });
+    return Array.from(map.values()).sort((a, b) =>
+      String(b.startTime || '').localeCompare(String(a.startTime || '')));
+  }
+
+  function connectorOptionByName(name) {
+    const target = clean(name);
+    return (S.connectorOptions || []).find(o => clean(o.label) === target) ||
+      { label: target, connectorId: '' };
+  }
+
+  function applyConnectorDefaults(form, connectorName) {
+    const option = connectorOptionByName(connectorName);
+    form.connectorName = option.label || '';
+    form.connectorId = option.connectorId || '';
+    const failed = failedItemsForConnector(option.label);
+    const primary = failed[0] || null;
+    /* 默认只选最新一条失败记录对应的 Work；全部 Work 仍在列表中可选 */
+    form.workUuids = primary && primary.workUuid ? [String(primary.workUuid)] : [];
+    form.workUuid = form.workUuids[0] || '';
+    const latestWorkStores = primary
+      ? failed.filter(item => item.workUuid === primary.workUuid && item.storeName).map(item => item.storeName)
+      : [];
+    const storeNames = uniqueValues(latestWorkStores.length ? latestWorkStores : (primary && primary.storeName ? [primary.storeName] : []));
+    form.storeIds = storeNames.map(name => {
+      const store = (S.storeCatalog || []).find(s => clean(s.name) === clean(name));
+      return store ? store.id : '';
+    }).filter(Boolean);
+    if (!form.descriptionEdited) {
+      form.description = primary ? String(primary.errDetail || primary.errMessage || '').trim() : '';
+    }
+    if (form.titleMode !== 'manual') {
+      const selectedCtx = Object.assign({}, S.context, {
+        connectorName: option.label,
+        errCode: primary ? primary.errCode : '',
+        errMessage: primary ? primary.errMessage : '',
+        errDetail: primary ? primary.errDetail : '',
+        errorItems: failed
+      });
+      if (primary) {
+        form.title = makeTitle(selectedCtx);
+      } else {
+        form.title = [S.context.planName || option.label || '取数宝任务', option.label]
+          .filter(Boolean).join('｜');
+      }
+      if (form.title.length > 120) form.title = form.title.slice(0, 119) + '…';
+    }
+    return form;
+  }
+
+  function platformSubOptions(mainCode) {
+    const root = (S.platformTree || []).find(x => x.code === mainCode);
+    return (root && Array.isArray(root.children)) ? root.children : [];
+  }
+
+  function renderAttachments() {
+    const list = S.attachments || [];
+    const full = list.length + S.uploadingCount >= MAX_ATTACHMENTS;
+    return `<div class="qsbt-attach">
+      <div class="qsbt-attach-head">
+        <label class="qsbt-attach-upload ${full ? 'disabled' : ''}">＋ 上传附件
+          <input type="file" id="qsbtAttachInput" multiple ${full ? 'disabled' : ''}>
+        </label>
+        <input class="qsbt-input" id="qsbtPaste" readonly placeholder="点此处后按 Ctrl+V 粘贴图片或文件">
+      </div>
+      <div class="qsbt-attach-hint">最多 ${MAX_ATTACHMENTS} 个附件，上传完成后随工单一起提交</div>
+      ${S.uploadingCount ? `<div class="qsbt-attach-state">正在上传 ${S.uploadingCount} 个附件…</div>` : ''}
+      ${list.length ? `<div class="qsbt-attach-list">${list.map((a, i) => `
+        <div class="qsbt-attach-item">
+          <span class="name" title="${esc(a.fileName)}">${esc(a.fileName)}</span>
+          <span class="size">${humanFileSize(a.fileSize)}</span>
+          <button type="button" data-a="remove-attach" data-index="${i}" aria-label="移除附件">×</button>
+        </div>`).join('')}</div>` : ''}
+    </div>`;
+  }
+
+  async function uploadAttachmentFiles(fileList) {
+    const files = Array.from(fileList || []).filter(Boolean);
+    if (!files.length) return;
+    const room = MAX_ATTACHMENTS - S.attachments.length - S.uploadingCount;
+    if (room <= 0) {
+      toast('每个工单最多上传 ' + MAX_ATTACHMENTS + ' 个附件', 'err');
+      return;
+    }
+    const accepted = files.slice(0, room);
+    if (accepted.length < files.length) {
+      toast('每个工单最多上传 ' + MAX_ATTACHMENTS + ' 个附件，已忽略多余文件', 'err');
+    }
+    S.form = Object.assign({}, S.form, readForm());
+    S.uploadingCount += accepted.length;
+    render();
+    const failed = [];
+    await Promise.all(accepted.map(async file => {
+      try {
+        const uploaded = await uploadOpsAttachment(file);
+        S.attachments.push(uploaded);
+      } catch (e) {
+        failed.push(file.name || '附件');
+        console.error(LOG_TAG, '附件上传失败', e);
+      }
+    }));
+    S.uploadingCount = Math.max(0, S.uploadingCount - accepted.length);
+    S.form = Object.assign({}, S.form, readForm());
+    render();
+    if (failed.length) toast('附件上传失败：' + failed.join('、'), 'err', 7000);
+  }
+
+  function timePartSelect(id, value, max, suffix) {
+    const current = String(value || '').split(':');
+    const selected = id.endsWith('Hour') ? current[0] : current[1];
+    const options = ['<option value="">--</option>'];
+    for (let i = 0; i <= max; i++) {
+      const v = String(i).padStart(2, '0');
+      options.push(`<option value="${v}" ${selected === v ? 'selected' : ''}>${v}${suffix || ''}</option>`);
+    }
+    return `<select class="qsbt-select qsbt-time-select" id="${id}">${options.join('')}</select>`;
+  }
+
+  function displayAssignee(a) {
+    if (!a) return '';
+    if (a.display) return a.display;
+    return a.deptName && a.deptName !== a.label ? `${a.label} · ${a.deptName}` : a.label;
+  }
+
+  function normalizeAssignees(list) {
+    const arr = Array.isArray(list) ? list : [];
+    const depts = {};
+    arr.forEach(a => {
+      if (a && a.type === 'DEPT') depts[String(a.deptId || '')] = a.label || '';
+    });
+    const counts = {};
+    arr.filter(a => a && a.type === 'USER' && a.userId).forEach(a => {
+      const key = a.label || a.userId;
+      counts[key] = (counts[key] || 0) + 1;
+    });
+    return arr.filter(a => a && a.type === 'USER' && a.userId).map(a => ({
+      type: 'USER',
+      userId: String(a.userId),
+      label: a.label || String(a.userId),
+      deptId: String(a.deptId || ''),
+      deptName: depts[String(a.deptId || '')] || '',
+      display: ''
+    })).map(a => {
+      const base = displayAssignee(a);
+      a.display = counts[a.label] > 1 ? `${base} · #${a.userId.slice(-4)}` : base;
+      return a;
+    });
+  }
+
+  function assigneeCombo(f) {
+    const selected = S.assignees.find(a => a.userId === f.handlerUserId);
+    const display = selected ? displayAssignee(selected) : '请选择负责人';
+    const groups = new Map();
+    S.assignees.forEach(a => {
+      const dept = a.deptName || '其他';
+      if (!groups.has(dept)) groups.set(dept, []);
+      groups.get(dept).push(a);
+    });
+    const options = Array.from(groups.entries()).map(([dept, list]) =>
+      `<div class="qsbt-option-group">
+        <div class="qsbt-option-group-title">${esc(dept)}</div>
+        ${list.map(a => {
+          const text = displayAssignee(a);
+          return `<button type="button" class="qsbt-option ${a.userId === f.handlerUserId ? 'selected' : ''}" data-a="pick-assignee" data-user-id="${esc(a.userId)}" data-display="${esc(text)}" data-search="${esc((dept + ' ' + a.label).toLowerCase())}">${esc(a.label)}</button>`;
+        }).join('')}
+      </div>`
+    ).join('');
+    return `<div class="qsbt-combo" data-combo="assignee">
+      <button type="button" class="qsbt-combo-trigger" data-a="combo-toggle" data-target="qsbtAssigneePanel" id="qsbtAssigneeTrigger">
+        <span class="qsbt-combo-summary">${esc(display)}</span><span class="qsbt-caret"></span>
+      </button>
+      <input type="hidden" id="qsbtAssigneeValue" value="${esc(f.handlerUserId || '')}">
+      <div class="qsbt-combo-panel" id="qsbtAssigneePanel" hidden>
+        <div class="qsbt-combo-search"><input class="qsbt-input" id="qsbtAssigneeSearch" placeholder="搜索姓名或部门"><span class="qsbt-combo-count">${S.assignees.length} 人</span></div>
+        <div class="qsbt-combo-options">${options || '<div class="qsbt-empty-check">暂无负责人</div>'}</div>
+      </div>
+    </div>`;
+  }
+
+  function multiCombo(kind, placeholder, items, selectedValues) {
+    const isWork = kind === 'works';
+    const selected = new Set((selectedValues || []).map(String));
+    const selectedItems = items.filter(item => selected.has(String(isWork ? item.workUuid : item.id)));
+    const summary = !selectedItems.length ? placeholder :
+      (isWork ? `已选 ${selectedItems.length} 个 Work` : `已选 ${selectedItems.length} 个店铺`);
+    const options = items.map(item => {
+      const value = String(isWork ? item.workUuid : item.id);
+      const label = String(isWork ? item.workUuid : item.name);
+      return `<label class="qsbt-check-item" data-search="${esc(label.toLowerCase())}"><input type="checkbox" name="${isWork ? 'qsbtWorkItem' : 'qsbtStoreItem'}" value="${esc(value)}" ${selected.has(value) ? 'checked' : ''}><span>${esc(label)}</span></label>`;
+    }).join('');
+    return `<div class="qsbt-combo" data-combo="${kind}">
+      <button type="button" class="qsbt-combo-trigger" data-a="combo-toggle" data-target="qsbt${isWork ? 'Works' : 'Stores'}Panel" id="qsbt${isWork ? 'Works' : 'Stores'}Trigger">
+        <span class="qsbt-combo-summary">${esc(summary)}</span><span class="qsbt-caret"></span>
+      </button>
+      <div class="qsbt-combo-panel" id="qsbt${isWork ? 'Works' : 'Stores'}Panel" hidden>
+        <div class="qsbt-combo-search"><input class="qsbt-input" id="qsbt${isWork ? 'Work' : 'Store'}Search" placeholder="搜索${isWork ? ' Work ID' : '店铺'}"><button type="button" class="qsbt-combo-clear" data-a="clear-multi" data-kind="${kind}">清空</button></div>
+        <div class="qsbt-combo-options">${options || `<div class="qsbt-empty-check">暂无可选${isWork ? ' Work' : '店铺'}</div>`}</div>
+      </div>
+    </div>`;
+  }
+
+  function comboSummary(kind) {
+    const isWork = kind === 'works';
+    const values = [...shadow.querySelectorAll(`input[name="${isWork ? 'qsbtWorkItem' : 'qsbtStoreItem'}"]:checked`)].map(el => el.value);
+    if (!values.length) return isWork ? '请选择 Work' : '请选择店铺';
+    return isWork ? `已选 ${values.length} 个 Work` : `已选 ${values.length} 个店铺`;
+  }
+
+  function updateComboSummary(kind) {
+    const isWork = kind === 'works';
+    const trigger = shadow.querySelector('#qsbt' + (isWork ? 'Works' : 'Stores') + 'Trigger');
+    const span = trigger && trigger.querySelector('.qsbt-combo-summary');
+    if (span) span.textContent = comboSummary(kind);
+  }
+
+  function filterComboPanel(panel, query) {
+    const q = clean(query).toLowerCase();
+    panel.querySelectorAll('.qsbt-option').forEach(el => {
+      el.hidden = !!q && !(el.getAttribute('data-search') || '').includes(q);
+    });
+    panel.querySelectorAll('.qsbt-option-group').forEach(group => {
+      group.hidden = ![...group.querySelectorAll('.qsbt-option')].some(el => !el.hidden);
+    });
+    panel.querySelectorAll('.qsbt-check-item').forEach(el => {
+      el.hidden = !!q && !(el.getAttribute('data-search') || '').includes(q);
+    });
+  }
+
+  function renderForm() {
+    const f = S.form || {};
+    const meta = S.meta || FALLBACK_TICKET_META;
+    const priority = f.priority || 'MEDIUM';
+    const issues = (meta.issueTypes || FALLBACK_TICKET_META.issueTypes);
+    const auth = getAuth();
+    const ctx = S.context || {};
+    const range = runDateRange(ctx);
+    const manual = f.issueType === 'CONNECTOR_DEVELOPMENT';
+    const env = f.issueType === 'ENVIRONMENT_EXCEPTION';
+    const robotYes = String(f.robotCanStop || '') === '1';
+    const connector = connectorOptionByName(f.connectorName ||
+      (S.connectorOptions[0] && S.connectorOptions[0].label) || '');
+    const mainPlatforms = S.platformTree || [];
+    const subPlatforms = platformSubOptions(f.mainPlatform);
+    const connectorOptions = S.connectorOptions.map(o =>
+      `<option value="${esc(o.label)}" ${o.label === connector.label ? 'selected' : ''}>${esc(o.label)}</option>`
+    ).join('');
+    const desktopOptions = S.desktopOptions.map(o =>
+      `<option value="${esc(o.desktopId)}" ${o.desktopId === f.desktopId ? 'selected' : ''}>${esc(o.label)}</option>`
+    ).join('');
+    const workList = multiCombo('works', '请选择 Work', S.workCatalog, f.workUuids);
+    const storeList = multiCombo('stores', '请选择店铺', S.storeCatalog, f.storeIds);
+    return `<form data-form="ticket" autocomplete="off">
+      <div class="qsbt-field">
+        <label class="qsbt-label" for="qsbtTicketTitle">工单标题 <span class="req">*</span></label>
+        <input class="qsbt-input" id="qsbtTicketTitle" name="title" maxlength="120" value="${esc(f.title || '')}" placeholder="请输入便于识别的问题标题">
+        <div class="qsbt-suggestion">${ICONS.spark}<span>默认优先用报错连接器名与报错摘要：</span><button type="button" data-a="use-connector">用连接器名</button><button type="button" data-a="use-error">用报错摘要</button></div>
+      </div>
+      <div class="qsbt-grid">
+        <div class="qsbt-field">
+          <label class="qsbt-label" for="qsbtIssueType">问题类型 <span class="req">*</span></label>
+          <select class="qsbt-select" id="qsbtIssueType" ${S.issueLoading ? 'disabled' : ''}>${issues.map(it =>
+            `<option value="${esc(it.value)}" ${it.value === f.issueType ? 'selected' : ''}>${esc(it.label)}</option>`
+          ).join('')}</select>
+        </div>
+        <div class="qsbt-field">
+          <label class="qsbt-label">优先级</label>
+          <div class="qsbt-priority" data-a="priority-group">
+            ${(meta.priorities || FALLBACK_TICKET_META.priorities).map(p => `<button type="button" data-a="priority" data-priority="${esc(p.value)}" class="${p.value === priority ? 'active' : ''}">${esc(p.label)}</button>`).join('')}
+            <input type="hidden" id="qsbtPriority" value="${esc(priority)}">
+          </div>
+        </div>
+      </div>
+
+      ${manual ? `
+      <div class="qsbt-section-title">平台信息</div>
+      <div class="qsbt-grid">
+        <div class="qsbt-field">
+          <label class="qsbt-label" for="qsbtMainPlatform">主平台 <span class="req">*</span></label>
+          <select class="qsbt-select" id="qsbtMainPlatform">
+            <option value="">请选择主平台</option>
+            ${mainPlatforms.map(p => `<option value="${esc(p.code)}" ${p.code === f.mainPlatform ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="qsbt-field">
+          <label class="qsbt-label" for="qsbtSubPlatform">子平台（选填）</label>
+          <select class="qsbt-select" id="qsbtSubPlatform" ${f.mainPlatform ? '' : 'disabled'}>
+            <option value="">${f.mainPlatform ? '请选择子平台' : '请先选择主平台'}</option>
+            ${subPlatforms.map(p => `<option value="${esc(p.code)}" ${p.code === f.subPlatform ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
+          </select>
+        </div>
+      </div>` : `
+      <div class="qsbt-section-title">任务关联信息</div>
+      <div class="qsbt-grid">
+        <div class="qsbt-field">
+          <label class="qsbt-label" for="qsbtTenantName">租户名称</label>
+          <input class="qsbt-input" id="qsbtTenantName" readonly value="${esc(ctx.tenantName || ctx.tenantId || '')}">
+        </div>
+        <div class="qsbt-field">
+          <label class="qsbt-label" for="qsbtRunDate">运行时间</label>
+          <input class="qsbt-input" id="qsbtRunDate" readonly value="${esc(range.start)} → ${esc(range.end)}">
+        </div>
+        <div class="qsbt-field">
+          <label class="qsbt-label" for="qsbtPlanName">计划</label>
+          <input class="qsbt-input" id="qsbtPlanName" readonly value="${esc(ctx.planName || '')}">
+        </div>
+        ${env ? `<div class="qsbt-field">
+          <label class="qsbt-label" for="qsbtDesktop">云电脑</label>
+          <select class="qsbt-select" id="qsbtDesktop">${desktopOptions || '<option value="">暂无云电脑</option>'}</select>
+        </div>` : `<div class="qsbt-field">
+          <label class="qsbt-label" for="qsbtConnector">连接器</label>
+          <select class="qsbt-select" id="qsbtConnector">${connectorOptions || '<option value="">暂无连接器</option>'}</select>
+        </div>`}
+      </div>
+      <div class="qsbt-grid">
+        <div class="qsbt-field">
+          <label class="qsbt-label">店铺 <span class="hint">可多选</span></label>
+          ${storeList}
+        </div>
+        <div class="qsbt-field">
+          <label class="qsbt-label">异常运行记录（Work） <span class="hint">可多选</span></label>
+          ${workList}
+        </div>
+      </div>
+      <div class="qsbt-field">
+        <label class="qsbt-label" for="qsbtRobotCanStop">机器人是否可停</label>
+        <select class="qsbt-select" id="qsbtRobotCanStop">
+          <option value="">请选择（可不选）</option>
+          <option value="1" ${robotYes ? 'selected' : ''}>是</option>
+          <option value="0" ${String(f.robotCanStop || '') === '0' ? 'selected' : ''}>否</option>
+        </select>
+      </div>
+      <div class="qsbt-field qsbt-robot-time" id="qsbtRobotTime" ${robotYes ? '' : 'hidden'}>
+        <label class="qsbt-label">机器人可停时间 <span class="req">*</span><span class="hint">小时 00–23，分钟 00–59</span></label>
+        <div class="qsbt-grid">
+          <div>
+            <span class="qsbt-time-label">开始时间</span>
+            <div class="qsbt-time-parts">
+              ${timePartSelect('qsbtRobotStopStartHour', f.robotStopStart, 23, ' 时')}
+              <span>:</span>
+              ${timePartSelect('qsbtRobotStopStartMinute', f.robotStopStart, 59, ' 分')}
+            </div>
+          </div>
+          <div>
+            <span class="qsbt-time-label">结束时间</span>
+            <div class="qsbt-time-parts">
+              ${timePartSelect('qsbtRobotStopEndHour', f.robotStopEnd, 23, ' 时')}
+              <span>:</span>
+              ${timePartSelect('qsbtRobotStopEndMinute', f.robotStopEnd, 59, ' 分')}
+            </div>
+          </div>
+        </div>
+      </div>`}
+
+      <div class="qsbt-field">
+        <label class="qsbt-label" for="qsbtDescription">问题描述 <span class="req">*</span><span class="hint">默认只带入 rpa运行详情</span></label>
+        <textarea class="qsbt-textarea" id="qsbtDescription" name="description" maxlength="8000" placeholder="请输入错误现象、影响范围和已确认信息…">${esc(f.description || '')}</textarea>
+      </div>
+      <div class="qsbt-field">
+        <label class="qsbt-label">负责人 <span class="req">*</span><span class="hint">${S.issueLoading ? '正在加载…' : '可搜索姓名或部门'}</span></label>
+        ${assigneeCombo(f)}
+      </div>
+      <div class="qsbt-field">
+        <label class="qsbt-label">附件 <span class="hint">选填，最多 ${MAX_ATTACHMENTS} 个</span></label>
+        ${renderAttachments()}
+      </div>
+      <div class="qsbt-authstate"><span class="dot"></span><span>门户：${esc(getPortalNickName() || '未识别')} · 工单系统：${esc(auth ? (auth.name || auth.account) : '')}</span></div>
+    </form>`;
+  }
+
+  function renderPreview() {
+    const f = S.form || {};
+    const meta = S.meta || FALLBACK_TICKET_META;
+    const issue = (meta.issueTypes || []).find(x => x.value === f.issueType);
+    const priority = (meta.priorities || []).find(x => x.value === f.priority);
+    const assignee = S.assignees.find(a => a.userId === f.handlerUserId);
+    return `<div class="qsbt-preview">
+      <div class="qsbt-preview-head"><h3>${esc(f.title || '')}</h3><p>请在确认前核对租户、负责人与问题详情。</p></div>
+      <div class="qsbt-preview-meta">
+        <div><span>租户</span><b title="${esc(S.context.tenantName || '')}">${esc(S.context.tenantName || S.context.tenantId || '—')}</b></div>
+        <div><span>负责人</span><b>${esc(assignee ? displayAssignee(assignee) : f.assigneeText || '—')}</b></div>
+        <div><span>类型 / 优先级</span><b>${esc(issue ? issue.label : f.issueType)} · ${esc(priority ? priority.label : f.priority)}</b></div>
+      </div>
+      <div class="qsbt-preview-desc">${esc(f.description || '')}</div>
+    </div>
+    <div class="qsbt-warning">${ICONS.alert}<span>确认提交后将直接在工单系统创建真实工单；创建前仍可返回修改。${f.linkRun !== false && S.context.workUuid ? '本工单将关联本次任务运行记录。' : ''}</span></div>
+    <label class="qsbt-checkline"><input type="checkbox" id="qsbtAck"><span>我已核对以上标题、租户、负责人和问题详情，确认无误。</span></label>`;
+  }
+
+  function renderFooter() {
+    if (!S.open || S.step === 'auth' || S.step === 'success') return '';
+    if (S.step === 'loading') return `<footer class="qsbt-foot"><span class="note">正在读取任务、报错和工单系统账号…</span><button class="qsbt-btn ghost" data-a="close">取消</button></footer>`;
+    if (S.step === 'submitting') {
+      return `<footer class="qsbt-foot"><span class="note">正在提交，请稍候</span><button class="qsbt-btn ghost" disabled>返回</button><button class="qsbt-btn primary" disabled>正在创建工单…</button></footer>`;
+    }
+    if (S.step === 'preview') {
+      return `<footer class="qsbt-foot"><span class="note">真实提交前最后一步</span><button class="qsbt-btn ghost" data-a="back">返回修改</button><button class="qsbt-btn primary" data-a="confirm" id="qsbtConfirm" disabled>确认提交工单</button></footer>`;
+    }
+    return `<footer class="qsbt-foot"><span class="note">确认后会直接在你的工单系统创建工单</span><button class="qsbt-btn ghost" data-a="close">取消</button><button class="qsbt-btn primary" data-a="submit-review">确认创建工单</button></footer>`;
+  }
+
+  function renderSuccess() {
+    const r = S.result || {};
+    return `<div class="qsbt-success">
+      <div class="ok">${ICONS.check}</div>
+      <h3>工单创建成功</h3>
+      <p>已将问题与任务信息提交至工单系统。可复制工单号发给对应负责人继续跟进。</p>
+      <div class="qsbt-orderno">${esc(r.orderNo || r.id || '创建成功')}</div>
+      <div class="qsbt-success-actions">
+        <button class="qsbt-btn" data-a="copy-order">${ICONS.copy}复制工单号</button>
+        <a class="qsbt-btn primary" href="${esc(ticketDetailUrl((r && r.id) || ''))}" target="_blank" rel="noopener">${ICONS.external}查看工单详情</a>
+        <button class="qsbt-btn ghost" data-a="close-done">关闭</button>
+      </div>
+    </div>`;
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 交互
+   * ------------------------------------------------------------------ */
+  function toast(message, type, duration) {
+    if (!shadow) return;
+    const el = shadow.querySelector('#qsbt-toast');
+    if (!el) return;
+    el.textContent = message;
+    el.className = 'qsbt-toast show' + (type ? ' ' + type : '');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.className = 'qsbt-toast'; }, duration || 3600);
+  }
+
+  function showProgress(text) {
+    progressDepth = 1;
+    if (!shadow) return;
+    const el = shadow.querySelector('#qsbt-progress');
+    const label = shadow.querySelector('#qsbt-progress-text');
+    if (label) label.textContent = text;
+    if (el && el.classList) el.classList.add('show');
+  }
+  function hideProgress() {
+    progressDepth = 0;
+    if (!shadow) return;
+    const el = shadow.querySelector('#qsbt-progress');
+    if (el && el.classList) el.classList.remove('show');
+  }
+
+  function setRowButton(btn, state) {
+    if (!btn) return;
+    btn.disabled = state === 'busy';
+    if (state !== 'busy') btn.textContent = '工单';
+    btn.title = state === 'busy' ? '正在获取任务详情' : '一键创建运维工单';
+  }
+
+  function closeSheet() {
+    S.open = false;
+    S.reviewToken++;
+    S.error = '';
+    render();
+  }
+
+  function destroy() {
+    closeSheet();
+    if (host) {
+      host.remove();
+      host = null;
+      shadow = null;
+    }
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+  }
+
+  function readForm() {
+    const get = id => {
+      const el = shadow.querySelector('#' + id);
+      return el ? el.value : '';
+    };
+    const title = clean(get('qsbtTicketTitle'));
+    const issueType = get('qsbtIssueType');
+    const priority = get('qsbtPriority') || 'MEDIUM';
+    const description = get('qsbtDescription');
+    const assigneeValueEl = shadow.querySelector('#qsbtAssigneeValue');
+    const assigneeSummary = shadow.querySelector('#qsbtAssigneeTrigger .qsbt-combo-summary');
+    const handlerUserId = assigneeValueEl ? assigneeValueEl.value : ((S.form && S.form.handlerUserId) || '');
+    const assigneeText = assigneeSummary ? clean(assigneeSummary.textContent) : '';
+    const connectorEl = shadow.querySelector('#qsbtConnector');
+    const desktopEl = shadow.querySelector('#qsbtDesktop');
+    const mainPlatformEl = shadow.querySelector('#qsbtMainPlatform');
+    const subPlatformEl = shadow.querySelector('#qsbtSubPlatform');
+    const workUuids = [...shadow.querySelectorAll('input[name="qsbtWorkItem"]:checked')]
+      .map(el => el.value).filter(Boolean);
+    const storeIds = [...shadow.querySelectorAll('input[name="qsbtStoreItem"]:checked')]
+      .map(el => el.value).filter(Boolean);
+    const robotEl = shadow.querySelector('#qsbtRobotCanStop');
+    const readTime = prefix => {
+      const hEl = shadow.querySelector('#qsbtRobotStop' + prefix + 'Hour');
+      const mEl = shadow.querySelector('#qsbtRobotStop' + prefix + 'Minute');
+      if (!hEl || !mEl) return (S.form && S.form['robotStop' + prefix]) || '';
+      return hEl.value && mEl.value ? hEl.value + ':' + mEl.value : '';
+    };
+    const robotStopStart = readTime('Start');
+    const robotStopEnd = readTime('End');
+    const titleMode = (S.form && S.form.titleMode) || 'auto';
+    return {
+      title, issueType, priority, description, assigneeText,
+      handlerUserId,
+      connectorName: connectorEl ? connectorEl.value : ((S.form && S.form.connectorName) || ''),
+      connectorId: connectorEl ? connectorOptionByName(connectorEl.value).connectorId : ((S.form && S.form.connectorId) || ''),
+      desktopId: desktopEl ? desktopEl.value : ((S.form && S.form.desktopId) || ''),
+      mainPlatform: mainPlatformEl ? mainPlatformEl.value : ((S.form && S.form.mainPlatform) || ''),
+      subPlatform: subPlatformEl ? subPlatformEl.value : ((S.form && S.form.subPlatform) || ''),
+      workUuids,
+      storeIds,
+      robotCanStop: robotEl ? robotEl.value : '',
+      robotStopStart,
+      robotStopEnd,
+      titleMode,
+      linkRun: workUuids.length > 0
+    };
+  }
+
+  function validateForm(f) {
+    if (!f.title) return '请填写工单标题';
+    if (!f.issueType) return '请选择问题类型';
+    if (!f.handlerUserId) return '请从候选列表选择负责人（直接输入任意文本不会作为负责人）';
+    if (!f.description.trim()) return '请填写问题描述';
+    if (S.uploadingCount > 0) return '附件还在上传，请等待上传完成后再提交';
+    if (String(f.robotCanStop) === '1' && (!f.robotStopStart || !f.robotStopEnd)) {
+      return '机器人选择“可停”后，请选择机器人可停的开始和结束时间';
+    }
+    if (String(f.robotCanStop) === '1' && f.robotStopStart >= f.robotStopEnd) {
+      return '机器人可停结束时间必须晚于开始时间';
+    }
+    if (f.issueType === 'CONNECTOR_DEVELOPMENT' && !f.mainPlatform) {
+      return '请选择主平台';
+    }
+    if (f.issueType !== 'CONNECTOR_DEVELOPMENT' && !S.context.tenantId) {
+      return '未识别当前租户，请从门户对应租户的任务页进入';
+    }
+    return '';
+  }
+
+  async function prepareForm() {
+    const ctx = S.context || {};
+    S.step = 'loading';
+    S.error = '';
+    render();
+    if (S.previewMode) {
+      S.meta = FALLBACK_TICKET_META;
+      S.assignees = PREVIEW_ASSIGNEES.slice();
+      S.workItems = ctx.workUuid && ctx.executeOrderUuid
+        ? [{ workUuid: ctx.workUuid, executeOrderUuid: ctx.executeOrderUuid, storeIds: ['preview-store'] }]
+        : [];
+      S.form = makeInitialForm(ctx);
+      S.form.linkRun = S.workItems.length > 0;
+      S.step = 'edit';
+      render();
+      return;
+    }
+    try {
+      const issueType = inferIssueType(ctx);
+      const [meta, tenants] = await Promise.all([
+        opsPost('/1.0.0/work-order/meta', {}).catch(e => {
+          if (e.code === 'NEED_LOGIN') throw e;
+          return FALLBACK_TICKET_META;
+        }),
+        opsPost('/1.0.0/work-order/create/tenants', {}).catch(e => {
+          if (e.code === 'NEED_LOGIN') throw e;
+          return [];
+        })
+      ]);
+      S.meta = meta || FALLBACK_TICKET_META;
+      /* 页面标题是门户当前实际租户；优先用它纠偏 URL 中可能过期的 tenantId */
+      const titleTenant = getPortalTenantName() ? tenants.find(t =>
+        clean(t.label || t.name) === clean(getPortalTenantName())) : null;
+      if (titleTenant) {
+        ctx.tenantId = String(titleTenant.tenantId || titleTenant.value || titleTenant.id || ctx.tenantId);
+        ctx.tenantName = titleTenant.label || titleTenant.name || ctx.tenantName;
+      } else {
+        const tenant = tenants.find(t => String(t.tenantId || t.value || t.id) === String(ctx.tenantId));
+        if (tenant) ctx.tenantName = tenant.label || tenant.name || ctx.tenantName;
+      }
+      let assignees = [];
+      let workItems = [];
+      try {
+        const [assigneeData, linkedItems] = await Promise.all([
+          opsPost('/1.0.0/work-order/create/assignees', { issueType }).catch(e => {
+            if (e.code === 'NEED_LOGIN') throw e;
+            return [];
+          }),
+          loadWorkItems(ctx)
+        ]);
+        assignees = assigneeData;
+        workItems = linkedItems;
+      } catch (e) {
+        if (e.code === 'NEED_LOGIN') throw e;
+      }
+      S.assignees = normalizeAssignees(assignees);
+      S.workItems = workItems;
+      S.form = makeInitialForm(ctx);
+      S.form.linkRun = workItems.length > 0;
+      S.step = 'edit';
+      render();
+    } catch (e) {
+      if (e.code === 'NEED_LOGIN') {
+        S.step = 'auth';
+        S.error = '登录状态已失效，请重新连接工单系统。';
+        render();
+        return;
+      }
+      S.meta = FALLBACK_TICKET_META;
+      S.assignees = [{
+        type: 'USER', userId: DEFAULT_ASSIGNEE.userId, label: DEFAULT_ASSIGNEE.label,
+        deptId: '3', deptName: '工单运维'
+      }];
+      S.form = makeInitialForm(ctx);
+      S.step = 'edit';
+      S.error = '部分工单元数据加载失败：' + e.message + '。当前已使用内置负责人默认值，提交时仍会由服务端校验。';
+      render();
+    }
+  }
+
+  function runDateRange(ctx) {
+    /* 运维系统按任务所属运行日建单：跨零点也不把结束日期带到第二天 */
+    const day = formatDateOnly(ctx.runDate) ||
+      formatDateOnly(ctx.startTime) ||
+      formatDateOnly(ctx.bizStartTime) ||
+      todayYmd();
+    return { start: day, end: day };
+  }
+
+  async function loadWorkItems(ctx) {
+    /* 异常 Work 直接取失败详情中的 workUuid；店铺只在模板展示失败店铺名，不查店铺 ID */
+    if (!ctx.workUuid || !(ctx.executeOrderUuid || ctx.exeOrderUuid)) return [];
+    return [{
+      workUuid: String(ctx.workUuid),
+      executeOrderUuid: String(ctx.executeOrderUuid || ctx.exeOrderUuid),
+      storeIds: []
+    }];
+  }
+
+  function pickDefaultAssignee() {
+    const saved = gmGet(LAST_ASSIGNEE_KEY, '');
+    if (saved && S.assignees.some(a => a.userId === saved)) return saved;
+    const l2 = S.assignees.find(a => /L2工单组（国内）/.test(a.label)) ||
+      S.assignees.find(a => /L2工单组\(国内\)/.test(a.label)) ||
+      S.assignees.find(a => /L2工单组/.test(a.label));
+    if (l2) return l2.userId;
+    const dataOps = S.assignees.find(a => /数据运维/.test(a.label));
+    if (dataOps) return dataOps.userId;
+    return S.assignees[0] ? S.assignees[0].userId : DEFAULT_ASSIGNEE.userId;
+  }
+
+  function makeInitialForm(ctx) {
+    return {
+      title: makeTitle(ctx),
+      description: makeDescription(ctx),
+      issueType: inferIssueType(ctx),
+      priority: 'MEDIUM',
+      handlerUserId: pickDefaultAssignee(),
+      assigneeText: '',
+      titleMode: 'auto',
+      linkRun: false,
+      workUuid: '',
+      workUuids: [],
+      storeIds: [],
+      connectorName: '',
+      connectorId: '',
+      desktopId: '',
+      mainPlatform: '',
+      subPlatform: '',
+      descriptionEdited: false,
+      robotCanStop: '',
+      robotStopStart: '',
+      robotStopEnd: ''
+    };
+  }
+
+  async function openReviewSheet(ctx, btn, key, opTd) {
+    const token = ++S.reviewToken;
+    S.context = ctx;
+    S.sourceButton = btn;
+    S.sourceOpTd = opTd || null;
+    S.sourceKey = key || '';
+    S.open = true;
+    S.step = 'loading';
+    S.error = '';
+    S.result = null;
+    S.form = null;
+    S.attachments = [];
+    S.uploadingCount = 0;
+    ensureUI();
+    render();
+    try {
+      /* meta 兼作登录态探针：未登录时直接抛 NEED_LOGIN 进入登录步 */
+      const [metaRes, tenantsRes] = await Promise.all([
+        opsPost('/1.0.0/work-order/meta', {}).catch(e => {
+          if (e.code === 'NEED_LOGIN') throw e;
+          return null;
+        }),
+        opsPost('/1.0.0/work-order/create/tenants', {}).catch(e => {
+          if (e.code === 'NEED_LOGIN') throw e;
+          return [];
+        })
+      ]);
+      if (token !== S.reviewToken || !S.open) return;
+      S.meta = metaRes || FALLBACK_TICKET_META;
+      /* 页面标题是门户当前实际租户；优先用它纠偏 URL 中可能过期的 tenantId */
+      const tenants = Array.isArray(tenantsRes) ? tenantsRes : [];
+      const titleTenant = getPortalTenantName()
+        ? tenants.find(t => clean(t.label || t.name) === clean(getPortalTenantName()))
+        : null;
+      if (titleTenant) {
+        ctx.tenantId = String(titleTenant.tenantId || titleTenant.value || titleTenant.id || ctx.tenantId);
+        ctx.tenantName = titleTenant.label || titleTenant.name || ctx.tenantName;
+      } else {
+        const tenant = tenants.find(t => String(t.tenantId || t.value || t.id) === String(ctx.tenantId));
+        if (tenant) ctx.tenantName = tenant.label || tenant.name || ctx.tenantName;
+      }
+      const issueType = inferIssueType(ctx);
+      const range0 = runDateRange(ctx);
+      const safe = p => p.catch(e => {
+        if (e.code === 'NEED_LOGIN') throw e;
+        return null;
+      });
+      const [assigneeData, connectorsRaw, storesRaw, worksRaw, platformTree, desktopsRaw] = await Promise.all([
+        safe(opsPost('/1.0.0/work-order/create/assignees', { issueType })),
+        safe(opsPost('/1.0.0/work-order/create/connectors', {
+          tenantId: ctx.tenantId, jobUuid: ctx.jobUuid,
+          runStartDate: range0.start, runEndDate: range0.end
+        })),
+        safe(opsPost('/1.0.0/work-order/create/stores', {
+          tenantId: ctx.tenantId, jobUuid: ctx.jobUuid
+        })),
+        safe(opsPost('/1.0.0/work-order/create/works', {
+          tenantId: ctx.tenantId, jobUuid: ctx.jobUuid,
+          runStartDate: range0.start, runEndDate: range0.end
+        })),
+        safe(opsPost('/1.0.0/sys-dict/tree', { dictType: 'qymall-channel-platform' })),
+        safe(opsPost('/1.0.0/work-order/create/desktops', {
+          tenantId: ctx.tenantId, jobUuid: ctx.jobUuid
+        }))
+      ]);
+      if (token !== S.reviewToken || !S.open) return;
+      S.assignees = normalizeAssignees(assigneeData);
+      if (!S.assignees.length) {
+        S.assignees = [{
+          type: 'USER', userId: DEFAULT_ASSIGNEE.userId, label: DEFAULT_ASSIGNEE.label,
+          deptId: '3', deptName: '工单运维', display: `${DEFAULT_ASSIGNEE.label} · 工单运维`
+        }];
+      }
+      S.connectorOptions = buildConnectorOptions(connectorsRaw, ctx);
+      S.storeCatalog = buildStoreCatalog(storesRaw, ctx);
+      S.workCatalog = buildWorkCatalog(worksRaw, ctx);
+      S.platformTree = Array.isArray(platformTree) ? platformTree : [];
+      S.desktopOptions = (Array.isArray(desktopsRaw) ? desktopsRaw : []).map(item => ({
+        desktopId: String(item.desktopId || item.value || item.id || ''),
+        label: item.label || item.name || String(item.desktopId || '')
+      })).filter(x => x.desktopId);
+      const failedConnector = (ctx.errorItems || []).find(item => clean(item.connectorName));
+      const defaultConnector = clean(ctx.connectorName) ||
+        (failedConnector && clean(failedConnector.connectorName)) ||
+        (S.connectorOptions[0] && S.connectorOptions[0].label) || '';
+      const form = makeInitialForm(ctx);
+      form.issueType = issueType;
+      applyConnectorDefaults(form, defaultConnector);
+      form.desktopId = S.desktopOptions[0] ? S.desktopOptions[0].desktopId : '';
+      S.form = form;
+      S.error = '';
+      if (/失败|异常/.test(ctx.taskStatusText || '') && !(ctx.errorItems && ctx.errorItems.length)) {
+        S.error = '未读取到连接器级详细报错，请确认并补充问题描述后再提交。';
+      }
+      S.step = 'edit';
+      render();
+    } catch (e) {
+      if (token !== S.reviewToken) return;
+      if (e.code === 'NEED_LOGIN') {
+        S.step = 'auth';
+        S.error = '尚未连接工单系统：可输入运维账号登录，或打开工单系统页面自动同步登录态。';
+        render();
+        return;
+      }
+      S.open = false;
+      S.form = null;
+      S.step = 'edit';
+      render();
+      setRowButton(btn, 'normal');
+      toast('无法打开工单模板：' + e.message, 'err', 9000);
+      console.error(LOG_TAG, '打开工单模板失败', e);
+    }
+  }
+
+  async function continueAfterAuth() {
+    if (S.sourceKey) {
+      await openReviewSheet(S.context, S.sourceButton, S.sourceKey, S.sourceOpTd);
+    } else {
+      await prepareForm();
+    }
+  }
+
+  async function reloadAssignees(issueType) {
+    if (S.issueLoading) return;
+    S.issueLoading = true;
+    render();
+    try {
+      const list = await opsPost('/1.0.0/work-order/create/assignees', { issueType });
+      S.assignees = normalizeAssignees(list);
+      if (!S.assignees.some(a => a.userId === S.form.handlerUserId)) {
+        S.form.handlerUserId = pickDefaultAssignee();
+      }
+    } catch (e) {
+      if (e.code === 'NEED_LOGIN') {
+        S.issueLoading = false;
+        S.step = 'auth';
+        S.error = '登录状态已失效，请重新登录后继续。';
+        render();
+        return;
+      }
+      S.error = '负责人候选刷新失败：' + e.message;
+    } finally {
+      S.issueLoading = false;
+      render();
+    }
+  }
+
+  async function openSheet(context) {
+    const ctx = Object.assign({}, context || {});
+    if (!ctx.tenantId) ctx.tenantId = getPortalTenantId();
+    if (!ctx.tenantName) ctx.tenantName = getPortalTenantName();
+    S.context = ctx;
+    S.sourceKey = '';
+    S.sourceOpTd = null;
+    S.open = true;
+    S.step = 'loading';
+    S.error = '';
+    S.result = null;
+    ensureUI();
+    if (S.previewMode || getAuth()) {
+      await prepareForm();
+    } else {
+      S.step = 'auth';
+      render();
+    }
+  }
+
+  async function doLogin(form) {
+    if (S.authBusy) return;
+    const account = clean(form.querySelector('[name="account"]').value);
+    const password = form.querySelector('[name="password"]').value;
+    if (!account || !password) {
+      S.error = '请输入账号和密码';
+      S.step = 'auth';
+      S.account = account;
+      render();
+      return;
+    }
+    S.account = account;
+    S.authBusy = true;
+    S.error = '';
+    render();
+    try {
+      const session = await opsLogin(account, password);
+      gmSet(LAST_ACCOUNT_KEY, session.account || account);
+      S.authBusy = false;
+      await continueAfterAuth();
+    } catch (e) {
+      S.authBusy = false;
+      S.step = 'auth';
+      S.error = e.message;
+      render();
+    }
+  }
+
+  async function onClick(event) {
+    if (!event.target.closest('.qsbt-combo')) {
+      shadow.querySelectorAll('.qsbt-combo-panel').forEach(p => { p.hidden = true; });
+    }
+    const actionEl = event.target.closest('[data-a]');
+    if (!actionEl) return;
+    const action = actionEl.getAttribute('data-a');
+    if (action === 'combo-toggle') {
+      event.preventDefault();
+      const panel = shadow.querySelector('#' + actionEl.getAttribute('data-target'));
+      if (!panel) return;
+      const show = panel.hidden;
+      shadow.querySelectorAll('.qsbt-combo-panel').forEach(p => { p.hidden = true; });
+      panel.hidden = !show;
+      if (!panel.hidden) {
+        const body = shadow.querySelector('.qsbt-body');
+        let rect = { top: 0, bottom: 0 };
+        let bodyRect = { top: 0, bottom: (typeof window !== 'undefined' && window.innerHeight) || 800 };
+        if (typeof actionEl.getBoundingClientRect === 'function') rect = actionEl.getBoundingClientRect();
+        if (body && typeof body.getBoundingClientRect === 'function') bodyRect = body.getBoundingClientRect();
+        const spaceBelow = bodyRect.bottom - rect.bottom - 12;
+        const spaceAbove = rect.top - bodyRect.top - 12;
+        const openUp = spaceBelow < 160 && spaceAbove > spaceBelow;
+        panel.classList.toggle('up', openUp);
+        panel.style.setProperty('--combo-max', Math.max(96, Math.min(224, (openUp ? spaceAbove : spaceBelow) - 52)) + 'px');
+        const input = panel.querySelector('input:not([type="checkbox"])');
+        if (input) {
+          input.value = '';
+          filterComboPanel(panel, '');
+          setTimeout(() => { if (input.focus) input.focus(); }, 20);
+        }
+      }
+      return;
+    }
+    if (action === 'pick-assignee') {
+      event.preventDefault();
+      if (!S.form) return;
+      const userId = actionEl.getAttribute('data-user-id') || '';
+      const display = actionEl.getAttribute('data-display') || '';
+      const hidden = shadow.querySelector('#qsbtAssigneeValue');
+      const summary = shadow.querySelector('#qsbtAssigneeTrigger .qsbt-combo-summary');
+      if (hidden) hidden.value = userId;
+      if (summary) summary.textContent = display || '请选择负责人';
+      const panel = actionEl.closest('.qsbt-combo-panel');
+      if (panel) panel.hidden = true;
+      if (panel) panel.querySelectorAll('.qsbt-option').forEach(el => el.classList.toggle('selected', el === actionEl));
+      S.form.handlerUserId = userId;
+      S.form.assigneeText = display;
+      return;
+    }
+    if (action === 'clear-multi') {
+      event.preventDefault();
+      const kind = actionEl.getAttribute('data-kind');
+      const isWork = kind === 'works';
+      shadow.querySelectorAll(`input[name="${isWork ? 'qsbtWorkItem' : 'qsbtStoreItem'}"]`).forEach(el => { el.checked = false; });
+      updateComboSummary(kind);
+      return;
+    }
+    if (action === 'close' || action === 'close-done') {
+      event.preventDefault();
+      closeSheet();
+      return;
+    }
+    if (action === 'sync-ops') {
+      event.preventDefault();
+      if (S.authBusy) return;
+      S.authBusy = true;
+      S.error = '';
+      render();
+      try {
+        await ensureOpsSession(false);
+        S.authBusy = false;
+        toast('已同步工单系统登录态', 'ok');
+        await continueAfterAuth();
+      } catch (e) {
+        S.authBusy = false;
+        S.step = 'auth';
+        S.error = '仍未读取到登录态：请在已打开的工单系统页面登录后重试。';
+        render();
+      }
+      return;
+    }
+    if (action === 'remove-attach') {
+      event.preventDefault();
+      if (S.form) S.form = Object.assign({}, S.form, readForm());
+      const idx = Number(actionEl.getAttribute('data-index'));
+      if (!Number.isNaN(idx)) S.attachments.splice(idx, 1);
+      render();
+      return;
+    }
+    if (action === 'use-connector') {
+      const input = shadow.querySelector('#qsbtTicketTitle');
+      if (input) {
+        const subject = (S.form && S.form.connectorName) || S.context.connectorName || S.context.planName || '取数宝任务';
+        input.value = subject + '｜执行报错';
+        S.form.titleMode = 'manual';
+      }
+      return;
+    }
+    if (action === 'use-error') {
+      const input = shadow.querySelector('#qsbtTicketTitle');
+      if (input) {
+        input.value = shortError(S.context) || makeTitle(S.context);
+        S.form.titleMode = 'manual';
+      }
+      return;
+    }
+    if (action === 'submit-review') {
+      event.preventDefault();
+      if (!S.form || S.step === 'submitting') return;
+      const f = readForm();
+      S.form = Object.assign({}, S.form, f);
+      S.form.assigneeText = f.assigneeText;
+      const err = validateForm(f);
+      if (err) { S.error = err; render(); return; }
+      S.error = '';
+      await submitTicket();
+      return;
+    }
+    if (action === 'preview') {
+      event.preventDefault();
+      if (!S.form) return;
+      const f = readForm();
+      S.form = Object.assign({}, S.form, f);
+      S.form.assigneeText = f.assigneeText;
+      const err = validateForm(f);
+      if (err) { S.error = err; render(); return; }
+      S.error = '';
+      S.step = 'preview';
+      render();
+      return;
+    }
+    if (action === 'back') {
+      event.preventDefault();
+      S.error = '';
+      S.step = 'edit';
+      render();
+      return;
+    }
+    if (action === 'confirm') {
+      event.preventDefault();
+      const ack = shadow.querySelector('#qsbtAck');
+      if (!ack || !ack.checked) {
+        toast('请先勾选“我已核对”', 'err');
+        return;
+      }
+      await submitTicket();
+      return;
+    }
+    if (action === 'copy-order') {
+      const orderNo = (S.result && (S.result.orderNo || S.result.id)) || '';
+      if (!orderNo) return;
+      try {
+        await navigator.clipboard.writeText(orderNo);
+        toast('工单号已复制', 'ok');
+      } catch (e) {
+        toast('复制失败，请手动选择工单号', 'err');
+      }
+      return;
+    }
+    if (action === 'retry-load') {
+      await prepareForm();
+      return;
+    }
+    if (action === 'priority' || actionEl.hasAttribute('data-priority')) {
+      const hidden = shadow.querySelector('#qsbtPriority');
+      if (hidden) hidden.value = actionEl.getAttribute('data-priority');
+      actionEl.parentElement.querySelectorAll('[data-priority]').forEach(b => b.classList.toggle('active', b === actionEl));
+      return;
+    }
+  }
+
+  async function onSubmit(event) {
+    const form = event.target;
+    if (!form || form.getAttribute('data-form') !== 'login') return;
+    event.preventDefault();
+    await doLogin(form);
+  }
+
+  async function onChange(event) {
+    const target = event.target;
+    if (!target) return;
+    if (target.id === 'qsbtAck') {
+      const btn = shadow.querySelector('#qsbtConfirm');
+      if (btn) btn.disabled = S.step === 'submitting' || !target.checked;
+      return;
+    }
+    if (target.id === 'qsbtIssueType') {
+      if (!S.form) return;
+      const f = readForm();
+      S.form = Object.assign({}, S.form, f, { issueType: target.value });
+      if (target.value === 'CONNECTOR_DEVELOPMENT') {
+        S.form.mainPlatform = '';
+        S.form.subPlatform = '';
+      }
+      await reloadAssignees(target.value);
+      return;
+    }
+    if (target.id === 'qsbtConnector') {
+      if (!S.form) return;
+      S.form = Object.assign({}, S.form, readForm());
+      applyConnectorDefaults(S.form, target.value);
+      render();
+      return;
+    }
+    if (target.id === 'qsbtMainPlatform') {
+      if (!S.form) return;
+      S.form = Object.assign({}, S.form, readForm(), {
+        mainPlatform: target.value,
+        subPlatform: ''
+      });
+      render();
+      return;
+    }
+    if (target.id === 'qsbtSubPlatform') {
+      if (S.form) S.form.subPlatform = target.value;
+      return;
+    }
+    if (target.id === 'qsbtDesktop') {
+      if (S.form) S.form.desktopId = target.value;
+      return;
+    }
+    if (target.id === 'qsbtRobotCanStop') {
+      if (!S.form) return;
+      S.form = Object.assign({}, S.form, readForm(), { robotCanStop: target.value });
+      const timeBox = shadow.querySelector('#qsbtRobotTime');
+      if (timeBox) timeBox.hidden = target.value !== '1';
+      if (target.value !== '1') {
+        S.form.robotStopStart = '';
+        S.form.robotStopEnd = '';
+        ['StartHour', 'StartMinute', 'EndHour', 'EndMinute'].forEach(k => {
+          const el = shadow.querySelector('#qsbtRobotStop' + k);
+          if (el) el.value = '';
+        });
+      }
+      /* 选是/否只展开/收起时间，不重绘整个模板 */
+      return;
+    }
+    if (target.id === 'qsbtAttachInput') {
+      const files = Array.from(target.files || []);
+      target.value = '';
+      uploadAttachmentFiles(files);
+      return;
+    }
+    if (target.name === 'qsbtStoreItem') {
+      updateComboSummary('stores');
+      return;
+    }
+    if (target.name === 'qsbtWorkItem') {
+      updateComboSummary('works');
+      return;
+    }
+  }
+
+  function onInput(event) {
+    if (event.target && event.target.id === 'qsbtTicketTitle') {
+      if (S.form) S.form.titleMode = 'manual';
+    }
+    if (event.target && (event.target.id === 'qsbtAssigneeSearch' ||
+      event.target.id === 'qsbtStoreSearch' || event.target.id === 'qsbtWorkSearch')) {
+      const panel = event.target.closest('.qsbt-combo-panel');
+      if (panel) filterComboPanel(panel, event.target.value);
+    }
+  }
+
+  function onPaste(event) {
+    if (!event.target || event.target.id !== 'qsbtPaste') return;
+    const data = event.clipboardData;
+    if (!data) return;
+    const fromItems = Array.from(data.items || [])
+      .filter(item => item.kind === 'file')
+      .map(item => item.getAsFile())
+      .filter(Boolean);
+    const files = fromItems.length ? fromItems : Array.from(data.files || []);
+    if (!files.length) return;
+    event.preventDefault();
+    uploadAttachmentFiles(files);
+  }
+
+  function buildPayload(f) {
+    const manual = f.issueType === 'CONNECTOR_DEVELOPMENT';
+    const env = f.issueType === 'ENVIRONMENT_EXCEPTION';
+    const selectedWorks = new Set((f.workUuids || []).map(String));
+    const storeIds = (f.storeIds || []).filter(id => id && !String(id).startsWith('name:')).map(String);
+    const items = manual ? [] : (S.workCatalog || []).filter(w => selectedWorks.has(w.workUuid)).map(w => ({
+      workUuid: w.workUuid,
+      executeOrderUuid: w.executeOrderUuid || undefined,
+      storeIds
+    }));
+    const range = runDateRange(S.context);
+    const payload = {
+      requestId: randomHex(16),
+      title: f.title.slice(0, 120),
+      issueType: f.issueType,
+      priority: f.priority,
+      description: f.description.slice(0, 8000),
+      handlerUserId: f.handlerUserId,
+      attachments: (S.attachments || []).map(a => ({
+        fileId: a.fileId,
+        fileName: a.fileName,
+        mimeType: a.mimeType,
+        fileSize: a.fileSize
+      }))
+    };
+    if (manual) {
+      payload.mainPlatform = f.mainPlatform || undefined;
+      payload.subPlatform = f.subPlatform || undefined;
+    } else {
+      payload.tenantId = String(S.context.tenantId || '');
+      payload.jobUuid = S.context.jobUuid || undefined;
+      payload.runStartDate = range.start;
+      payload.runEndDate = range.end;
+      if (env) {
+        payload.desktopId = f.desktopId || undefined;
+      } else {
+        payload.connectorId = f.connectorId || connectorOptionByName(f.connectorName).connectorId || undefined;
+      }
+      payload.workItems = items;
+      if (f.robotCanStop !== '' && f.robotCanStop != null) {
+        payload.robotCanStop = Number(f.robotCanStop);
+        if (Number(f.robotCanStop) === 1) {
+          payload.robotStopStartTime = f.robotStopStart ? f.robotStopStart.slice(0, 5) + ':00' : undefined;
+          payload.robotStopEndTime = f.robotStopEnd ? f.robotStopEnd.slice(0, 5) + ':00' : undefined;
+        }
+      }
+    }
+    return payload;
+  }
+
+  function randomHex(bytes) {
+    const arr = new Uint8Array(bytes || 16);
+    if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(arr);
+    else for (let i = 0; i < arr.length; i++) arr[i] = Math.floor(Math.random() * 256);
+    return Array.from(arr).map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  async function submitTicket() {
+    if (S.step === 'submitting') return;
+    if (S.previewMode) {
+      S.result = { orderNo: 'WO202611271430000000001', id: 'preview' };
+      S.step = 'success';
+      render();
+      return;
+    }
+    const f = S.form;
+    const payload = buildPayload(f);
+    S.step = 'submitting';
+    S.error = '';
+    render();
+    try {
+      const data = await opsPost('/1.0.0/work-order/create', payload);
+      S.result = data || {};
+      const createdId = data && data.id ? String(data.id) : '';
+      const orderNo = (data && (data.orderNo || data.id)) || '创建成功';
+      if (f.handlerUserId) gmSet(LAST_ASSIGNEE_KEY, f.handlerUserId);
+      if (S.sourceKey) {
+        saveCreatedTicket(S.sourceKey, { id: createdId, orderNo });
+        updateTicketRowBtn(S.sourceOpTd, { id: createdId, orderNo });
+      }
+      S.step = 'success';
+      render();
+      console.info(LOG_TAG, '工单创建成功', orderNo, S.context && S.context.planName, S.context && S.context.workUuid);
+    } catch (e) {
+      if (e.code === 'NEED_LOGIN') {
+        openOpsSyncTab();
+        S.step = 'edit';
+        S.error = '工单系统登录态已过期，已尝试后台重新同步；稍等几秒后再点“确认创建工单”，或重新登录。';
+        render();
+        return;
+      }
+      S.step = 'edit';
+      let msg = '创建失败：' + e.message;
+      if (/异常运行记录|Work/i.test(e.message || '')) {
+        msg += ' 请在“异常运行记录（Work）”中选择失败的 Work；若该任务确实没有异常 Work，可不选 Work 并把问题类型改为“其他”后再试。';
+      }
+      S.error = msg;
+      render();
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 调试句柄与导出（供 chrome-devtools 热注入与 qsbt_preview=1 预览使用）
+   * ------------------------------------------------------------------ */
+  pageWin.__QSBT_TICKET__ = {
+    openSheet,
+    openReviewSheet,
+    closeSheet,
+    getState: () => ({ open: S.open, step: S.step, error: S.error, form: S.form, context: S.context, assignees: S.assignees })
+  };
+
+  return { openReviewSheet, openSheet, closeSheet, destroy, getState: pageWin.__QSBT_TICKET__.getState };
+})();
+
+  // ═══════════════════════════════════════════════════════════════
+  // 注册：任务运行记录页（筛选 + 报错外显 + 机器人列 + 一键提工单）
   // ═══════════════════════════════════════════════════════════════
   onResponse('/job/record/new', {
     onRequest: tryExtractDateFromBody,      // 从请求体取 dateTime
@@ -3632,6 +6489,8 @@
       syncFieldSettingPanel();
       if (botColConfig.visible) ensureBotMapLoaded();
       syncBotColumn();
+      syncTicketButtons();
+      bindResultModalTrigger();
 
       let retries = 0;
       const tryInject = () => {
@@ -3648,6 +6507,7 @@
           setTimeout(() => {
             if (!isTaskExecuteActive()) return;
             syncBotColumn();
+            syncTicketButtons();
             attachTooltipListeners();
           }, 1000);
         } else {
@@ -3676,6 +6536,9 @@
       cleanupBotDrag();
       removeFieldSettingInjected();
       removeBotColumn(getMainTable());
+      removeTicketButtons();
+      TicketWizard.destroy();
+      ticketRowBusy = false;
 
       // 4. 清理延迟绑定与防抖定时器，杜绝离开页面后的异步 DOM 操作
       clearTimeout(filterDebounceTimer);
@@ -6682,12 +9545,21 @@
     }
   });
 
-  if (typeof window.__qsbCleanup === 'function') {
-    try { window.__qsbCleanup(); } catch (_) { }
+  if (typeof pageWin.__qsbCleanup === 'function') {
+    try { pageWin.__qsbCleanup(); } catch (_) { }
   }
-  window.__qsbCleanup = () => {
+  pageWin.__qsbCleanup = () => {
     try { leavePage(); } catch (_) { }
   };
+
+  if (isOpsHost()) {
+    if (document.readyState === 'complete' || document.readyState === 'interactive') {
+      setTimeout(startOpsHost, 100);
+    } else {
+      window.addEventListener('DOMContentLoaded', () => setTimeout(startOpsHost, 100));
+    }
+    return;
+  }
 
   // 先装拦截器：SPA 进入目标页时首个列表请求可能早于路由回调
   ensureInterceptor();
