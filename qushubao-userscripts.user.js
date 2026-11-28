@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         取数宝后台助手
 // @namespace    https://dep.ai-indeed.com/qushubao-userscripts
-// @version      1.7.1
+// @version      1.7.2
 // @description  任务运行记录店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 运维系统工单号直达 + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
 // @author       青藤 / 临夏
 // @icon         http://dep-cloud-fe-ops.ii-ai.tech/favicon.png
@@ -29,7 +29,7 @@
   // 常量与配置
   // ═══════════════════════════════════════════════════════════════
   const LOG_TAG = '[qushubao-userscripts.user.js]';  // 控制台统一前缀，与脚本文件名一致
-  const VERSION = 'v1.7.1';            // 与头部 @version 保持一致，发版时同步修改
+  const VERSION = 'v1.7.2';            // 与头部 @version 保持一致，发版时同步修改
   const TASK_EXECUTE_ROUTE = /^\/mallQuan\/taskExecuteManagementV2/;  // 任务执行页路由，按此激活对应页面模块
   const TASK_MANAGEMENT_ROUTE = /^\/mallQuan\/taskManagement(?:\/|$)/; // 计划管理页路由
   const DATA_CENTER_ROUTE = /^\/mallQuan\/dataCenter/;                // 数据中心页路由
@@ -269,7 +269,10 @@
       credentials: 'same-origin', // 关键：自动携带同源 Cookie（包含 HttpOnly 的 Session/Token）
       body: JSON.stringify(body),
       signal
-    }).then(r => r.json());
+    }).then(r => {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.json();
+    });
   }
 
   function getPageMenuCode() {
@@ -7409,8 +7412,8 @@
       query.accountType = parsed.accountType;
     } else {
       const sp = new URLSearchParams(location.search || '');
-      const ip = sp.get('industryProducts');
-      query.accountType = ip ? Number(ip) : 1;
+      const industryProducts = sp.get('industryProducts');
+      query.accountType = industryProducts ? Number(industryProducts) : 1;
     }
     for (const key of STORE_FILTER_KEYS) {
       const val = parsed?.[key];
@@ -8388,7 +8391,7 @@
   const TM_SETTINGS_KEY = 'qsb_tm_connector_export_v2';
   const TM_DETAIL_CONCURRENCY = 5;
   const TM_EXE_CONCURRENCY = 4;
-  const TM_EXE_PAGE_SIZE = 1000;
+  const TM_EXE_PAGE_SIZE = 500; // /exeOrder/record/new 实测可用单页上限（接口汇总与兼容核验.md 14.3）
   const TM_PROGRESS_UI_MIN_MS = 250;
   const TM_PROGRESS_LOG_MIN_MS = 3000;
   const TM_DATA_CYCLE_LABELS = { 0: '实时', 1: '日', 2: '周', 3: '月' };
@@ -8889,7 +8892,7 @@
     for (const jt of jobTypes) {
       if (signal?.aborted) throw new Error('已取消导出');
       const body = { jobName: '', jobType: jt, industryProducts: ['1'] };
-      if (!scope.includeDisabled && !scope.selectedOnly) body.planStatus = true;
+      // planStatus 仅是响应字段、不作请求参数（接口汇总与兼容核验.md 11.2），启停过滤由下方 rec.planStatus 客户端承担
 
       const { records } = await fetchPagedPortalList('/schedule/page', body, {
         pageSize: 500,
