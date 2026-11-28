@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         取数宝后台助手
 // @namespace    https://dep.ai-indeed.com/qushubao-userscripts
-// @version      1.8.1
+// @version      1.8.2
 // @description  任务运行记录店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 运维系统工单号直达 + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
 // @author       青藤 / 临夏
 // @icon         http://dep-cloud-fe-ops.ii-ai.tech/favicon.png
@@ -29,7 +29,7 @@
   // 常量与配置
   // ═══════════════════════════════════════════════════════════════
   const LOG_TAG = '[qushubao-userscripts.user.js]';  // 控制台统一前缀，与脚本文件名一致
-  const VERSION = 'v1.8.1';            // 与头部 @version 保持一致，发版时同步修改
+  const VERSION = 'v1.8.2';            // 与头部 @version 保持一致，发版时同步修改
   const TASK_EXECUTE_ROUTE = /^\/mallQuan\/taskExecuteManagementV2/;  // 任务执行页路由，按此激活对应页面模块
   const TASK_MANAGEMENT_ROUTE = /^\/mallQuan\/taskManagement(?:\/|$)/; // 计划管理页路由
   const DATA_CENTER_ROUTE = /^\/mallQuan\/dataCenter/;                // 数据中心页路由
@@ -4938,20 +4938,15 @@
 /* ── 四档优先级进度条 ── */
 .qsbt-ps-mount{min-height:44px}
 .qsbt-ps{position:relative;height:44px;width:100%;max-width:300px;touch-action:none;cursor:pointer;user-select:none;-webkit-user-select:none}
-.qsbt-ps-track{position:absolute;left:0;right:0;top:16px;height:12px;border-radius:999px;background:#98a6b8;overflow:hidden;box-shadow:inset 0 1px 2px rgba(23,37,60,.18),inset 0 -1px 1px rgba(255,255,255,.22)}
+.qsbt-ps-track{position:absolute;left:0;right:0;top:16px;height:12px;border-radius:999px;background:#98a6b8;overflow:hidden;box-shadow:inset 0 1px 2px rgba(23,37,60,.18),inset 0 -1px 1px rgba(255,255,255,.22);transition:box-shadow .4s}
+/* 高/紧急档：紧贴轨道向外柔和弥散的多层暖金/赤红外发光（无外扩边框，无黑缝） */
+.qsbt-ps[data-level="high"] .qsbt-ps-track{box-shadow:inset 0 1px 2px rgba(23,37,60,.18),inset 0 -1px 1px rgba(255,255,255,.22),0 0 5px rgba(245,158,11,.6),0 0 14px rgba(253,224,71,.42),0 0 26px 3px rgba(245,158,11,.22)}
+.qsbt-ps[data-level="urgent"] .qsbt-ps-track{box-shadow:inset 0 1px 2px rgba(23,37,60,.18),inset 0 -1px 1px rgba(255,255,255,.22),0 0 5px rgba(255,42,85,.5),0 0 14px rgba(255,42,85,.28)}
 .qsbt-ps-canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
-.qsbt-ps-glow{position:absolute;left:-7px;right:-7px;top:9px;height:26px;border-radius:999px;pointer-events:none;opacity:0;transition:opacity .4s;box-shadow:0 0 16px 2px rgba(245,158,11,.52),0 0 5px 1px rgba(253,224,71,.5)}
-.qsbt-ps[data-level="high"] .qsbt-ps-glow{opacity:1}
-.qsbt-ps[data-level="urgent"] .qsbt-ps-glow{opacity:0;transition:none}
-.qsbt-ps-arc{position:absolute;left:-13px;right:-13px;top:3px;height:38px;overflow:visible;pointer-events:none;opacity:0}
-.qsbt-ps-arc .s1{animation:qsbtArcFlick 1.15s linear infinite}
-.qsbt-ps-arc .s2{animation:qsbtArcFlick2 .9s linear infinite}
+.qsbt-ps-arc-canvas{position:absolute;left:-10px;right:-10px;top:0;height:42px;pointer-events:none}
 .qsbt-ps-thumb{position:absolute;top:9px;left:0;width:26px;height:26px;margin-left:-13px;border-radius:50%;background:#fff;box-shadow:0 1px 5px rgba(15,30,60,.3),0 4px 10px rgba(15,30,60,.14),0 0 0 .5px rgba(20,35,60,.06);transform:translateX(0);will-change:transform;pointer-events:none}
 .qsbt-ps-thumb:focus-visible{box-shadow:0 0 0 3px rgba(58,111,224,.4),0 1px 5px rgba(15,30,60,.3)}
 .qsbt-ps[data-level="urgent"] .qsbt-ps-thumb{box-shadow:0 1px 5px rgba(190,24,50,.45),0 4px 12px rgba(255,42,85,.28),0 0 0 .5px rgba(255,42,85,.3)}
-@keyframes qsbtArcFlick{0%{stroke-opacity:.9}9%{stroke-opacity:.3}14%{stroke-opacity:1}23%{stroke-opacity:.45}31%{stroke-opacity:.95}44%{stroke-opacity:.6}57%{stroke-opacity:1}66%{stroke-opacity:.35}78%{stroke-opacity:.9}89%{stroke-opacity:.55}100%{stroke-opacity:.9}}
-@keyframes qsbtArcFlick2{0%{stroke-opacity:.5}18%{stroke-opacity:.95}27%{stroke-opacity:.35}41%{stroke-opacity:.85}55%{stroke-opacity:.5}70%{stroke-opacity:1}83%{stroke-opacity:.4}100%{stroke-opacity:.5}}
-@media (prefers-reduced-motion:reduce){.qsbt-ps-arc .s1,.qsbt-ps-arc .s2{animation:none}}
 .qsbt-suggestion{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:8px;color:#98a3b4;font-size:11.5px}
 .qsbt-suggestion>svg{width:13px;height:13px;flex:none;color:#6688c7}
 .qsbt-suggestion button{border:1px solid #dce4f1;border-radius:6px;background:#f9fbff;color:#4b648f;padding:3px 7px;font-size:11px;cursor:pointer}
@@ -5059,6 +5054,10 @@
   const PRIORITY_REDUCED_MS = 120;      // prefers-reduced-motion 下的过渡时长
   const PRIORITY_DRAG_THRESHOLD = 4;    // 位移超过该 px 才由「点击意图」切换为实时拖拽
   const PRIORITY_ARC_DELAY = 0.55;      // 电弧随填充推进点亮：p 越过该比例后渐显
+  const PRIORITY_ARC_H = 42;            // 电弧画布高度（覆盖 root 上下辉光余量）
+  const PRIORITY_ARC_MARGIN = 10;       // 电弧画布左右超出轨道的辉光余量
+  const PRIORITY_ARC_MIN_MS = 60;       // 电弧折线刷新间隔下限
+  const PRIORITY_ARC_MAX_MS = 110;      // 电弧折线刷新间隔上限
 
   function clamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 
@@ -5110,8 +5109,6 @@
     return sampleY(Math.max(0, Math.min(1, t)));
   }
 
-  let sliderUidSeq = 0;
-
   /* 创建四档优先级进度条。mount 为挂载容器；value 为初始档位（组件自身默认
      low，业务侧显式传入当前值实现无动画落位）；onChange(level, value) 在逻辑
      档位提交时同步回调；返回 { el, getValue, setValue, refresh, destroy }。 */
@@ -5119,7 +5116,6 @@
     const opts = options || {};
     const mount = opts.mount;
     if (!mount || typeof mount.appendChild !== 'function') return null;
-    const uid = ++sliderUidSeq;
     const onChange = typeof opts.onChange === 'function' ? opts.onChange : null;
     const levelValue = lv => (opts.valueByLevel && opts.valueByLevel[lv]) || PRIORITY_VALUE_BY_LEVEL[lv];
 
@@ -5127,30 +5123,17 @@
     const root = document.createElement('div');
     root.className = 'qsbt-ps';
     root.setAttribute('data-level', startLevel);
+    /* 电弧画布在 DOM 中位于滑块之下：白色滑块层级永远高于电弧，不被红线糊住 */
     root.innerHTML = `
       <div class="qsbt-ps-track"><canvas class="qsbt-ps-canvas"></canvas></div>
-      <div class="qsbt-ps-glow"></div>
-      <svg class="qsbt-ps-arc" aria-hidden="true">
-        <defs>
-          <filter id="qsbt-ps-arc-f-${uid}" x="-20%" y="-150%" width="140%" height="400%">
-            <feTurbulence type="turbulence" baseFrequency="0.012 0.45" numOctaves="2" seed="7" result="n"/>
-            <feDisplacementMap in="SourceGraphic" in2="n" scale="10" xChannelSelector="R" yChannelSelector="G"/>
-          </filter>
-        </defs>
-        <g filter="url(#qsbt-ps-arc-f-${uid})">
-          <rect class="s1" x="13" y="13" width="240" height="12" rx="6" fill="none" stroke="#ff2a55" stroke-width="2.6" stroke-opacity="0.45"/>
-          <rect class="s2" x="13" y="13" width="240" height="12" rx="6" fill="none" stroke="#ff5c7d" stroke-width="1.2" stroke-opacity="0.9"/>
-        </g>
-      </svg>
+      <canvas class="qsbt-ps-arc-canvas"></canvas>
       <div class="qsbt-ps-thumb" role="slider" tabindex="0" aria-label="优先级" aria-valuemin="0" aria-valuemax="3" aria-valuenow="${PRIORITY_LEVELS.indexOf(startLevel)}" aria-valuetext="${PRIORITY_LABELS[startLevel]}"></div>`;
     mount.appendChild(root);
 
     const track = root.querySelector('.qsbt-ps-track');
     const canvas = root.querySelector('.qsbt-ps-canvas');
     const thumb = root.querySelector('.qsbt-ps-thumb');
-    const arc = root.querySelector('.qsbt-ps-arc');
-    const arcRects = arc ? Array.prototype.slice.call(arc.querySelectorAll('.s1,.s2')) : [];
-    const turbulence = arc ? arc.querySelector('feTurbulence') : null;
+    const arcCanvas = root.querySelector('.qsbt-ps-arc-canvas');
 
     const thumbR = PRIORITY_THUMB / 2;
     let destroyed = false;
@@ -5165,7 +5148,11 @@
     let arcAlpha = 0;          // 电弧亮度（独立 lerp，防进出紧急档跳变闪断）
     let clockMs = 0;
     let lastRaw = null;
-    let lastSeedMs = -1e9;
+    let arcCtx = null;
+    let lastArcMs = -1e9;
+    let nextArcMs = 80;
+    let arcCanvasDirty = false;
+    let arcStaticDrawn = false;
     let running = false;
     let frameId = 0;
     let paused = false;
@@ -5205,7 +5192,17 @@
       }
       ctx = canvas && typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
       if (ctx && typeof ctx.setTransform === 'function') ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      arcRects.forEach(r => { try { r.setAttribute('width', String(W)); } catch (e) { } });
+      if (arcCanvas) {
+        arcCanvas.width = Math.max(1, Math.round((W + PRIORITY_ARC_MARGIN * 2) * dpr));
+        arcCanvas.height = Math.max(1, Math.round(PRIORITY_ARC_H * dpr));
+      }
+      arcCtx = arcCanvas && typeof arcCanvas.getContext === 'function' ? arcCanvas.getContext('2d') : null;
+      if (arcCtx && typeof arcCtx.setTransform === 'function') arcCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      arcCanvasDirty = false;
+      if (arcCtx && arcAlpha > 0.02) {   // 紧急档下重测尺寸后立即重绘，防止电弧丢失
+        drawArcs(reduced() ? 0.75 : arcAlpha * 0.9);
+        arcCanvasDirty = true;
+      }
       applyVisual();
     }
 
@@ -5279,6 +5276,74 @@
       }
     }
 
+    /* ── Canvas 随机折线电弧（中点位移法思路）──
+       沿胶囊外缘局部随机游走：每帧在上/下缘取一段随机区间，按 2~4 段尖锐锯齿
+       折线展开（正弦包络控制位移幅度，中段大端点小），偶尔向外甩出短分叉、偶尔
+       对侧缘再补一条短弧；外层霓虹红辉光（shadowBlur）+ 内层 1px 粉白电芯。 */
+    function genArc() {
+      const top = Math.random() < 0.6;
+      const baseY = top ? 14.6 : 29.4;                     // 轨道上/下缘外 1~2px
+      const lo = PRIORITY_ARC_MARGIN + 8, hi = PRIORITY_ARC_MARGIN + W - 8;   // 避开圆角端
+      const spanMin = (hi - lo) * 0.28, spanMax = (hi - lo) * 0.6;
+      let sx = lo + Math.random() * Math.max(1, hi - lo - spanMin);
+      let ex = sx + spanMin + Math.random() * Math.max(1, spanMax - spanMin);
+      if (ex > hi) { ex = hi; sx = Math.max(lo, ex - spanMax); }
+      const n = 2 + Math.floor(Math.random() * 3);         // 2~4 段
+      const maxD = 2.6 + Math.random() * 2.8;              // 尖锐位移幅度
+      const pts = [[sx, baseY]];
+      for (let i = 1; i < n; i++) {
+        const t = i / n;
+        const dir = (i % 2 === 1 ? -1 : 1) * (top ? 1 : -1);   // 交替锯齿
+        pts.push([
+          sx + (ex - sx) * t + (Math.random() * 4 - 2) * 0.6,
+          baseY + dir * maxD * Math.sin(Math.PI * t) * (0.45 + 0.55 * Math.random())
+        ]);
+      }
+      pts.push([ex, baseY]);
+      let fork = null;
+      if (Math.random() < 0.35 && n >= 2) {                // 偶尔短分叉
+        const bi = 1 + Math.floor(Math.random() * (pts.length - 2));
+        const bx = pts[bi][0], by = pts[bi][1];
+        const out = top ? -1 : 1;
+        const f1 = [bx + Math.random() * 8 - 4, by + out * (2.5 + Math.random() * 2.5)];
+        const f2 = [f1[0] + Math.random() * 8 - 4, f1[1] + out * (1.5 + Math.random() * 2)];
+        fork = [[bx, by], f1, f2];
+      }
+      return { pts, fork };
+    }
+
+    function drawArcs(intensity) {
+      if (!arcCtx || destroyed || intensity <= 0.02) return;
+      arcCtx.clearRect(0, 0, W + PRIORITY_ARC_MARGIN * 2, PRIORITY_ARC_H);
+      const paths = [];
+      const a = genArc();
+      paths.push(a.pts);
+      if (a.fork) paths.push(a.fork);
+      if (Math.random() < 0.4) {                          // 偶尔对侧缘再补一条短弧
+        const b = genArc();
+        paths.push(b.pts);
+        if (b.fork) paths.push(b.fork);
+      }
+      const stroke = pts => {
+        arcCtx.beginPath();
+        pts.forEach((pt, i) => (i ? arcCtx.lineTo(pt[0], pt[1]) : arcCtx.moveTo(pt[0], pt[1])));
+        arcCtx.stroke();
+      };
+      arcCtx.lineJoin = 'miter';
+      arcCtx.lineCap = 'round';
+      /* 外层霓虹红辉光 */
+      arcCtx.shadowColor = 'rgba(255,42,85,0.9)';
+      arcCtx.shadowBlur = 14;
+      arcCtx.strokeStyle = `rgba(255,42,85,${(0.95 * Math.min(1, intensity)).toFixed(3)})`;
+      arcCtx.lineWidth = 2.4;
+      paths.forEach(stroke);
+      /* 内层 1px 粉白高亮电芯 */
+      arcCtx.shadowBlur = 0;
+      arcCtx.strokeStyle = `rgba(255,241,242,${(0.95 * Math.min(1, intensity)).toFixed(3)})`;
+      arcCtx.lineWidth = 1.3;
+      paths.forEach(stroke);
+    }
+
     function tick(rawNow) {
       let dt = 0.0167;
       if (typeof rawNow === 'number' && rawNow > 0 && lastRaw != null) {
@@ -5319,10 +5384,29 @@
         arcAlpha += (arcTarget - arcAlpha) * Math.min(1, dt * 6);
         if (arcAlpha < 0.005) arcAlpha = 0;
         if (arcAlpha > 0.995) arcAlpha = 1;
-        if (arc) arc.style.opacity = arcAlpha.toFixed(3);
-        if (arcAlpha > 0.05 && !reduce && clockMs - lastSeedMs > 100) {
-          lastSeedMs = clockMs;
-          if (turbulence) { try { turbulence.setAttribute('seed', String((Math.random() * 1000) | 0)); } catch (e) { } }
+        if (reduce) {
+          /* reduced-motion：静态电弧不游走不闪烁 */
+          if (arcTarget > 0.02 && !arcStaticDrawn) {
+            drawArcs(0.75);
+            arcStaticDrawn = true;
+            arcCanvasDirty = true;
+          } else if (arcTarget <= 0.02 && arcStaticDrawn) {
+            arcCtx.clearRect(0, 0, W + PRIORITY_ARC_MARGIN * 2, PRIORITY_ARC_H);
+            arcStaticDrawn = false;
+            arcCanvasDirty = false;
+          }
+        } else if (arcAlpha > 0.02) {
+          /* 60~110ms 随机刷新：折线形状跳变 + 亮度抖动，偶发近熄帧 */
+          if (clockMs - lastArcMs >= nextArcMs) {
+            lastArcMs = clockMs;
+            nextArcMs = PRIORITY_ARC_MIN_MS + Math.random() * (PRIORITY_ARC_MAX_MS - PRIORITY_ARC_MIN_MS);
+            drawArcs(arcAlpha * (0.65 + 0.35 * Math.random()) * (Math.random() < 0.12 ? 0.3 : 1));
+            arcCanvasDirty = true;
+          }
+        } else if (arcCanvasDirty && arcTarget <= 0) {
+          arcCtx.clearRect(0, 0, W + PRIORITY_ARC_MARGIN * 2, PRIORITY_ARC_H);
+          arcCanvasDirty = false;
+          lastArcMs = -1e9;
         }
       } else {
         arcAlpha = arcTarget;
