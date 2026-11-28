@@ -3570,11 +3570,12 @@ function createWizardNodeFactory() {
         const m = html.match(new RegExp(`id="${id}"[^>]*value="([^"]*)"`));
         if (m) body.appendChild(inputById(id, m[1]));
       });
-      const cbRe = /<input type="checkbox" name="(qsbtWorkItem|qsbtStoreItem)" value="([^"]*)"?( checked)?>/g;
+      const cbRe = /<input type="checkbox" name="(qsbtWorkItem|qsbtStoreItem)" value="([^"]*)"\s*(checked)?>/g;
       let cm;
       while ((cm = cbRe.exec(html)) !== null) {
         const cb = mk('input');
         cb.setAttribute('name', cm[1]);
+        cb.name = cm[1];            // 真实 DOM 的 name 属性会映射到 name property，onChange 依赖它
         cb.setAttribute('value', cm[2]);
         cb.value = cm[2];           // readForm 读取 .value 属性
         cb.checked = Boolean(cm[3]);
@@ -3870,6 +3871,271 @@ test('一键提工单向导：行内按钮采集上下文、默认负责人、�
   assert.equal(row.querySelector('.qsb-ticket-btn'), null, 'teardown 应移除工单按钮');
   assert.equal(row.querySelector('.qsb-ticket-done-link'), null, 'teardown 应移除已建链接');
   assert.equal(body.querySelector('#qsb-ticket-root'), null, 'teardown 应移除向导宿主');
+});
+
+test('一键提工单向导：Work 单选互斥并按所选 Work 联动连接器与报错信息，机器人默认可停全天', async () => {
+  const gmStore = {
+    qsb_ops_session_v1: { token: 'ops-tok-2', userId: '2094965593290600449', account: '青藤', name: '青藤', syncedAt: Date.now() }
+  };
+  const gmRequests = [];
+  const { makeNode, setRoot } = createWizardNodeFactory();
+  const timers = [];
+  const drain = async (limit = 400) => {
+    for (let i = 0; i < limit && timers.length; i++) {
+      timers.shift()();
+      await new Promise(r => setImmediate(r));
+    }
+    for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
+  };
+  const today = localYmd();
+
+  const body = makeNode('body');
+  setRoot(body);
+  const head = makeNode('head');
+  const accountEl = makeNode('span');
+  accountEl.className = 'account-name___cklle';
+  accountEl.textContent = '运维_青藤';
+  body.appendChild(accountEl);
+
+  const table = makeNode('div'); table.className = 'ant-table';
+  const thead = makeNode('div'); thead.className = 'ant-table-thead';
+  ['计划名称', '店铺', '取数执行', '最近运行开始时间', '操作'].forEach(h => {
+    const th = makeNode('th'); th.textContent = h; thead.appendChild(th);
+  });
+  const tbody = makeNode('div'); tbody.className = 'ant-table-tbody';
+  const row = makeNode('tr'); row.className = 'ant-table-row';
+  row.setAttribute('data-row-key', '9805e731c6ffc46d4fdd58f3cc44cc5b');
+  ['033抖音千川推广任务-默认', 'DP-狂想登山专卖店-鞋类', '运行失败', `${today} 09:41:00`, ''].forEach((txt, idx) => {
+    const td = makeNode('td');
+    if (idx === 4) {
+      const a = makeNode('a'); a.textContent = '运行详情';
+      td.appendChild(a);
+      td.textContent = '运行详情';
+    } else {
+      td.textContent = txt;
+    }
+    row.appendChild(td);
+  });
+  tbody.appendChild(row);
+  table.appendChild(thead);
+  table.appendChild(tbody);
+  body.appendChild(table);
+
+  const doc = {
+    readyState: 'complete',
+    title: '广州凯乐石运动科技有限公司',
+    cookie: 'SHIZAI_DIGITAL_EMPLOYEE_PORTAL_USER_TOKEN=portal-tok',
+    body,
+    head,
+    documentElement: (() => { const html = makeNode('html'); html.appendChild = c => { body.appendChild(c); return c; }; return html; })(),
+    getElementById: id => body.querySelector('#' + id) || head.querySelector('#' + id),
+    createElement: tag => makeNode(tag),
+    querySelector: sel => (sel === '.ant-table' ? table : body.querySelector(sel)),
+    querySelectorAll: sel => body.querySelectorAll(sel),
+    addEventListener() { },
+    removeEventListener() { }
+  };
+
+  const loc = { hostname: 'dep.ai-indeed.com', pathname: '/mallQuan/taskExecuteManagementV2', search: '?tenantId=1812751274640736258' };
+  const pageWinObj = {
+    XMLHttpRequest: class { open() { } setRequestHeader() { } send() { } addEventListener() { } },
+    fetch: async (url, opts) => {
+      let json = { code: '10000', bizData: {} };
+      let reqBody = {};
+      try { reqBody = JSON.parse((opts && opts.body) || '{}'); } catch (_) { }
+      if (String(url).includes('/job/record/detail/new')) {
+        json = {
+          code: '10000',
+          bizData: {
+            records: [
+              { exeOrderUuid: 'exe-1', workUuid: 'work-1', planName: '033抖音千川推广任务-默认', storeName: 'DP-狂想登山专卖店-鞋类', startTime: `${today} 09:41:00` },
+              { exeOrderUuid: 'exe-2', workUuid: 'work-2', planName: '033抖音千川推广任务-默认', storeName: 'DP-另一家专卖店', startTime: `${today} 08:30:00` },
+              { exeOrderUuid: 'exe-3', workUuid: 'work-3', planName: '033抖音千川推广任务-默认', storeName: 'DP-另一家专卖店', startTime: `${today} 10:00:00` }
+            ]
+          }
+        };
+      } else if (String(url).includes('/work/result/new')) {
+        const byWork = {
+          'work-1': { appName: '巨量千川-直播明细', blockName: '登录流程块', shopName: 'DP-狂想登山专卖店-鞋类', errCode: '3101', errMessage: '页面元素可能改版，正在排查中', description: '3101#超时详情', dbStatus: '3', workUuid: 'work-1', executeOrderUuid: 'exe-1', startTime: `${today} 09:42:00` },
+          'work-2': { appName: '抖音 ROICube-商品分析', blockName: '查询流程块', shopName: 'DP-另一家专卖店', errCode: '3301', errMessage: '页面加载失败', description: '3301#页面加载失败详情', dbStatus: '3', workUuid: 'work-2', executeOrderUuid: 'exe-2', startTime: `${today} 08:30:00` },
+          'work-3': { appName: '抖音 ROICube-商品分析', blockName: '查询流程块', shopName: 'DP-另一家专卖店', errCode: '3301', errMessage: '数据源接口超时', description: '3301#数据源接口超时', dbStatus: '3', workUuid: 'work-3', executeOrderUuid: 'exe-3', startTime: `${today} 10:00:00` }
+        };
+        json = { code: '10000', bizData: { output: { result: [byWork[reqBody.workUuid]].filter(Boolean) } } };
+      }
+      return { ok: true, json: async () => json, clone: () => ({ json: async () => json }) };
+    },
+    history: { pushState(_s, _t, u) { if (u) loc.pathname = u; }, replaceState(_s, _t, u) { if (u) loc.pathname = u; } },
+    addEventListener() { }
+  };
+
+  const sandbox = {
+    console: { log() { }, warn() { }, error() { }, info() { } },
+    location: loc,
+    document: doc,
+    unsafeWindow: pageWinObj,
+    XMLHttpRequest: pageWinObj.XMLHttpRequest,
+    fetch: pageWinObj.fetch,
+    history: pageWinObj.history,
+    navigator: { clipboard: { writeText: async () => { } } },
+    sessionStorage: { getItem: () => null, setItem() { }, removeItem() { } },
+    localStorage: { getItem: () => null, setItem() { }, removeItem() { } },
+    GM_getValue: (k, fb) => (k in gmStore ? gmStore[k] : fb),
+    GM_setValue: (k, v) => { gmStore[k] = v; },
+    GM_deleteValue: k => { delete gmStore[k]; },
+    GM_openInTab: () => { },
+    GM_xmlhttpRequest: opts => {
+      const payload = JSON.parse(opts.data || '{}');
+      gmRequests.push({ url: opts.url, payload });
+      let res = { success: true, bizData: {} };
+      if (opts.url.includes('/work-order/meta')) {
+        res = {
+          success: true,
+          bizData: {
+            issueTypes: [{ value: 'DATA_EXECUTION_EXCEPTION', label: '取数执行异常' }, { value: 'ENVIRONMENT_EXCEPTION', label: '环境异常' }],
+            priorities: [{ value: 'MEDIUM', label: '中' }]
+          }
+        };
+      } else if (opts.url.includes('/create/assignees')) {
+        res = {
+          success: true,
+          bizData: [
+            { type: 'DEPT', deptId: '3', label: '工单运维' },
+            { type: 'USER', userId: '2094977308468211714', deptId: '3', label: 'L2工单组（国内）' }
+          ]
+        };
+      } else if (opts.url.includes('/create/tenants')) {
+        res = { success: true, bizData: [{ tenantId: '1812751274640736258', label: '广州凯乐石运动科技有限公司' }] };
+      } else if (opts.url.includes('/create/connectors')) {
+        res = {
+          success: true,
+          bizData: [
+            { connectorId: '1846545247451852801', label: '巨量千川-直播明细' },
+            { connectorId: '1846545247451852802', label: '抖音 ROICube-商品分析' }
+          ]
+        };
+      } else if (opts.url.includes('/create/stores')) {
+        res = {
+          success: true,
+          bizData: [
+            { storeId: '2122530557786095628', storeName: 'DP-狂想登山专卖店-鞋类' },
+            { storeId: '2122530557786095629', storeName: 'DP-另一家专卖店' }
+          ]
+        };
+      } else if (opts.url.includes('/create/works')) {
+        res = {
+          success: true,
+          bizData: [
+            { workUuid: 'work-1', executeOrderUuid: 'exe-1' },
+            { workUuid: 'work-2', executeOrderUuid: 'exe-2' },
+            { workUuid: 'work-3', executeOrderUuid: 'exe-3' }
+          ]
+        };
+      } else if (opts.url.includes('/work-order/create')) {
+        res = { success: true, bizData: { id: '2126999000000000002', orderNo: 'WO202611280900000000002' } };
+      }
+      opts.onload({ status: 200, responseText: JSON.stringify(res) });
+    },
+    MutationObserver: class { observe() { } disconnect() { } },
+    Headers: class { get() { return null; } },
+    FormData: class { constructor() { this.items = []; } append(k, v) { this.items.push([k, v]); } },
+    AbortController: class { constructor() { this.signal = { aborted: false }; } abort() { } },
+    NodeFilter: { SHOW_TEXT: 4 },
+    URLSearchParams,
+    URL,
+    TextEncoder,
+    Blob: class { },
+    setTimeout: (fn, ms = 0) => { timers.push(fn); return timers.length; },
+    clearTimeout() { },
+    setInterval() { return 1; },
+    clearInterval() { },
+    addEventListener() { },
+    removeEventListener() { },
+    alert() { }
+  };
+  sandbox.window = { open: () => { }, addEventListener() { }, removeEventListener() { } };
+
+  vm.runInContext(SRC, vm.createContext(sandbox));
+  await drain();
+
+  const checkedWorks = sh => sh.querySelectorAll('input[name="qsbtWorkItem"]:checked').map(el => el.getAttribute('value'));
+  const workCheckbox = (sh, v) => sh.querySelectorAll('input[name="qsbtWorkItem"]').find(el => el.getAttribute('value') === v);
+
+  row.querySelector('.qsb-ticket-btn').click();
+  await drain();
+  const hostEl = body.querySelector('#qsb-ticket-root');
+  assert.ok(hostEl && hostEl.shadowRoot, '应打开向导并进入编辑步');
+  const shadowEl = hostEl.shadowRoot;
+
+  // 1. 机器人默认可停，可停时段默认全天 00:00–23:59
+  assert.equal(shadowEl.querySelector('#qsbtRobotCanStop').value, '1', '机器人是否可停默认“是”');
+  assert.equal(shadowEl.querySelector('#qsbtRobotStopStartHour').value, '00', '开始时默认 00');
+  assert.equal(shadowEl.querySelector('#qsbtRobotStopStartMinute').value, '00', '开始分默认 00');
+  assert.equal(shadowEl.querySelector('#qsbtRobotStopEndHour').value, '23', '结束时默认 23');
+  assert.equal(shadowEl.querySelector('#qsbtRobotStopEndMinute').value, '59', '结束分默认 59');
+
+  // 2. 默认仍选最新失败 Work（work-3），描述取其报错
+  assert.deepEqual(checkedWorks(shadowEl), ['work-3'], '默认勾选最新失败 Work');
+  assert.equal(shadowEl.querySelector('#qsbtDescription').value, '3301#数据源接口超时', '描述默认取最新失败 Work');
+  assert.equal(shadowEl.querySelector('#qsbtConnector').value, '抖音 ROICube-商品分析', '默认连接器为最新失败 Work 所属连接器');
+
+  // 3. 勾选更早的 work-2：单选互斥，且描述切到所选 Work 自身的报错（而非连接器最新失败记录 work-3）
+  // 哨兵：切换应原位补丁（patchSelectionDom），不得整树重建（重建会闪屏并丢哨兵）
+  shadowEl.querySelector('.qsbt-body').dataset.sentinel = 'no-rerender';
+  const wk2 = workCheckbox(shadowEl, 'work-2');
+  wk2.checked = true;
+  shadowEl.fire('change', wk2);
+  await drain();
+
+  assert.deepEqual(checkedWorks(shadowEl), ['work-2'], '勾选新 Work 后应取消原勾选（单选）');
+  assert.equal(shadowEl.querySelector('#qsbtConnector').value, '抖音 ROICube-商品分析', '同连接器时下拉保持不变');
+  assert.equal(shadowEl.querySelector('#qsbtDescription').value, '3301#页面加载失败详情', '描述应跟随所选 Work 切换');
+  assert.equal(shadowEl.querySelector('#qsbtWorksTrigger .qsbt-combo-summary').textContent, 'work-2', '触发器应显示所选 Work ID');
+  assert.equal(shadowEl.querySelector('.qsbt-body').dataset.sentinel, 'no-rerender', '切 Work 应原位补丁而非整树重绘');
+
+  // 4. 直接切换连接器下拉：Work、店铺与描述应一并联动（同样走原位补丁）
+  const connectorSelect = shadowEl.querySelector('#qsbtConnector');
+  connectorSelect.value = '巨量千川-直播明细';
+  shadowEl.fire('change', connectorSelect);
+  await drain();
+
+  assert.deepEqual(checkedWorks(shadowEl), ['work-1'], '切换连接器后应勾选其最新失败 Work');
+  assert.equal(shadowEl.querySelector('#qsbtConnector').value, '巨量千川-直播明细', '连接器下拉保持所选值');
+  assert.equal(shadowEl.querySelector('#qsbtDescription').value, '3101#超时详情', '描述切换为新连接器所选 Work 的报错');
+  assert.equal(shadowEl.querySelector('#qsbtWorksTrigger .qsbt-combo-summary').textContent, 'work-1', '触发器应随连接器联动更新');
+  assert.equal(shadowEl.querySelector('.qsbt-body').dataset.sentinel, 'no-rerender', '切连接器应原位补丁而非整树重绘');
+
+  // 5. 用户手动编辑描述后切 Work：不应被自动报错覆盖
+  const descEl = shadowEl.querySelector('#qsbtDescription');
+  descEl.value = '运维已人工核实的补充说明';
+  shadowEl.fire('input', descEl);
+  const wk2Again = workCheckbox(shadowEl, 'work-2');
+  wk2Again.checked = true;
+  shadowEl.fire('change', wk2Again);
+  await drain();
+  assert.equal(shadowEl.querySelector('#qsbtDescription').value, '运维已人工核实的补充说明', '手动编辑的描述切 Work 后不应被自动覆盖');
+  assert.deepEqual(checkedWorks(shadowEl), ['work-2'], '描述锁定不影响 Work 单选切换');
+  assert.equal(shadowEl.querySelector('.qsbt-body').dataset.sentinel, 'no-rerender', '手动描述场景同样应原位补丁');
+
+  // 6. 切回 work-1 提交：payload 使用所选 Work 及其连接器，并携带默认可停全天时段
+  const wk1Back = workCheckbox(shadowEl, 'work-1');
+  wk1Back.checked = true;
+  shadowEl.fire('change', wk1Back);
+  await drain();
+
+  // 7. 提交：payload 使用所选 Work 及其连接器，并携带默认可停全天时段
+  shadowEl.fire('click', shadowEl.querySelector('[data-a="submit-review"]'));
+  await drain();
+
+  const createReq = gmRequests.find(r => r.url.endsWith('/work-order/create'));
+  assert.ok(createReq, '应发出建单请求');
+  assert.equal(createReq.payload.connectorId, '1846545247451852801', 'payload 应使用联动后的连接器 ID');
+  assert.deepEqual(
+    createReq.payload.workItems,
+    [{ workUuid: 'work-1', executeOrderUuid: 'exe-1', storeIds: ['2122530557786095628'] }],
+    'payload 应只包含所选的一个 Work');
+  assert.equal(createReq.payload.robotCanStop, 1, '默认可停应随 payload 提交');
+  assert.equal(createReq.payload.robotStopStartTime, '00:00:00', '默认可停开始时间应为全天起点');
+  assert.equal(createReq.payload.robotStopEndTime, '23:59:00', '默认可停结束时间应为全天终点（分钟粒度，秒位由 payload 统一补 :00）');
 });
 
 test('一键提工单向导：未登录进入登录步、账号密码登录续跑、环境异常切换与可停时间校验与附件上传', async () => {
@@ -4207,4 +4473,283 @@ test('运维系统端：同步 localStorage 登录态并按工单号直达详情
     'https://dep-cloud-fe-ops.ii-ai.tech/tickets?workOrderId=2126322673905643522&from=message',
     '按 WO 工单号查询后应跳转到对应工单详情 URL'
   );
+});
+
+test('提工单：activeRunDate 按完整类名 token 识别选中日期页签，不被 Tailwind 悬停类 FE7039 子串误导', () => {
+  // 从源码提取函数体单独验证（activeRunDate 依赖 tkClean，均为纯 DOM 读取）
+  const extractFn = name => {
+    const start = SRC.indexOf(`function ${name}(`);
+    assert.ok(start >= 0, `源码中应存在 function ${name}`);
+    let i = SRC.indexOf('{', start), depth = 0, end = -1;
+    for (; i < SRC.length; i++) {
+      if (SRC[i] === '{') depth++;
+      else if (SRC[i] === '}') { depth--; if (depth === 0) { end = i + 1; break; } }
+    }
+    assert.ok(end > start, `function ${name} 括号配平失败`);
+    return SRC.slice(start, end);
+  };
+  const code = `${extractFn('tkClean')}\n${extractFn('activeRunDate')}`;
+
+  const makeSpan = (text, cls, parentCls = '') => ({
+    textContent: text,
+    className: cls,
+    parentElement: cls === undefined ? null : { className: parentCls }
+  });
+  const HOVER = 'group-hover/date:text-[#FE7039]';
+  const TAB_PARENT = 'group/date relative h-[28px] p-2 cursor-pointer shrink-0 flex items-center';
+  const makeTabs = dates => dates.map(d => {
+    const selected = d.selected;
+    return makeSpan(d.date, selected ? `${HOVER} text-[#FE7039]` : HOVER, TAB_PARENT);
+  });
+
+  const runWith = spans => {
+    const sandbox = {
+      document: { querySelectorAll: sel => (sel === 'span' ? spans : []) }
+    };
+    vm.runInContext(code, vm.createContext(sandbox));
+    return sandbox.activeRunDate ? sandbox.activeRunDate() : vm.runInContext('activeRunDate()', vm.createContext(sandbox));
+  };
+
+  // 场景1：页签声明提升后选中的是最后一个（真实页面 2026-11-28），旧行为会误返回第一个
+  const tabs = ['2026-11-14', '2026-11-15', '2026-11-28'].map((date, idx, arr) => ({
+    date, selected: idx === arr.length - 1
+  }));
+  assert.equal(runWith(makeTabs(tabs)), '2026-11-28', '应识别真正选中的最后一个日期页签，而非第一个');
+
+  // 场景2：选中页签位于中间
+  const tabsMid = ['2026-11-14', '2026-11-20', '2026-11-28'].map((date, idx) => ({ date, selected: idx === 1 }));
+  assert.equal(runWith(makeTabs(tabsMid)), '2026-11-20', '应识别中间位置的选中页签');
+
+  // 场景3：无选中态（FE7039 仅出现在悬停类里）应返回空串，走行开始时间兜底
+  const tabsNone = ['2026-11-14', '2026-11-28'].map(date => ({ date, selected: false }));
+  assert.equal(runWith(makeTabs(tabsNone)), '', '无激活页签时应返回空串交给 startTime 兜底');
+
+  // 场景4：传统 antd 父级 active 类仍可识别
+  const antTabs = [
+    makeSpan('2026-11-14', '', 'ant-tabs-tab'),
+    makeSpan('2026-11-28', '', 'ant-tabs-tab ant-tabs-tab-active')
+  ];
+  assert.equal(runWith(antTabs), '2026-11-28', '父级 ant-tabs-tab-active 子串匹配应保持兼容');
+});
+
+test('一键提工单：采集经 work/list 展开执行订单内 RPA 失败 work，成功 work 不放大请求', async () => {
+  const gmStore = {
+    qsb_ops_session_v1: { token: 'ops-tok-3', userId: '2094965593290600449', account: '青藤', name: '青藤', syncedAt: Date.now() }
+  };
+  const gmRequests = [];
+  const portalRequests = [];
+  const { makeNode, setRoot } = createWizardNodeFactory();
+  const timers = [];
+  const drain = async (limit = 400) => {
+    for (let i = 0; i < limit && timers.length; i++) {
+      timers.shift()();
+      await new Promise(r => setImmediate(r));
+    }
+    for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
+  };
+  const today = localYmd();
+
+  const body = makeNode('body');
+  setRoot(body);
+  const table = makeNode('div'); table.className = 'ant-table';
+  const thead = makeNode('div'); thead.className = 'ant-table-thead';
+  ['计划名称', '店铺', '取数执行', '最近运行开始时间', '操作'].forEach(h => {
+    const th = makeNode('th'); th.textContent = h; thead.appendChild(th);
+  });
+  const tbody = makeNode('div'); tbody.className = 'ant-table-tbody';
+  const row = makeNode('tr'); row.className = 'ant-table-row';
+  row.setAttribute('data-row-key', 'aab766b3928a6912e2a53cf215c41656');
+  ['042抖音旗舰计划', 'DP-官方旗舰店', '运行失败1', `${today} 09:41:00`, ''].forEach((txt, idx) => {
+    const td = makeNode('td');
+    if (idx === 4) {
+      const a = makeNode('a'); a.textContent = '运行详情';
+      td.appendChild(a);
+      td.textContent = '运行详情';
+    } else {
+      td.textContent = txt;
+    }
+    row.appendChild(td);
+  });
+  tbody.appendChild(row);
+  table.appendChild(thead);
+  table.appendChild(tbody);
+  body.appendChild(table);
+
+  const doc = {
+    readyState: 'complete',
+    title: '广州凯乐石运动科技有限公司',
+    cookie: 'SHIZAI_DIGITAL_EMPLOYEE_PORTAL_USER_TOKEN=portal-tok',
+    body,
+    head: makeNode('head'),
+    documentElement: (() => { const html = makeNode('html'); html.appendChild = c => { body.appendChild(c); return c; }; return html; })(),
+    getElementById: id => body.querySelector('#' + id),
+    createElement: tag => makeNode(tag),
+    querySelector: sel => (sel === '.ant-table' ? table : body.querySelector(sel)),
+    querySelectorAll: sel => body.querySelectorAll(sel),
+    addEventListener() { },
+    removeEventListener() { }
+  };
+
+  const pageWinObj = {
+    XMLHttpRequest: class { open() { } setRequestHeader() { } send() { } addEventListener() { } },
+    fetch: async (url, init) => {
+      let json = { code: '10000', bizData: {} };
+      const u = String(url);
+      const reqBody = (() => { try { return JSON.parse(init && init.body || '{}'); } catch (_) { return {}; } })();
+      portalRequests.push({ url: u, body: reqBody });
+      if (u.includes('/job/record/detail/new')) {
+        if (reqBody.dateTime === today) {
+          json = {
+            code: '10000',
+            bizData: {
+              records: [{
+                exeOrderUuid: 'exe-9', workUuid: 'work-main', planName: '042抖音旗舰计划',
+                storeName: 'DP-官方旗舰店', startTime: `${today} 09:41:00`, endTime: `${today} 09:51:00`
+              }]
+            }
+          };
+        } else {
+          json = { code: '10000', bizData: { records: [] } };
+        }
+      } else if (u.includes('/job/record/work/list')) {
+        json = {
+          code: '10000',
+          bizData: [
+            { workUuid: 'work-main', rpaStatus: 5, shopName: 'DP-官方旗舰店' },
+            { workUuid: 'work-fail', rpaStatus: 3, shopName: 'DP-旗舰店B店' }
+          ]
+        };
+      } else if (u.includes('/work/result/new')) {
+        const results = reqBody.workUuid === 'work-fail'
+          ? [{
+              appName: '抖店商家后台-体验分', blockName: '取数流程块', shopName: 'DP-旗舰店B店',
+              errCode: '2001', errMessage: '平台数据暂未更新-请您稍后重试', description: '2001#平台数据暂未更新#详情',
+              dbStatus: '3', workUuid: 'work-fail', executeOrderUuid: 'exe-9', startTime: `${today} 09:45:00`
+            }]
+          : [{
+              appName: '抖店商家后台-体验分', blockName: '登录流程块', shopName: 'DP-官方旗舰店',
+              errCode: '0000', errMessage: '成功', description: '', dbStatus: '2',
+              workUuid: 'work-main', executeOrderUuid: 'exe-9', startTime: `${today} 09:42:00`
+            }];
+        json = { code: '10000', bizData: { output: { result: results } } };
+      }
+      return { ok: true, json: async () => json, clone: () => ({ json: async () => json }) };
+    },
+    history: { pushState(_s, _t, u) { if (u) loc.pathname = u; }, replaceState(_s, _t, u) { if (u) loc.pathname = u; } },
+    addEventListener() { }
+  };
+  const loc = { hostname: 'dep.ai-indeed.com', pathname: '/mallQuan/taskExecuteManagementV2', search: '?tenantId=1812751274640736258' };
+
+  const sandbox = {
+    console: { log() { }, warn() { }, error() { }, info() { } },
+    location: loc,
+    document: doc,
+    unsafeWindow: pageWinObj,
+    XMLHttpRequest: pageWinObj.XMLHttpRequest,
+    fetch: pageWinObj.fetch,
+    history: pageWinObj.history,
+    navigator: { clipboard: { writeText: async () => { } } },
+    sessionStorage: { getItem: () => null, setItem() { }, removeItem() { } },
+    localStorage: { getItem: () => null, setItem() { }, removeItem() { } },
+    GM_getValue: (k, fb) => (k in gmStore ? gmStore[k] : fb),
+    GM_setValue: (k, v) => { gmStore[k] = v; },
+    GM_deleteValue: k => { delete gmStore[k]; },
+    GM_openInTab: () => { },
+    GM_xmlhttpRequest: opts => {
+      const payload = JSON.parse(opts.data || '{}');
+      gmRequests.push({ url: opts.url, payload });
+      let res = { success: true, bizData: {} };
+      if (opts.url.includes('/work-order/meta')) {
+        res = { success: true, bizData: { issueTypes: [{ value: 'DATA_EXECUTION_EXCEPTION', label: '取数执行异常' }], priorities: [{ value: 'MEDIUM', label: '中' }] } };
+      } else if (opts.url.includes('/create/assignees')) {
+        res = { success: true, bizData: [{ type: 'USER', userId: '2094977308468211714', deptId: '3', label: 'L2工单组（国内）' }] };
+      } else if (opts.url.includes('/create/tenants')) {
+        res = { success: true, bizData: [{ tenantId: '1812751274640736258', label: '广州凯乐石运动科技有限公司' }] };
+      } else if (opts.url.includes('/create/connectors')) {
+        res = { success: true, bizData: [{ connectorId: 'conn-1', label: '抖店商家后台-体验分' }] };
+      } else if (opts.url.includes('/create/stores')) {
+        res = { success: true, bizData: [{ storeId: 'store-B', storeName: 'DP-旗舰店B店' }] };
+      } else if (opts.url.includes('/create/works')) {
+        res = { success: true, bizData: [] };
+      } else if (opts.url.includes('/work-order/create')) {
+        res = { success: true, bizData: { id: '2126999000000000002', orderNo: 'WO202611281000000000002' } };
+      }
+      opts.onload({ status: 200, responseText: JSON.stringify(res) });
+    },
+    MutationObserver: class { observe() { } disconnect() { } },
+    Headers: class { get() { return null; } },
+    FormData: class { constructor() { this.items = []; } append(k, v) { this.items.push([k, v]); } },
+    AbortController: class { constructor() { this.signal = { aborted: false }; } abort() { } },
+    NodeFilter: { SHOW_TEXT: 4 },
+    URLSearchParams,
+    URL,
+    TextEncoder,
+    Blob: class { },
+    setTimeout: (fn, ms = 0) => { timers.push(fn); return timers.length; },
+    clearTimeout() { },
+    setInterval() { return 1; },
+    clearInterval() { },
+    addEventListener() { },
+    removeEventListener() { },
+    alert() { }
+  };
+  sandbox.window = { open: () => { }, addEventListener() { }, removeEventListener() { } };
+
+  vm.runInContext(SRC, vm.createContext(sandbox));
+  await drain();
+
+  const rowBtn = row.querySelector('.qsb-ticket-btn');
+  assert.ok(rowBtn, '任务行应注入工单按钮');
+  rowBtn.click();
+  await drain();
+
+  // 1. 采集阶段：必须经 work/list 展开执行订单
+  const workListReq = portalRequests.find(r => r.url.includes('/job/record/work/list'));
+  assert.ok(workListReq, '应请求 /job/record/work/list 展开执行订单内的全部 work');
+  assert.equal(workListReq.body.exeOrderUuid, 'exe-9', 'work/list 应携带执行订单 exeOrderUuid');
+
+  const resultReqs = portalRequests.filter(r => r.url.includes('/work/result/new'));
+  assert.deepEqual(
+    resultReqs.map(r => r.body.workUuid).sort(),
+    ['work-fail', 'work-main'],
+    '应查询记录级主 work 与 RPA 失败 work 的结果'
+  );
+
+  // 2. 默认填写：报错应来自真正失败的 work-fail（而非主 work 的成功/巡检噪音）
+  const hostEl = body.querySelector('#qsb-ticket-root');
+  assert.ok(hostEl, '应创建 Shadow DOM 宿主');
+  const shadowEl = hostEl.shadowRoot;
+  const title = shadowEl.querySelector('#qsbtTicketTitle');
+  assert.ok(title, '应进入编辑步并渲染标题');
+  assert.equal(title.value, '抖店商家后台-体验分｜平台数据暂未更新-请您稍后重试', '标题应取 RPA 失败 work 的连接器与报错');
+  assert.equal(shadowEl.querySelector('#qsbtDescription').value, '2001#平台数据暂未更新#详情', '描述应默认带入失败 work 的运行详情');
+
+  // 3. Work 目录应包含主 work 与失败 work（runRecords 合并），且默认勾选失败 work
+  const workInputs = shadowEl.querySelectorAll('input[name="qsbtWorkItem"]');
+  assert.deepEqual(
+    workInputs.map(el => el.getAttribute('value')).sort(),
+    ['work-fail', 'work-main'],
+    'Work 候选应来自 work/list 展开的全量 work'
+  );
+  const checkedWorks = shadowEl.querySelectorAll('input[name="qsbtWorkItem"]:checked').map(el => el.getAttribute('value'));
+  assert.deepEqual(checkedWorks, ['work-fail'], '应默认勾选 RPA 失败 work');
+
+  // 4. 店铺默认勾选失败 work 所属店铺，且提交 payload 关联正确
+  const checkedStores = shadowEl.querySelectorAll('input[name="qsbtStoreItem"]:checked').map(el => el.getAttribute('value'));
+  assert.deepEqual(checkedStores, ['store-B'], '应默认勾选失败 work 所属店铺');
+
+  shadowEl.fire('click', shadowEl.querySelector('[data-a="submit-review"]'));
+  await drain();
+  const createReq = gmRequests.find(r => r.url.endsWith('/work-order/create'));
+  assert.ok(createReq, '应发出建单请求');
+  assert.deepEqual(
+    createReq.payload.workItems,
+    [{ workUuid: 'work-fail', executeOrderUuid: 'exe-9', storeIds: ['store-B'] }],
+    'workItems 应指向失败 work 及其店铺'
+  );
+
+  // 5. teardown 清理
+  pageWinObj.history.pushState({}, '', '/mallQuan/otherPage');
+  await drain();
+  assert.equal(body.querySelector('#qsb-ticket-root'), null, 'teardown 应移除向导宿主');
 });

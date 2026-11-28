@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         取数宝后台助手
 // @namespace    https://dep.ai-indeed.com/qushubao-userscripts
-// @version      1.7.0
+// @version      1.7.1
 // @description  任务运行记录店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 运维系统工单号直达 + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
 // @author       青藤
 // @icon         http://dep-cloud-fe-ops.ii-ai.tech/favicon.png
@@ -29,7 +29,7 @@
   // 常量与配置
   // ═══════════════════════════════════════════════════════════════
   const LOG_TAG = '[qushubao-userscripts.user.js]';  // 控制台统一前缀，与脚本文件名一致
-  const VERSION = 'v1.7.0';            // 与头部 @version 保持一致，发版时同步修改
+  const VERSION = 'v1.7.1';            // 与头部 @version 保持一致，发版时同步修改
   const TASK_EXECUTE_ROUTE = /^\/mallQuan\/taskExecuteManagementV2/;  // 任务执行页路由，按此激活对应页面模块
   const TASK_MANAGEMENT_ROUTE = /^\/mallQuan\/taskManagement(?:\/|$)/; // 计划管理页路由
   const DATA_CENTER_ROUTE = /^\/mallQuan\/dataCenter/;                // 数据中心页路由
@@ -4275,11 +4275,17 @@
 
   // ── 门户运行上下文采集（移植自独立「一键提工单」v1.7.3：±1 天窗口 + 业务日锚定）──
   function activeRunDate() {
-    /* 以运行记录页选中的日期页签为准，而不是任务行最近一次开始时间（重试可能跨天） */
+    /* 以运行记录页选中的日期页签为准，而不是任务行最近一次开始时间（重试可能跨天）。
+       注意：Tailwind 悬停类 group-hover/date:text-[#FE7039] 同样含 FE7039 子串，
+       直接子串匹配会误命中第一个页签，必须先剔除 group-hover 前缀类再匹配。 */
     const spans = Array.from(document.querySelectorAll('span')).filter(el =>
       /^\d{4}-\d{2}-\d{2}$/.test(tkClean(el.textContent)));
-    const selected = spans.find(el => /FE7039|checked|active|selected/i.test(el.className || '') ||
-      (/FE7039|checked|active|selected/i.test((el.parentElement && el.parentElement.className) || '')));
+    const visibleCls = el => {
+      if (!el) return '';
+      return String(el.className || '').replace(/group-hover[^:\s]*:\S+/g, ' ');
+    };
+    const selected = spans.find(el => /FE7039|checked|active|selected/i.test(visibleCls(el)) ||
+      (/FE7039|checked|active|selected/i.test(visibleCls(el.parentElement))));
     return selected ? tkClean(selected.textContent) : '';
   }
 
@@ -4439,23 +4445,78 @@
     /* 最新运行记录排在最前，用于默认 Work / 店铺 / 问题描述 */
     records.sort((a, b) => String(b.startTime || '').localeCompare(String(a.startTime || '')));
 
+    /* 一次执行订单下有多个工作项（每店铺/子任务一个 work），record 级 workUuid 只是主记录；
+       真正 RPA 失败的 work 必须经 /job/record/work/list 展开，否则「运行失败N」对应的
+       报错与 Work 候选都会缺失（行级异常外显的 preloadJobErrors 同样依赖这一层）。 */
     const workSeen = new Set();
+    const orderSeen = new Set();
+    const workMeta = new Map();       // workUuid -> work/list 条目元数据（补充 runRecords 供 Work 目录使用）
     const resultLists = await mapLimit(records.slice(0, 30), 3, async rec => {
-      if (!rec.workUuid || workSeen.has(rec.workUuid)) return [];
-      workSeen.add(rec.workUuid);
-      try {
-        const res = await apiPost('/work/result/new', { isProcess: 'N', status: 0, workUuid: rec.workUuid });
-        const list = res && res.code === '10000' && res.bizData && res.bizData.output &&
-          Array.isArray(res.bizData.output.result) ? res.bizData.output.result : [];
-        return list.map(item => convertApiResult(item, rec, base));
-      } catch (e) {
-        return [];
+      let workUuids = [];
+      const orderUuid = rec.exeOrderUuid || '';
+      if (orderUuid && !orderSeen.has(orderUuid)) {
+        orderSeen.add(orderUuid);
+        try {
+          const l3 = await apiPost('/job/record/work/list', { exeOrderUuid: orderUuid });
+          if (l3 && l3.code === '10000' && Array.isArray(l3.bizData)) {
+            l3.bizData.forEach(w => {
+              if (!w.workUuid) return;
+              if (!workMeta.has(w.workUuid)) {
+                workMeta.set(w.workUuid, {
+                  storeName: tkClean(w.shopName || w.storeName || ''),
+                  executeOrderUuid: String(w.executeOrderUuid || orderUuid),
+                  startTime: tkClean(w.startTime || ''),
+                  rpaStatus: Number(w.rpaStatus)
+                });
+              }
+              if (!workUuids.includes(w.workUuid)) workUuids.push(w.workUuid);
+            });
+          }
+        } catch (_) { /* work/list 失败时回退到记录级 workUuid */ }
       }
+      if (rec.workUuid && !workUuids.includes(rec.workUuid)) workUuids.unshift(rec.workUuid);
+      /* 只查 RPA 失败 work 与记录级主 work 的结果，避免成功 work 放大请求量 */
+      const rpaFailed = workUuids.filter(wu => Number((workMeta.get(wu) || {}).rpaStatus) === 3);
+      const queryUuids = [];
+      workUuids.forEach(wu => {
+        if (wu === rec.workUuid || rpaFailed.includes(wu)) {
+          if (!queryUuids.includes(wu)) queryUuids.push(wu);
+        }
+      });
+      const collected = [];
+      for (const wu of queryUuids) {
+        if (!wu || workSeen.has(wu)) continue;
+        workSeen.add(wu);
+        try {
+          const res = await apiPost('/work/result/new', { isProcess: 'N', status: 0, workUuid: wu });
+          const list = res && res.code === '10000' && res.bizData && res.bizData.output &&
+            Array.isArray(res.bizData.output.result) ? res.bizData.output.result : [];
+          list.forEach(item => collected.push(convertApiResult(item, rec, base)));
+        } catch (e) {
+          /* 单个 work 查询失败不影响其余 */
+        }
+      }
+      return collected;
     });
     const allResults = resultLists.flat().sort((a, b) =>
       String(b.startTime || '').localeCompare(String(a.startTime || '')));
-    const errorItems = allResults.filter(item => item.failed);
-    /* 最新失败记录优先，不再优先挑 RPA 错误而忽略时间 */
+    const failedAll = allResults.filter(item => item.failed);
+    /* 主报错优先级与 shortError 口径一致：真实错误码 > RPA 失败 work（work/list 的
+       rpaStatus 是硬事实）> 其余，避免成功主 work 的巡检噪音（errCode 0000 +
+       「('成功','数据下载完成')」类描述）因时间最新抢占默认值；同分内保持最新优先。 */
+    const rpaFailedWorks = new Set();
+    workMeta.forEach((meta, wu) => {
+      if (Number(meta.rpaStatus) === 3) rpaFailedWorks.add(wu);
+    });
+    const errorItems = failedAll
+      .map((item, idx) => ({
+        idx,
+        score: (item.errCode && String(item.errCode) !== '0000' ? 2 : 0) +
+          (rpaFailedWorks.has(String(item.workUuid || '')) ? 1 : 0)
+      }))
+      .sort((a, b) => b.score - a.score || a.idx - b.idx)
+      .map(x => failedAll[x.idx]);
+    /* 最新失败记录优先（同分组内），不再优先挑 RPA 错误而忽略时间 */
     const primary = errorItems[0] || null;
     const primaryRecord = primary
       ? records.find(r => r.workUuid === primary.workUuid) || records[0]
@@ -4479,14 +4540,36 @@
       errDetail: primary ? primary.errDetail : '',
       errorItems: primary ? [primary].concat(errorItems.filter(x => x !== primary)) : errorItems,
       allResults,
-      runRecords: records.map(r => ({
-        workUuid: r.workUuid || '',
-        executeOrderUuid: r.exeOrderUuid || r.executeOrderUuid || '',
-        planName: r.planName || '',
-        storeName: r.storeName || '',
-        startTime: r.startTime || '',
-        endTime: r.endTime || ''
-      })).filter(r => r.workUuid),
+      runRecords: (() => {
+        /* 记录级运行记录 + work/list 展开的各 work（Work 目录候选的完整来源） */
+        const seen = new Set();
+        const list = [];
+        records.forEach(r => {
+          if (!r.workUuid || seen.has(r.workUuid)) return;
+          seen.add(r.workUuid);
+          list.push({
+            workUuid: r.workUuid,
+            executeOrderUuid: r.exeOrderUuid || r.executeOrderUuid || '',
+            planName: r.planName || '',
+            storeName: r.storeName || '',
+            startTime: r.startTime || '',
+            endTime: r.endTime || ''
+          });
+        });
+        workMeta.forEach((meta, wu) => {
+          if (seen.has(wu)) return;
+          seen.add(wu);
+          list.push({
+            workUuid: wu,
+            executeOrderUuid: meta.executeOrderUuid,
+            planName: base.planName || '',
+            storeName: meta.storeName,
+            startTime: meta.startTime,
+            endTime: ''
+          });
+        });
+        return list;
+      })(),
       primaryResult: primary || {}
     });
   }
@@ -4783,13 +4866,17 @@
 .qsbt-input,.qsbt-select,.qsbt-textarea{width:100%;border:1px solid #dce3ee;border-radius:10px;background:#fff;color:#1a2639;outline:none;transition:border-color .15s,box-shadow .15s;font-size:13.5px}
 .qsbt-input,.qsbt-select{height:40px;padding:0 12px}
 .qsbt-select{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%237a879b' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center;padding-right:32px}
-.qsbt-textarea{min-height:238px;max-height:420px;padding:11px 13px;resize:vertical;line-height:1.72;font-size:12.8px}
+.qsbt-textarea{min-height:66px;max-height:420px;padding:11px 13px;resize:vertical;line-height:1.72;font-size:12.8px;field-sizing:content}
 .qsbt-input:focus,.qsbt-select:focus,.qsbt-textarea:focus{border-color:#5b8aef;box-shadow:0 0 0 3px rgba(55,111,235,.1)}
 .qsbt-input:disabled{background:#f5f7fa;color:#97a2b3}
 .qsbt-input[readonly]{background:#f7f9fc;color:#526178;cursor:default;border-color:#e2e8f2}
 .qsbt-section-title{display:flex;align-items:center;gap:8px;margin:3px 0 10px;font-size:11.5px;font-weight:750;letter-spacing:.3px;color:#60708a;text-transform:uppercase}
 .qsbt-section-title::after{content:"";height:1px;flex:1;background:#e8edf5}
-.qsbt-time-label{display:block;margin:0 0 5px;color:#8895a9;font-size:11px}
+.qsbt-robot-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
+.qsbt-robot-row>.qsbt-select{flex:none;width:150px}
+.qsbt-robot-time{display:flex;align-items:center;gap:7px;flex:1;min-width:0}
+.qsbt-robot-time .qsbt-time-tag{flex:none;color:#8895a9;font-size:11px}
+.qsbt-robot-time .qsbt-time-parts{flex:1;min-width:0;max-width:170px}
 .qsbt-time-parts{display:flex;align-items:center;gap:6px}
 .qsbt-time-parts .qsbt-time-select{flex:1;min-width:58px;height:36px;padding:0 8px}
 .qsbt-time-parts>span{color:#9aa6b8;font-weight:700}
@@ -4798,7 +4885,6 @@
 .qsbt-attach-upload:hover{background:#eef4ff;border-color:#8daae9}
 .qsbt-attach-upload.disabled{opacity:.5;cursor:not-allowed}
 .qsbt-attach-upload input{display:none}
-.qsbt-attach-hint{margin-top:6px;color:#98a3b4;font-size:10.5px}
 .qsbt-attach-state{margin-top:7px;color:#2a62ce;font-size:11px}
 .qsbt-attach-list{display:flex;flex-direction:column;gap:6px;margin-top:8px}
 .qsbt-attach-item{display:flex;align-items:center;gap:8px;padding:6px 9px;border:1px solid #e2e9f4;border-radius:7px;background:#fbfcff;font-size:11px}
@@ -5140,6 +5226,12 @@
       !name || clean(item.connectorName) === name);
   }
 
+  function failedItemsForWork(workUuid) {
+    const target = String(workUuid || '');
+    if (!target) return [];
+    return (S.context.errorItems || []).filter(item => String(item.workUuid || '') === target);
+  }
+
   function buildConnectorOptions(raw, ctx) {
     const map = new Map();
     (Array.isArray(raw) ? raw : []).forEach(item => {
@@ -5252,6 +5344,73 @@
     return form;
   }
 
+  function applyWorkSelection(workUuid) {
+    /* Work 单选：切换所选 Work 后按其所属连接器自适应切换标题、报错信息与店铺默认值 */
+    if (!S.form) return;
+    const uuid = String(workUuid || '');
+    S.form = Object.assign({}, S.form, readForm(), {
+      workUuids: uuid ? [uuid] : [],
+      workUuid: uuid
+    });
+    const items = failedItemsForWork(uuid);
+    const primary = items.find(isFailedItem) || items[0] || null;
+    if (primary && clean(primary.connectorName)) {
+      applyConnectorDefaults(S.form, primary.connectorName);
+      /* 连接器默认值指向其最新失败 Work，这里改回用户所选的那条 */
+      S.form.workUuids = uuid ? [uuid] : [];
+      S.form.workUuid = uuid;
+      if (!S.form.descriptionEdited) {
+        /* 报错信息跟随所选 Work 自身的失败记录，而非连接器最新一条 */
+        S.form.description = String(primary.errDetail || primary.errMessage || '').trim();
+      }
+      if (S.form.titleMode !== 'manual') {
+        const selectedCtx = Object.assign({}, S.context, {
+          connectorName: S.form.connectorName,
+          errCode: primary.errCode || '',
+          errMessage: primary.errMessage || '',
+          errDetail: primary.errDetail || '',
+          errorItems: items
+        });
+        S.form.title = makeTitle(selectedCtx);
+        if (S.form.title.length > 120) S.form.title = S.form.title.slice(0, 119) + '…';
+      }
+    }
+    if (!patchSelectionDom()) render();
+  }
+
+  function patchSelectionDom() {
+    /* 切连接器/Work 只原位同步受控字段（标题、描述、连接器、Work/店铺勾选与触发器），
+       避免整树 render 造成的闪屏、下拉面板闪没与焦点丢失；DOM 不在编辑态时回退整树 render。 */
+    if (!shadow || !S.open || S.step !== 'edit' || !S.form) return false;
+    const f = S.form;
+    const titleEl = shadow.querySelector('#qsbtTicketTitle');
+    if (titleEl && titleEl.value !== f.title) titleEl.value = f.title;
+    const descEl = shadow.querySelector('#qsbtDescription');
+    if (descEl && descEl.value !== f.description) descEl.value = f.description;
+    const connectorEl = shadow.querySelector('#qsbtConnector');
+    if (connectorEl && f.connectorName && connectorEl.value !== f.connectorName) {
+      /* 仅当该连接器确为下拉可选项时回写，避免 option 不存在导致 select 被清空 */
+      const known = (S.connectorOptions || []).some(o => o.label === f.connectorName);
+      if (known) connectorEl.value = f.connectorName;
+    }
+    syncComboChecked('works', f.workUuids);
+    syncComboChecked('stores', f.storeIds);
+    updateComboSummary('works');
+    updateComboSummary('stores');
+    /* 与点击遮罩收起面板的既有行为保持一致：面板收起、等待下次打开时重置搜索 */
+    shadow.querySelectorAll('.qsbt-combo-panel').forEach(p => { p.hidden = true; });
+    return true;
+  }
+
+  function syncComboChecked(kind, values) {
+    const isWork = kind === 'works';
+    const wanted = new Set((values || []).map(String));
+    shadow.querySelectorAll(`input[name="${isWork ? 'qsbtWorkItem' : 'qsbtStoreItem'}"]`).forEach(el => {
+      const next = wanted.has(String(el.value));
+      if (el.checked !== next) el.checked = next;
+    });
+  }
+
   function platformSubOptions(mainCode) {
     const root = (S.platformTree || []).find(x => x.code === mainCode);
     return (root && Array.isArray(root.children)) ? root.children : [];
@@ -5265,9 +5424,8 @@
         <label class="qsbt-attach-upload ${full ? 'disabled' : ''}">＋ 上传附件
           <input type="file" id="qsbtAttachInput" multiple ${full ? 'disabled' : ''}>
         </label>
-        <input class="qsbt-input" id="qsbtPaste" readonly placeholder="点此处后按 Ctrl+V 粘贴图片或文件">
+        <input class="qsbt-input" id="qsbtPaste" readonly placeholder="点此处后按 Ctrl+V 粘贴">
       </div>
-      <div class="qsbt-attach-hint">最多 ${MAX_ATTACHMENTS} 个附件，上传完成后随工单一起提交</div>
       ${S.uploadingCount ? `<div class="qsbt-attach-state">正在上传 ${S.uploadingCount} 个附件…</div>` : ''}
       ${list.length ? `<div class="qsbt-attach-list">${list.map((a, i) => `
         <div class="qsbt-attach-item">
@@ -5385,8 +5543,10 @@
     const isWork = kind === 'works';
     const selected = new Set((selectedValues || []).map(String));
     const selectedItems = items.filter(item => selected.has(String(isWork ? item.workUuid : item.id)));
+    /* Work 已改为单选：触发器直接显示所选 Work ID */
     const summary = !selectedItems.length ? placeholder :
-      (isWork ? `已选 ${selectedItems.length} 个 Work` : `已选 ${selectedItems.length} 个店铺`);
+      (isWork ? (selectedItems.length === 1 ? String(selectedItems[0].workUuid) : `已选 ${selectedItems.length} 个 Work`)
+              : `已选 ${selectedItems.length} 个店铺`);
     const options = items.map(item => {
       const value = String(isWork ? item.workUuid : item.id);
       const label = String(isWork ? item.workUuid : item.name);
@@ -5407,7 +5567,7 @@
     const isWork = kind === 'works';
     const values = [...shadow.querySelectorAll(`input[name="${isWork ? 'qsbtWorkItem' : 'qsbtStoreItem'}"]:checked`)].map(el => el.value);
     if (!values.length) return isWork ? '请选择 Work' : '请选择店铺';
-    return isWork ? `已选 ${values.length} 个 Work` : `已选 ${values.length} 个店铺`;
+    return isWork ? (values.length === 1 ? values[0] : `已选 ${values.length} 个 Work`) : `已选 ${values.length} 个店铺`;
   }
 
   function updateComboSummary(kind) {
@@ -5521,31 +5681,26 @@
           ${storeList}
         </div>
         <div class="qsbt-field">
-          <label class="qsbt-label">异常运行记录（Work） <span class="hint">可多选</span></label>
+          <label class="qsbt-label">异常运行记录（Work） <span class="hint">单选</span></label>
           ${workList}
         </div>
       </div>
       <div class="qsbt-field">
-        <label class="qsbt-label" for="qsbtRobotCanStop">机器人是否可停</label>
-        <select class="qsbt-select" id="qsbtRobotCanStop">
-          <option value="">请选择（可不选）</option>
-          <option value="1" ${robotYes ? 'selected' : ''}>是</option>
-          <option value="0" ${String(f.robotCanStop || '') === '0' ? 'selected' : ''}>否</option>
-        </select>
-      </div>
-      <div class="qsbt-field qsbt-robot-time" id="qsbtRobotTime" ${robotYes ? '' : 'hidden'}>
-        <label class="qsbt-label">机器人可停时间 <span class="req">*</span><span class="hint">小时 00–23，分钟 00–59</span></label>
-        <div class="qsbt-grid">
-          <div>
-            <span class="qsbt-time-label">开始时间</span>
+        <label class="qsbt-label" for="qsbtRobotCanStop">机器人是否可停 <span class="hint">选“是”需选可停时段 · 小时 00–23，分钟 00–59</span></label>
+        <div class="qsbt-robot-row">
+          <select class="qsbt-select" id="qsbtRobotCanStop">
+            <option value="">请选择（可不选）</option>
+            <option value="1" ${robotYes ? 'selected' : ''}>是</option>
+            <option value="0" ${String(f.robotCanStop || '') === '0' ? 'selected' : ''}>否</option>
+          </select>
+          <div class="qsbt-robot-time" id="qsbtRobotTime" ${robotYes ? '' : 'hidden'}>
+            <span class="qsbt-time-tag">开始</span>
             <div class="qsbt-time-parts">
               ${timePartSelect('qsbtRobotStopStartHour', f.robotStopStart, 23, ' 时')}
               <span>:</span>
               ${timePartSelect('qsbtRobotStopStartMinute', f.robotStopStart, 59, ' 分')}
             </div>
-          </div>
-          <div>
-            <span class="qsbt-time-label">结束时间</span>
+            <span class="qsbt-time-tag">结束</span>
             <div class="qsbt-time-parts">
               ${timePartSelect('qsbtRobotStopEndHour', f.robotStopEnd, 23, ' 时')}
               <span>:</span>
@@ -5559,13 +5714,15 @@
         <label class="qsbt-label" for="qsbtDescription">问题描述 <span class="req">*</span><span class="hint">默认只带入 rpa运行详情</span></label>
         <textarea class="qsbt-textarea" id="qsbtDescription" name="description" maxlength="8000" placeholder="请输入错误现象、影响范围和已确认信息…">${esc(f.description || '')}</textarea>
       </div>
-      <div class="qsbt-field">
-        <label class="qsbt-label">负责人 <span class="req">*</span><span class="hint">${S.issueLoading ? '正在加载…' : '可搜索姓名或部门'}</span></label>
-        ${assigneeCombo(f)}
-      </div>
-      <div class="qsbt-field">
-        <label class="qsbt-label">附件 <span class="hint">选填，最多 ${MAX_ATTACHMENTS} 个</span></label>
-        ${renderAttachments()}
+      <div class="qsbt-grid">
+        <div class="qsbt-field">
+          <label class="qsbt-label">负责人 <span class="req">*</span><span class="hint">${S.issueLoading ? '正在加载…' : '可搜索姓名或部门'}</span></label>
+          ${assigneeCombo(f)}
+        </div>
+        <div class="qsbt-field">
+          <label class="qsbt-label">附件 <span class="hint">选填，最多 ${MAX_ATTACHMENTS} 个</span></label>
+          ${renderAttachments()}
+        </div>
       </div>
       <div class="qsbt-authstate"><span class="dot"></span><span>门户：${esc(getPortalNickName() || '未识别')} · 工单系统：${esc(auth ? (auth.name || auth.account) : '')}</span></div>
     </form>`;
@@ -5872,9 +6029,10 @@
       mainPlatform: '',
       subPlatform: '',
       descriptionEdited: false,
-      robotCanStop: '',
-      robotStopStart: '',
-      robotStopEnd: ''
+      /* 机器人默认可停，可停时段默认全天 00:00–23:59 */
+      robotCanStop: '1',
+      robotStopStart: '00:00',
+      robotStopEnd: '23:59'
     };
   }
 
@@ -6275,7 +6433,8 @@
       if (!S.form) return;
       S.form = Object.assign({}, S.form, readForm());
       applyConnectorDefaults(S.form, target.value);
-      render();
+      /* 只同步受控字段，不整树重绘（切换连接器原会闪屏） */
+      if (!patchSelectionDom()) render();
       return;
     }
     if (target.id === 'qsbtMainPlatform') {
@@ -6307,6 +6466,14 @@
           const el = shadow.querySelector('#qsbtRobotStop' + k);
           if (el) el.value = '';
         });
+      } else if (!S.form.robotStopStart || !S.form.robotStopEnd) {
+        /* 切回“可停”且未选时段时，默认补全天时间 */
+        S.form.robotStopStart = '00:00';
+        S.form.robotStopEnd = '23:59';
+        [['StartHour', '00'], ['StartMinute', '00'], ['EndHour', '23'], ['EndMinute', '59']].forEach(([k, v]) => {
+          const el = shadow.querySelector('#qsbtRobotStop' + k);
+          if (el) el.value = v;
+        });
       }
       /* 选是/否只展开/收起时间，不重绘整个模板 */
       return;
@@ -6322,7 +6489,12 @@
       return;
     }
     if (target.name === 'qsbtWorkItem') {
+      if (target.checked) {
+        /* Work 单选：勾选一项时取消其余勾选 */
+        shadow.querySelectorAll('input[name="qsbtWorkItem"]').forEach(el => { if (el !== target) el.checked = false; });
+      }
       updateComboSummary('works');
+      applyWorkSelection(target.checked ? target.value : '');
       return;
     }
   }
@@ -6330,6 +6502,10 @@
   function onInput(event) {
     if (event.target && event.target.id === 'qsbtTicketTitle') {
       if (S.form) S.form.titleMode = 'manual';
+    }
+    if (event.target && event.target.id === 'qsbtDescription') {
+      /* 用户手动编辑过描述：切 Work/连接器时不再自动覆盖 */
+      if (S.form) S.form.descriptionEdited = true;
     }
     if (event.target && (event.target.id === 'qsbtAssigneeSearch' ||
       event.target.id === 'qsbtStoreSearch' || event.target.id === 'qsbtWorkSearch')) {
