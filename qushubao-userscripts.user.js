@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         取数宝后台助手
 // @namespace    https://dep.ai-indeed.com/qushubao-userscripts
-// @version      1.8.3
-// @description  任务运行记录店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 运维系统工单号直达 + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
+// @version      1.9.0
+// @description  任务运行记录店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 运维系统工单号直达 + 门户信封工单历史（状态同步与工单直达） + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
 // @author       青藤 / 临夏
 // @icon         http://dep-cloud-fe-ops.ii-ai.tech/favicon.png
 // @match        https://dep.ai-indeed.com/*
@@ -29,7 +29,7 @@
   // 常量与配置
   // ═══════════════════════════════════════════════════════════════
   const LOG_TAG = '[qushubao-userscripts.user.js]';  // 控制台统一前缀，与脚本文件名一致
-  const VERSION = 'v1.8.3';            // 与头部 @version 保持一致，发版时同步修改
+  const VERSION = 'v1.9.0';            // 与头部 @version 保持一致，发版时同步修改
   const TASK_EXECUTE_ROUTE = /^\/mallQuan\/taskExecuteManagementV2/;  // 任务执行页路由，按此激活对应页面模块
   const TASK_MANAGEMENT_ROUTE = /^\/mallQuan\/taskManagement(?:\/|$)/; // 计划管理页路由
   const DATA_CENTER_ROUTE = /^\/mallQuan\/dataCenter/;                // 数据中心页路由
@@ -4244,6 +4244,98 @@
     return `${(n / 1048576).toFixed(1)} MB`;
   }
 
+  // ── 门户信封：工单历史数据层（提交时记录 + 打开面板时按 orderNo 同步状态）──
+  const TICKET_HISTORY_KEY = 'qsb_ticket_history_v1';
+  const TICKET_HISTORY_MAX = 200;
+  /* 状态枚举与配色来自运维系统实机（work-order/meta 字典 + /tickets 前端 oa 映射，2026-11-28 核验），
+     label 仅作本地未同步时的回退，同步后以接口 statusName 为准 */
+  const TICKET_STATUS_META = {
+    PENDING: { label: '待处理', color: '#1677ff' },
+    PROCESSING: { label: '处理中', color: '#1677ff' },
+    WAIT_EXTERNAL: { label: '待外部处理', color: '#fa8c16' },
+    VERIFYING: { label: '人工验证中', color: '#13c2c2' },
+    SYSTEM_VERIFYING: { label: '系统验证中', color: '#722ed1' },
+    COMPLETED: { label: '已完成', color: '#8c8c8c' }
+  };
+
+  function loadTicketHistory() {
+    const arr = gmGet(TICKET_HISTORY_KEY, null);
+    return Array.isArray(arr) ? arr.filter(r => r && (r.orderNo || r.id)) : [];
+  }
+
+  function saveTicketHistory(list) {
+    gmSet(TICKET_HISTORY_KEY, (Array.isArray(list) ? list : []).slice(0, TICKET_HISTORY_MAX));
+  }
+
+  /* 提交成功后记录一条工单（按 orderNo 去重，新记录置顶） */
+  function recordTicketHistory(info) {
+    if (!info || (!info.orderNo && !info.id)) return;
+    const orderNo = String(info.orderNo || '');
+    const list = loadTicketHistory().filter(r => String(r.orderNo || '') !== orderNo);
+    list.unshift({ ...info, orderNo, createdAt: Number(info.createdAt) || Date.now() });
+    saveTicketHistory(list);
+  }
+
+  /* 首次打开面板时用既有「已建工单」缓存播种历史（只有 id/orderNo/at，其余字段等同步回填） */
+  function seedTicketHistoryFromCreated() {
+    if (loadTicketHistory().length) return;
+    loadCreatedTicketMap();
+    if (!createdTicketMap.size) return;
+    const seeded = [];
+    createdTicketMap.forEach(v => {
+      seeded.push({
+        id: String(v.id || ''),
+        orderNo: String(v.orderNo || v.id || ''),
+        title: '', connectorName: '', description: '', tenantId: '',
+        createdAt: Number(v.at) || 0,
+        status: '', statusName: '', syncedAt: 0
+      });
+    });
+    seeded.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    saveTicketHistory(seeded);
+  }
+
+  /* 与运维 work-order/page 记录合并：优先按 orderNo、其次按内部 id 匹配，
+     更新状态并回填播种记录缺失的标题/连接器/描述。纯函数，便于测试。 */
+  function mergeTicketStatuses(localList, opsRecords) {
+    const byOrderNo = new Map();
+    const byId = new Map();
+    (Array.isArray(opsRecords) ? opsRecords : []).forEach(r => {
+      if (!r) return;
+      if (r.orderNo) byOrderNo.set(String(r.orderNo), r);
+      if (r.id) byId.set(String(r.id), r);
+    });
+    let matched = 0;
+    const list = (Array.isArray(localList) ? localList : []).map(local => {
+      const ops = byOrderNo.get(String(local.orderNo || '')) || byId.get(String(local.id || ''));
+      if (!ops) return local;
+      matched++;
+      const next = { ...local };
+      next.status = String(ops.status || '');
+      next.statusName = String(ops.statusName || TICKET_STATUS_META[next.status]?.label || '');
+      next.syncedAt = Date.now();
+      if (!next.id && ops.id) next.id = String(ops.id);
+      if (!next.title && ops.title) next.title = String(ops.title);
+      if (!next.connectorName && ops.connectorName) next.connectorName = String(ops.connectorName);
+      if (!next.description && ops.description) next.description = String(ops.description);
+      if (!next.createdAt && ops.createTime) next.createdAt = Date.parse(ops.createTime) || next.createdAt;
+      return next;
+    });
+    return { list, matched };
+  }
+
+  /* 同步查询区间：最早一条本地记录的创建日 → 今天（与 recentDaysRange 同为北京时区口径） */
+  function ticketHistorySyncRange(list) {
+    const times = (Array.isArray(list) ? list : []).map(r => Number(r && r.createdAt) || 0).filter(Boolean);
+    const earliest = times.length ? Math.min.apply(null, times) : Date.now();
+    const fmt = ts => {
+      const d = new Date(ts);
+      const bj = new Date(d.getTime() + (d.getTimezoneOffset() + 480) * 60000);
+      return bj.toISOString().slice(0, 10);
+    };
+    return { createStartDate: fmt(earliest), createEndDate: fmt(Date.now()) };
+  }
+
   function rowCellMapByHeader(row) {
     const map = {};
     const mainTable = getMainTable();
@@ -7223,6 +7315,19 @@
       if (S.sourceKey) {
         saveCreatedTicket(S.sourceKey, { id: createdId, orderNo });
         updateTicketRowBtn(S.sourceOpTd, { id: createdId, orderNo });
+      }
+      if (createdId) {
+        recordTicketHistory({
+          id: createdId,
+          orderNo: String(data && data.orderNo || createdId),
+          title: String(f.title || ''),
+          connectorName: String(f.connectorName || ''),
+          description: String(f.description || ''),
+          tenantId: String((S.context && S.context.tenantId) || ''),
+          status: 'PENDING',
+          statusName: TICKET_STATUS_META.PENDING.label,
+          syncedAt: Date.now()
+        });
       }
       S.step = 'success';
       render();
@@ -10347,11 +10452,385 @@
     }
   });
 
+  // ═══════════════════════════════════════════════════════════════
+  // 功能 6：门户信封按钮（工单历史面板）。全局一次性组件：
+  // 内核 matchPage() 首个命中且仅单激活页，信封必须跨页常驻，
+  // 因此不走 registerPage，自管幂等挂载（MutationObserver 抗 SPA 重渲染）。
+  // ═══════════════════════════════════════════════════════════════
+  const TICKET_INBOX_BTN_ID = 'qsb-ticket-inbox-btn';
+  const TICKET_INBOX_STYLE_ID = 'qsb-ticket-inbox-style';
+  let ticketInboxObserver = null;
+  let ticketInboxRetryInterval = 0;
+  let ticketInboxPanel = null;
+  let ticketInboxPanelSync = null;   // 同步状态位引用（头部内层，不便反查）
+  let ticketInboxPanelSyncToken = 0;
+  const ticketInboxState = { syncing: false, error: '', needLogin: false, syncedAt: 0 };
+
+  const TICKET_INBOX_CSS = `
+    #${TICKET_INBOX_BTN_ID} { display:inline-flex; align-items:center; }
+    #${TICKET_INBOX_BTN_ID} svg { width:1em; height:1em; }
+    .qsb-ti-panel {
+      position:fixed; z-index:2147483643; width:430px; max-width:calc(100vw - 24px);
+      max-height:540px; display:flex; flex-direction:column;
+      background:#fff; border:1px solid #ececf1; border-radius:10px;
+      box-shadow:0 8px 28px rgba(31,35,41,.16);
+      font-size:13px; line-height:1.5; color:#333;
+      animation:qsb-ti-in .15s ease; overflow:hidden;
+    }
+    @keyframes qsb-ti-in { from { opacity:0; transform:translateY(-4px); } to { opacity:1; transform:none; } }
+    .qsb-ti-head {
+      padding:11px 14px; border-bottom:1px solid #f0f0f3;
+      display:flex; align-items:center; gap:10px; flex:none;
+    }
+    .qsb-ti-title { font-weight:600; font-size:14px; flex:none; }
+    .qsb-ti-sync {
+      flex:1; min-width:0; font-size:12px; color:#999;
+      white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:right;
+    }
+    .qsb-ti-sync .qsb-ti-act { color:#1677ff; cursor:pointer; margin-left:6px; user-select:none; }
+    .qsb-ti-sync .qsb-ti-act:hover { text-decoration:underline; }
+    .qsb-ti-list { overflow-y:auto; padding:6px 8px 8px; }
+    .qsb-ti-list::-webkit-scrollbar { width:5px; }
+    .qsb-ti-list::-webkit-scrollbar-thumb { background:#d9d9d9; border-radius:4px; }
+    .qsb-ti-item { display:block; padding:8px 10px; border-radius:6px; color:inherit; text-decoration:none; }
+    .qsb-ti-item:hover { background:#f5f7fa; }
+    .qsb-ti-placeholder { color:#c0c4cc; font-weight:400; }
+    .qsb-ti-row1 { display:flex; align-items:center; gap:8px; }
+    .qsb-ti-name { flex:1; min-width:0; font-weight:600; color:#1d2129;
+      white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .qsb-ti-status { display:inline-flex; align-items:center; gap:5px; font-size:12px; flex:none; }
+    .qsb-ti-dot { width:8px; height:8px; border-radius:50%; flex:none; background:#bbb; }
+    .qsb-ti-row2 { display:flex; align-items:center; gap:8px; margin-top:3px; color:#86909c; font-size:12px; }
+    .qsb-ti-connector { flex:1; min-width:0;
+      white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .qsb-ti-orderno { font-family:ui-monospace,Menlo,Consolas,monospace; flex:none; }
+    .qsb-ti-desc { margin-top:3px; color:#6b7280; font-size:12px;
+      white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .qsb-ti-empty { padding:34px 0 30px; text-align:center; color:#999; }
+    .qsb-ti-empty .qsb-ti-empty-sub { margin-top:5px; font-size:12px; color:#bbb; }
+  `;
+
+  function tiSpan(cls, text) {
+    const span = document.createElement('span');
+    span.className = cls;
+    span.textContent = text;
+    return span;
+  }
+
+  function ensureTicketInboxStyle() {
+    if (document.getElementById(TICKET_INBOX_STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = TICKET_INBOX_STYLE_ID;
+    style.textContent = TICKET_INBOX_CSS;
+    document.head.appendChild(style);
+  }
+
+  /* 头部右侧图标簇：headerMenu（CSS Modules 哈希类）内、含用户头像下拉的 flex 容器。
+     哈希后缀会随发版漂移，统一用 [class*=] 包含匹配。 */
+  function findInboxAnchor() {
+    const header = document.querySelector('div[class*="headerMenu"]');
+    if (!header) return null;
+    const trigger = header.querySelector('div[class*="ant-dropdown-trigger"]');
+    if (!trigger) return null;
+    const cluster = trigger.parentElement;
+    if (!cluster || cluster === header || !String(cluster.className || '').includes('flex')) return null;
+    return cluster;
+  }
+
+  function buildInboxButton() {
+    const btn = document.createElement('span');
+    btn.id = TICKET_INBOX_BTN_ID;
+    btn.className = 'anticon text-[#8B909F] hover:text-main-color text-[20px] cursor-pointer';
+    btn.setAttribute('data-qsbt-ignore', '1');
+    btn.title = '工单历史';
+    btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+      + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+      + '<path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path>'
+      + '<polyline points="22,6 12,13 2,6"></polyline></svg>';
+    btn.addEventListener('click', onInboxBtnClick);
+    return btn;
+  }
+
+  function mountTicketInboxButton() {
+    if (document.getElementById(TICKET_INBOX_BTN_ID)) return;
+    const anchor = findInboxAnchor();
+    if (!anchor) return;
+    /* 插到用户头像下拉之前（既有消息图标右侧），保持图标簇视觉次序 */
+    anchor.insertBefore(buildInboxButton(), anchor.querySelector('div[class*="ant-dropdown-trigger"]'));
+  }
+
+  function onInboxBtnClick(e) {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    if (ticketInboxPanel) { closeTicketInboxPanel(); return; }
+    openTicketInboxPanel();
+  }
+
+  function tiSyncStatusText() {
+    if (ticketInboxState.syncing) return '同步中…';
+    if (ticketInboxState.error) return ticketInboxState.error;
+    if (ticketInboxState.syncedAt) {
+      const d = new Date(ticketInboxState.syncedAt);
+      const pad = n => String(n).padStart(2, '0');
+      return `已同步 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+    return '';
+  }
+
+  function tiRenderItem(rec) {
+    const meta = TICKET_STATUS_META[rec.status] || null;
+    const statusColor = meta ? meta.color : '#bbb';
+    const statusLabel = rec.statusName || (meta && meta.label) || (rec.status ? String(rec.status) : '未同步');
+    const item = document.createElement('a');
+    item.className = 'qsb-ti-item';
+    item.href = ticketDetailUrl(rec.id || rec.orderNo);
+    item.target = '_blank';
+    item.rel = 'noopener';
+    item.title = [rec.title, rec.connectorName, rec.description].filter(Boolean).join('\n');
+    const row1 = document.createElement('div');
+    row1.className = 'qsb-ti-row1';
+    row1.appendChild(tiSpan('qsb-ti-name' + (rec.title ? '' : ' qsb-ti-placeholder'), rec.title || '（无标题）'));
+    const status = tiSpan('qsb-ti-status', statusLabel);
+    const dot = tiSpan('qsb-ti-dot', '');
+    dot.style.background = statusColor;
+    status.insertBefore(dot, status.firstChild);
+    row1.appendChild(status);
+    const row2 = document.createElement('div');
+    row2.className = 'qsb-ti-row2';
+    row2.appendChild(tiSpan('qsb-ti-connector' + (rec.connectorName ? '' : ' qsb-ti-placeholder'), rec.connectorName || '（无连接器）'));
+    row2.appendChild(tiSpan('qsb-ti-orderno', rec.orderNo));
+    item.appendChild(row1);
+    item.appendChild(row2);
+    if (rec.description) item.appendChild(tiSpan('qsb-ti-desc', rec.description));
+    return item;
+  }
+
+  function tiClearChildren(el) {
+    /* textContent='' 在部分测试桩不落子节点语义，统一逐个摘除保证两端一致 */
+    Array.from(el.children).forEach(ch => {
+      if (typeof ch.remove === 'function') ch.remove();
+    });
+    el.textContent = '';
+  }
+
+  function renderTicketInboxPanel() {
+    if (!ticketInboxPanel || !ticketInboxPanelSync) return;
+    const listEl = ticketInboxPanel.querySelector('.qsb-ti-list');
+    const syncEl = ticketInboxPanelSync;
+    if (!listEl) return;
+    tiClearChildren(syncEl);
+    const syncText = tiSyncStatusText();
+    if (syncText) {
+      syncEl.appendChild(document.createTextNode(syncText));
+      if (ticketInboxState.error) {
+        const act = document.createElement('span');
+        act.className = 'qsb-ti-act';
+        act.textContent = ticketInboxState.needLogin ? '打开运维系统' : '重试';
+        act.addEventListener('click', () => {
+          if (ticketInboxState.needLogin) {
+            ticketInboxState.error = '';
+            ticketInboxState.needLogin = false;
+            renderTicketInboxPanel();
+            openOpsSyncTab();
+          } else {
+            syncTicketInboxStatuses();
+          }
+        });
+        syncEl.appendChild(act);
+      }
+    }
+    tiClearChildren(listEl);
+    const records = loadTicketHistory();
+    if (!records.length) {
+      const empty = document.createElement('div');
+      empty.className = 'qsb-ti-empty';
+      empty.textContent = '暂无工单记录';
+      const sub = document.createElement('div');
+      sub.className = 'qsb-ti-empty-sub';
+      sub.textContent = '通过「一键提工单」提交后，这里会自动记录并同步运维状态';
+      empty.appendChild(sub);
+      listEl.appendChild(empty);
+      return;
+    }
+    records.forEach(rec => listEl.appendChild(tiRenderItem(rec)));
+  }
+
+  function openTicketInboxPanel() {
+    if (ticketInboxPanel) return;
+    seedTicketHistoryFromCreated();
+    const panel = document.createElement('div');
+    panel.className = 'qsb-ti-panel';
+    panel.setAttribute('data-qsbt-ignore', '1');
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', '工单历史');
+    const head = document.createElement('div');
+    head.className = 'qsb-ti-head';
+    const title = document.createElement('span');
+    title.className = 'qsb-ti-title';
+    title.textContent = '工单历史';
+    const sync = document.createElement('span');
+    sync.className = 'qsb-ti-sync';
+    head.appendChild(title);
+    head.appendChild(sync);
+    const list = document.createElement('div');
+    list.className = 'qsb-ti-list';
+    panel.appendChild(head);
+    panel.appendChild(list);
+    document.body.appendChild(panel);
+    ticketInboxPanel = panel;
+    ticketInboxPanelSync = sync;
+    /* 顶部图钉：面板右缘与按钮右缘对齐，展开在按钮下方 */
+    const btn = document.getElementById(TICKET_INBOX_BTN_ID);
+    if (btn && typeof btn.getBoundingClientRect === 'function') {
+      const r = btn.getBoundingClientRect();
+      panel.style.top = `${Math.max(8, (r.bottom || 0) + 10)}px`;
+      const width = r.width || 20;
+      panel.style.right = `${Math.max(8, (window.innerWidth || document.documentElement.clientWidth || 1920) - (r.right || width) - (20 - width) / 2)}px`;
+    }
+    renderTicketInboxPanel();
+    document.addEventListener('click', onInboxDocClick, true);
+    document.addEventListener('keydown', onInboxDocKeydown, true);
+    syncTicketInboxStatuses();
+  }
+
+  function closeTicketInboxPanel() {
+    ticketInboxPanelSyncToken++;
+    if (ticketInboxPanel) {
+      ticketInboxPanel.remove();
+      ticketInboxPanel = null;
+    }
+    ticketInboxPanelSync = null;
+    document.removeEventListener('click', onInboxDocClick, true);
+    document.removeEventListener('keydown', onInboxDocKeydown, true);
+  }
+
+  function onInboxDocClick(e) {
+    if (!ticketInboxPanel) return;
+    const target = e && e.target;
+    if (!target || typeof target.closest !== 'function') return;
+    /* 点按钮本身交给 onInboxBtnClick 的开合切换，这里只处理面板外的点击 */
+    if (target.closest(`#${TICKET_INBOX_BTN_ID}, .qsb-ti-panel`)) return;
+    closeTicketInboxPanel();
+  }
+
+  function onInboxDocKeydown(e) {
+    if (e && e.key === 'Escape') closeTicketInboxPanel();
+  }
+
+  function tiApplySyncResult(opsRecords, token) {
+    if (token !== ticketInboxPanelSyncToken) return false;   // 面板已关闭/重开，丢弃过期同步
+    const list = loadTicketHistory();
+    const { list: merged } = mergeTicketStatuses(list, opsRecords);
+    saveTicketHistory(merged);
+    ticketInboxState.syncing = false;
+    ticketInboxState.error = '';
+    ticketInboxState.needLogin = false;
+    ticketInboxState.syncedAt = Date.now();
+    if (ticketInboxPanel) renderTicketInboxPanel();
+    return true;
+  }
+
+  function tiApplySyncError(e, token) {
+    if (token !== ticketInboxPanelSyncToken) return;
+    ticketInboxState.syncing = false;
+    ticketInboxState.needLogin = e && e.code === 'NEED_LOGIN';
+    ticketInboxState.error = ticketInboxState.needLogin
+      ? '登录态已失效'
+      : `同步失败：${(e && e.message) || '未知错误'}`;
+    if (ticketInboxPanel) renderTicketInboxPanel();
+  }
+
+  async function syncTicketInboxStatuses() {
+    const records = loadTicketHistory();
+    if (!records.length) return;   // 没有可同步对象，空态即可
+    const token = ++ticketInboxPanelSyncToken;
+    ticketInboxState.syncing = true;
+    ticketInboxState.error = '';
+    ticketInboxState.needLogin = false;
+    if (ticketInboxPanel) renderTicketInboxPanel();
+    try {
+      const range = ticketHistorySyncRange(records);
+      const orderNos = new Set(records.map(r => String(r.orderNo || '')).filter(Boolean));
+      const ids = new Set(records.map(r => String(r.id || '')).filter(Boolean));
+      const isHit = o => o && ((o.orderNo && orderNos.has(String(o.orderNo))) || (o.id && ids.has(String(o.id))));
+      const opsRecords = [];
+      for (let pageNo = 1; pageNo <= 4; pageNo++) {
+        const biz = await opsPost('/1.0.0/work-order/page', {
+          pageNo,
+          pageSize: 50,
+          issueTypes: [],
+          statuses: [],
+          createModes: [],
+          sortField: 'createTime',
+          sortOrder: 'descend',
+          createStartDate: range.createStartDate,
+          createEndDate: range.createEndDate
+        });
+        const page = (biz && Array.isArray(biz.records)) ? biz.records : [];
+        opsRecords.push(...page);
+        if (records.every(r => opsRecords.some(isHit))) break;
+        const pages = Number(biz && biz.pages) || 1;
+        if (pageNo >= pages || pageNo >= 4 || !page.length) break;
+      }
+      tiApplySyncResult(opsRecords, token);
+    } catch (e) {
+      tiApplySyncError(e, token);
+    }
+  }
+
+  function cleanupTicketInbox() {
+    if (ticketInboxRetryInterval) {
+      clearInterval(ticketInboxRetryInterval);
+      ticketInboxRetryInterval = 0;
+    }
+    closeTicketInboxPanel();
+    if (ticketInboxObserver) {
+      ticketInboxObserver.disconnect();
+      ticketInboxObserver = null;
+    }
+    const btn = document.getElementById(TICKET_INBOX_BTN_ID);
+    if (btn) btn.remove();
+    const style = document.getElementById(TICKET_INBOX_STYLE_ID);
+    if (style) style.remove();
+  }
+
+  function ensureTicketInbox() {
+    if (!document.body) return;
+    ensureTicketInboxStyle();
+    if (document.getElementById(TICKET_INBOX_BTN_ID)) {
+      /* 已挂载：轮询期结束；后续 SPA 重渲染由观察者看守补挂 */
+      if (ticketInboxRetryInterval) {
+        clearInterval(ticketInboxRetryInterval);
+        ticketInboxRetryInterval = 0;
+      }
+      if (!ticketInboxObserver) {
+        ticketInboxObserver = new MutationObserver(() => mountTicketInboxButton());
+        ticketInboxObserver.observe(document.body, { childList: true, subtree: true });
+      }
+      return;
+    }
+    mountTicketInboxButton();
+    /* 首次挂载前用轮询等 SPA 头部渲染；挂载成功（下一次轮询或本次）后切换为观察者看守 */
+    if (!document.getElementById(TICKET_INBOX_BTN_ID) && !ticketInboxRetryInterval) {
+      ticketInboxRetryInterval = setInterval(ensureTicketInbox, 1000);
+    }
+  }
+
+  /* 调试句柄：chrome-devtools 热注入与回归测试使用（与 __QSBT_TICKET__ 同惯例） */
+  pageWin.__QSB_TICKET_INBOX__ = {
+    open: openTicketInboxPanel,
+    close: closeTicketInboxPanel,
+    sync: syncTicketInboxStatuses,
+    getState: () => ({ ...ticketInboxState, open: Boolean(ticketInboxPanel), mounted: Boolean(document.getElementById(TICKET_INBOX_BTN_ID)) }),
+    merge: mergeTicketStatuses,
+    record: recordTicketHistory
+  };
+
   if (typeof pageWin.__qsbCleanup === 'function') {
     try { pageWin.__qsbCleanup(); } catch (_) { }
   }
   pageWin.__qsbCleanup = () => {
     try { leavePage(); } catch (_) { }
+    try { cleanupTicketInbox(); } catch (_) { }
   };
 
   if (isOpsHost()) {
@@ -10365,6 +10844,8 @@
 
   // 先装拦截器：SPA 进入目标页时首个列表请求可能早于路由回调
   ensureInterceptor();
+  // 信封（工单历史）：全局常驻按钮，自带幂等挂载与 SPA 重渲染补挂
+  ensureTicketInbox();
 
   if (document.readyState === 'complete' || document.readyState === 'interactive') {
     setTimeout(start, 500);
