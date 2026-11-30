@@ -5332,10 +5332,12 @@ test('四档优先级进度条：编辑步挂载同步、点击/拖拽提交分�
 // 门户信封（工单历史面板）：头部挂载、播种、状态同步与失败提示
 // ═══════════════════════════════════════════════════════════════
 
-function createInboxEnv({ gmStore, pageResponse, pageError, headerInDom = true }) {
+function createInboxEnv({ gmStore, pageResponse, pageHandler, pageError, headerInDom = true, networkState = { mode: 'ok' } }) {
   const { makeNode, setRoot } = createWizardNodeFactory();
   const timers = [];
   const gmRequests = [];
+  const syncTabOpens = [];
+  const copiedTexts = [];
   const docListeners = {};
   const drain = async (limit = 400) => {
     for (let i = 0; i < limit && timers.length; i++) {
@@ -5403,21 +5405,39 @@ function createInboxEnv({ gmStore, pageResponse, pageError, headerInDom = true }
     XMLHttpRequest: pageWinObj.XMLHttpRequest,
     fetch: pageWinObj.fetch,
     history: pageWinObj.history,
-    navigator: { clipboard: { writeText: async () => { } } },
+    navigator: { clipboard: { writeText: async txt => { copiedTexts.push(String(txt)); } } },
     sessionStorage: { getItem: () => null, setItem() { }, removeItem() { } },
     localStorage: { getItem: () => null, setItem() { }, removeItem() { } },
     GM_getValue: (k, fb) => (k in gmStore ? gmStore[k] : fb),
     GM_setValue: (k, v) => { gmStore[k] = v; },
     GM_deleteValue: k => { delete gmStore[k]; },
-    GM_openInTab: () => { },
+    GM_openInTab: url => { syncTabOpens.push(String(url)); return {}; },
     GM_xmlhttpRequest: opts => {
-      gmRequests.push({ url: opts.url, payload: JSON.parse(opts.data || '{}') });
+      const payload = JSON.parse(opts.data || '{}');
+      gmRequests.push({ url: opts.url, payload });
+      if (networkState.mode === 'error') {
+        opts.onerror && opts.onerror({ status: 0 });
+        return;
+      }
+      if (networkState.mode === 'timeout') {
+        opts.ontimeout && opts.ontimeout();
+        return;
+      }
+      if (networkState.mode === 'gateway_html') {
+        opts.onload({ status: 502, responseText: '<html><body>502 Bad Gateway</body></html>' });
+        return;
+      }
+      if (networkState.mode === 'proxy_text') {
+        opts.onload({ status: 407, responseText: 'Proxy Authentication Required' });
+        return;
+      }
       if (opts.url.includes('/work-order/page')) {
         if (pageError) {
           opts.onload({ status: 500, responseText: JSON.stringify({ success: false, msg: pageError }) });
           return;
         }
-        opts.onload({ status: 200, responseText: JSON.stringify({ success: true, bizData: pageResponse || {} }) });
+        const biz = typeof pageHandler === 'function' ? pageHandler(payload) : (pageResponse || {});
+        opts.onload({ status: 200, responseText: JSON.stringify({ success: true, bizData: biz }) });
         return;
       }
       opts.onload({ status: 200, responseText: JSON.stringify({ success: true, bizData: {} }) });
@@ -5443,7 +5463,7 @@ function createInboxEnv({ gmStore, pageResponse, pageError, headerInDom = true }
   vm.runInContext(SRC, vm.createContext(sandbox));
   return {
     body, head, doc, docListeners, cluster, trigger, header,
-    pageWinObj, gmRequests, gmStore, drain, settle
+    pageWinObj, gmRequests, gmStore, syncTabOpens, copiedTexts, drain, settle
   };
 }
 
@@ -5612,5 +5632,271 @@ test('门户信封：record 按 orderNo 去重置顶、merge 匹配回填与未�
     [{ orderNo: 'WO-BYID', id: '9200', status: 'COMPLETED', statusName: '已完成' }]
   );
   assert.equal(matchedById, 1, '应支持按内部 id 兜底匹配');
+});
+
+test('门户信封：非公司内网导致运维不可达时（含空历史态与无登录态），明确提示网络问题并保留重试', async () => {
+  // 场景 A：空记录 + 非内网（如用户截图场景）→ 静默探测发现不可达，展示非脚本问题提示条与重试按钮
+  const netEmpty = { mode: 'error' };
+  const envEmpty = createInboxEnv({ gmStore: {}, networkState: netEmpty });
+  const apiEmpty = envEmpty.pageWinObj.__QSB_TICKET_INBOX__;
+  apiEmpty.open();
+  await envEmpty.settle();
+
+  assert.equal(apiEmpty.getState().errorCode, 'OPS_UNREACHABLE', '空历史态也应识别运维不可达');
+  assert.equal(apiEmpty.getState().needLogin, false, '不可达不应误报登录失效');
+  const noticeEmpty = envEmpty.body.querySelector('.qsb-ti-notice--net');
+  assert.ok(noticeEmpty, '应渲染网络不可达横幅提示');
+  const noticeEmptyTxt = Array.from(noticeEmpty.children, c => c.textContent).join(' ');
+  assert.ok(noticeEmptyTxt.includes('非脚本问题') && noticeEmptyTxt.includes('内网'), '应明确说明是内网网络问题而非脚本问题');
+  assert.ok(envEmpty.body.querySelector('.qsb-ti-empty'), '仍应保留空态说明');
+  const retryEmpty = envEmpty.body.querySelector('.qsb-ti-act');
+  assert.ok(retryEmpty && retryEmpty.textContent === '重试', '不可达时应提供可点击的重试按钮');
+
+  // 网络恢复后点重试 → 横幅消失，空态保持不写假同步时间
+  netEmpty.mode = 'ok';
+  retryEmpty.dispatch('click');
+  await envEmpty.settle();
+  assert.equal(apiEmpty.getState().errorCode, '', '恢复连通后重试应清除错误态');
+  assert.equal(envEmpty.body.querySelector('.qsb-ti-notice'), null, '恢复后应移除不可达横幅');
+  assert.equal(apiEmpty.getState().syncedAt, 0, '空记录不应误写已同步时间');
+
+  // 场景 B：有本地历史但无缓存登录态 + 网关返回 502 HTML → 直接报 OPS_UNREACHABLE，不开死页签
+  const gmStoreB = {
+    qsb_ticket_history_v1: [{
+      id: '2126000000000000010', orderNo: 'WO202611201000000000010', title: '缓存旧单',
+      connectorName: '抖音-订单', description: '', tenantId: '',
+      createdAt: Date.now() - 3600000, status: 'PENDING', statusName: '待处理', syncedAt: 0
+    }]
+  };
+  const envB = createInboxEnv({ gmStore: gmStoreB, headerInDom: false, networkState: { mode: 'gateway_html' } });
+  const apiB = envB.pageWinObj.__QSB_TICKET_INBOX__;
+  apiB.open();
+  await envB.settle();
+  assert.equal(apiB.getState().errorCode, 'OPS_UNREACHABLE', '网关 HTML 应识别为运维不可达');
+  assert.equal(envB.syncTabOpens.length, 0, '外网不可达时不应盲开运维同步页签');
+  assert.ok(envB.body.querySelector('.qsb-ti-item'), '不可达时仍应保留本地已缓存工单展示');
+});
+
+test('一键提工单向导：非公司内网不可达时快速失败并明确说明非脚本问题（不误开登录页签）', async () => {
+  const gmStore = {};
+  const syncTabOpens = [];
+  const networkState = { mode: 'timeout' };
+  const { makeNode, setRoot } = createWizardNodeFactory();
+  const timers = [];
+  const drain = async (limit = 400) => {
+    for (let i = 0; i < limit && timers.length; i++) {
+      timers.shift()();
+      await new Promise(r => setImmediate(r));
+    }
+    for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
+  };
+  const today = localYmd();
+  const body = makeNode('body');
+  setRoot(body);
+  const head = makeNode('head');
+  const table = makeNode('div'); table.className = 'ant-table';
+  const thead = makeNode('div'); thead.className = 'ant-table-thead';
+  ['计划名称', '店铺', '取数执行', '最近运行开始时间', '操作'].forEach(h => {
+    const th = makeNode('th'); th.textContent = h; thead.appendChild(th);
+  });
+  const tbody = makeNode('div'); tbody.className = 'ant-table-tbody';
+  const row = makeNode('tr'); row.className = 'ant-table-row';
+  row.setAttribute('data-row-key', 'job-net-1');
+  ['测试计划', '店铺A', '运行失败', `${today} 09:00:00`, '运行详情'].forEach((txt, idx) => {
+    const td = makeNode('td');
+    if (idx === 4) { const a = makeNode('a'); a.textContent = '运行详情'; td.appendChild(a); td.textContent = '运行详情'; }
+    else td.textContent = txt;
+    row.appendChild(td);
+  });
+  tbody.appendChild(row); table.appendChild(thead); table.appendChild(tbody); body.appendChild(table);
+
+  const doc = {
+    readyState: 'complete', title: '测试租户', body, head,
+    documentElement: (() => { const html = makeNode('html'); html.appendChild = c => { body.appendChild(c); return c; }; return html; })(),
+    getElementById: () => null, createElement: tag => makeNode(tag),
+    querySelector: sel => (sel === '.ant-table' ? table : body.querySelector(sel)),
+    querySelectorAll: sel => body.querySelectorAll(sel),
+    addEventListener() { }, removeEventListener() { }
+  };
+  const pageWinObj = {
+    XMLHttpRequest: class { open() { } setRequestHeader() { } send() { } addEventListener() { } },
+    fetch: async url => {
+      let json = { code: '10000', bizData: {} };
+      if (String(url).includes('/job/record/detail/new')) {
+        json = { code: '10000', bizData: { records: [{ exeOrderUuid: 'exe-net', workUuid: 'work-net', planName: '测试计划', startTime: `${today} 08:00:00` }] } };
+      } else if (String(url).includes('/work/result/new')) {
+        json = { code: '10000', bizData: { output: { result: [{ appName: '连接器X', shopName: '店铺A', errCode: '500', errMessage: '报错', workUuid: 'work-net', executeOrderUuid: 'exe-net' }] } } };
+      }
+      return { ok: true, json: async () => json, clone: () => ({ json: async () => json }) };
+    },
+    history: { pushState() { }, replaceState() { } },
+    addEventListener() { }
+  };
+  const sandbox = {
+    console: { log() { }, warn() { }, error() { }, info() { } },
+    location: { hostname: 'dep.ai-indeed.com', pathname: '/mallQuan/taskExecuteManagementV2', search: '?tenantId=1234567890123456789' },
+    document: doc, unsafeWindow: pageWinObj, XMLHttpRequest: pageWinObj.XMLHttpRequest, fetch: pageWinObj.fetch, history: pageWinObj.history,
+    navigator: { clipboard: { writeText: async () => { } } },
+    sessionStorage: { getItem: () => null, setItem() { }, removeItem() { } },
+    localStorage: { getItem: () => null, setItem() { }, removeItem() { } },
+    GM_getValue: (k, fb) => (k in gmStore ? gmStore[k] : fb),
+    GM_setValue: (k, v) => { gmStore[k] = v; },
+    GM_deleteValue: k => delete gmStore[k],
+    GM_openInTab: url => { syncTabOpens.push(String(url)); return {}; },
+    GM_xmlhttpRequest: opts => {
+      if (networkState.mode === 'timeout') {
+        opts.ontimeout && opts.ontimeout();
+        return;
+      }
+      opts.onload({ status: 200, responseText: JSON.stringify({ success: true, bizData: [] }) });
+    },
+    MutationObserver: class { observe() { } disconnect() { } },
+    Headers: class { get() { return null; } },
+    FormData: class { },
+    AbortController: class { constructor() { this.signal = { aborted: false }; } abort() { } },
+    NodeFilter: { SHOW_TEXT: 4 }, URLSearchParams, URL, TextEncoder,
+    setTimeout: (fn, ms = 0) => { timers.push(fn); return timers.length; },
+    clearTimeout() { }, setInterval() { return 1; }, clearInterval() { },
+    addEventListener() { }, removeEventListener() { }, alert() { }
+  };
+  sandbox.window = { open() { }, addEventListener() { }, removeEventListener() { } };
+
+  vm.runInContext(SRC, vm.createContext(sandbox));
+  await drain();
+
+  row.querySelector('.qsb-ticket-btn').click();
+  for (let i = 0; i < 30; i++) {
+    const h = body.querySelector('#qsb-ticket-root');
+    const sh = h && h.shadowRoot;
+    if (sh && sh.querySelector('[data-a="retry-load"]')) break;
+    await drain(20);
+  }
+  const shadowEl = body.querySelector('#qsb-ticket-root').shadowRoot;
+  const errBar = shadowEl.querySelector('.qsbt-errorbar');
+  const stageHtml = shadowEl.querySelector('#qsbt-stage').innerHTML;
+  assert.ok(errBar && errBar.textContent.includes('并非脚本代码问题'), '顶部错误条应明确说明非脚本代码问题');
+  assert.ok(stageHtml.includes('qsbt-authfail') && stageHtml.includes('内网') && stageHtml.includes('运维系统不可达'), '加载失败卡片与页脚应引导连接公司内网或 VPN');
+  assert.equal(syncTabOpens.length, 0, '外网超时不应盲开运维同步页签');
+  assert.ok(shadowEl.querySelector('[data-a="retry-load"]'), '应保留重试按钮');
+
+  // 恢复网络并注入会话后点重试 → 正常进入编辑步
+  networkState.mode = 'ok';
+  gmStore.qsb_ops_session_v1 = { token: 'tok-back', userId: '1', account: 'u', name: '青藤', syncedAt: Date.now() };
+  shadowEl.fire('click', shadowEl.querySelector('[data-a="retry-load"]'));
+  for (let i = 0; i < 30; i++) {
+    if (shadowEl.querySelector('#qsbtTicketTitle')) break;
+    await drain(20);
+  }
+  assert.ok(shadowEl.querySelector('#qsbtTicketTitle'), '网络恢复后重试应正常进入编辑步');
+});
+
+test('门户信封优化：跳过已完结单、超4页老单按单号日补查、角标、状态筛选、单号复制与代理407识别', async () => {
+  const gmStore = {
+    qsb_ops_session_v1: { token: 'tok-opt', userId: '1', account: 'u', name: '青藤', syncedAt: Date.now() },
+    qsb_ticket_history_v1: [
+      {
+        id: '1001', orderNo: 'WO202611291000000000001', title: '已完结单',
+        connectorName: '天猫-订单', description: '旧', tenantId: 't1',
+        createdAt: Date.parse('2026-11-29T10:00:00+08:00'), status: 'COMPLETED', statusName: '已完成', syncedAt: 1000
+      },
+      {
+        id: '1002', orderNo: 'WO202611051000000000002', title: '跨多页老单',
+        connectorName: '抖音-结算', description: '等待中', tenantId: 't1',
+        createdAt: Date.parse('2026-11-05T10:00:00+08:00'), status: 'PENDING', statusName: '待处理', syncedAt: 1000
+      },
+      {
+        id: '1003', orderNo: 'WO202611300900000000003', title: '今日新单',
+        connectorName: '拼多多-商品', description: '排查中', tenantId: 't1',
+        createdAt: Date.parse('2026-11-30T09:00:00+08:00'), status: 'PROCESSING', statusName: '处理中', syncedAt: 1000
+      }
+    ]
+  };
+  const netState = { mode: 'ok' };
+  const env = createInboxEnv({
+    gmStore,
+    networkState: netState,
+    pageHandler: payload => {
+      // 单日兜底补查：2026-11-05 命中跨多页老单并转为已完成
+      if (payload.createStartDate === '2026-11-05' && payload.createEndDate === '2026-11-05') {
+        return {
+          total: '1', pages: '1', size: 100, current: 1,
+          records: [{
+            id: '1002', orderNo: 'WO202611051000000000002',
+            status: 'COMPLETED', statusName: '已完成', handlerUserName: '李四', tenantName: '凯乐石'
+          }]
+        };
+      }
+      // 主分页前 4 页模拟被其他新单占满：仅命中 1003，未命中 1002
+      return {
+        total: '400', pages: '8', size: 50, current: payload.pageNo,
+        records: payload.pageNo === 1
+          ? [{ id: '1003', orderNo: 'WO202611300900000000003', status: 'VERIFYING', statusName: '人工验证中', handlerUserName: '王五' }]
+          : [{ id: `other-${payload.pageNo}`, orderNo: `WO_OTHER_${payload.pageNo}`, status: 'PENDING' }]
+      };
+    }
+  });
+  await env.drain();
+
+  // 1. 初始信封角标应显示 2 条未完结（1002, 1003），不包含已完结的 1001
+  const btn = env.body.querySelector('#qsb-ticket-inbox-btn');
+  const badgeBefore = btn.querySelector('.qsb-ti-badge');
+  assert.ok(badgeBefore && badgeBefore.textContent === '2', '初始未完结角标应为 2');
+
+  // 2. 打开面板：主同步时间范围仅从未完结最早日 2026-11-05 起；4 页未命中 1002 时触发单日补查；1001 已完结不参与命中条件
+  btn.dispatch('click');
+  await env.settle();
+  const pageReqs = env.gmRequests.filter(r => r.url.includes('/work-order/page'));
+  assert.equal(pageReqs.length, 5, '应请求 4 页主列表 + 1 次单日补查');
+  assert.equal(pageReqs[4].payload.createStartDate, '2026-11-05', '老单未命中应按单号日期 2026-11-05 定向补查');
+  const hist = gmStore.qsb_ticket_history_v1;
+  assert.equal(hist.find(r => r.id === '1002').status, 'COMPLETED', '老单应经单日补查更新为已完成');
+  assert.equal(hist.find(r => r.id === '1002').handlerName, '李四', '应同步处理人');
+  assert.equal(hist.find(r => r.id === '1003').status, 'VERIFYING', '新单应同步为人工验证中');
+  assert.equal(btn.querySelector('.qsb-ti-badge').textContent, '1', '同步后仅剩 1 条未完结，角标应更新为 1');
+
+  // 3. 状态筛选 Tab：处理中(1) / 已完成(2) / 全部(3)
+  const tabActive = env.body.querySelector('[data-filter="active"]');
+  const tabDone = env.body.querySelector('[data-filter="done"]');
+  const tabAll = env.body.querySelector('[data-filter="all"]');
+  assert.equal(tabAll.getAttribute('aria-selected'), 'true');
+  tabActive.dispatch('click');
+  assert.equal(tabActive.getAttribute('aria-selected'), 'true');
+  assert.equal(env.body.querySelectorAll('.qsb-ti-item').length, 1, '处理中筛选应只展示 1 条');
+  tabDone.dispatch('click');
+  assert.equal(env.body.querySelectorAll('.qsb-ti-item').length, 2, '已完成筛选应展示 2 条');
+  tabAll.dispatch('click');
+  assert.equal(env.body.querySelectorAll('.qsb-ti-item').length, 3);
+
+  // 4. 单号复制按钮：同级在 card 内、不嵌套在 <a> 内、点击写剪贴板且不禁用按钮
+  const firstCard = env.body.querySelector('.qsb-ti-card');
+  const firstLink = firstCard.querySelector('.qsb-ti-item');
+  const copyBtn = firstCard.querySelector('.qsb-ti-copy');
+  assert.ok(copyBtn && !firstLink.querySelector('.qsb-ti-copy'), '复制按钮应与 <a> 同级而非嵌套');
+  copyBtn.dispatch('click');
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(env.copiedTexts, ['WO202611291000000000001'], '点击复制按钮应写入对应单号');
+  assert.equal(copyBtn.disabled, false, '复制反馈期间不应禁用按钮');
+  assert.ok(copyBtn.hasAttribute('data-copied'), '复制成功应标记 data-copied');
+  await env.settle();
+  assert.ok(!copyBtn.hasAttribute('data-copied'), '超时后应自动清理 data-copied 状态');
+
+  // 5. 手动「刷新」按钮存在；且当代理返回 407 非 JSON（全局梯子 VPN 拦截）时正确识别为 OPS_UNREACHABLE
+  const refreshBtn = env.body.querySelector('.qsb-ti-act');
+  assert.ok(refreshBtn && refreshBtn.textContent === '刷新', '已同步态应提供手动刷新按钮');
+  netState.mode = 'proxy_text';
+  refreshBtn.dispatch('click');
+  await env.settle();
+  assert.equal(env.pageWinObj.__QSB_TICKET_INBOX__.getState().errorCode, 'OPS_UNREACHABLE', '代理 407 非 JSON 应判为运维不可达');
+
+  // 6. 当全部记录已完结时，重开面板只探针不打 /work-order/page 分页
+  netState.mode = 'ok';
+  gmStore.qsb_ticket_history_v1.forEach(r => { r.status = 'COMPLETED'; r.statusName = '已完成'; });
+  const beforeCount = env.gmRequests.filter(r => r.url.includes('/work-order/page')).length;
+  env.pageWinObj.__QSB_TICKET_INBOX__.close();
+  env.pageWinObj.__QSB_TICKET_INBOX__.open();
+  await env.settle();
+  const afterCount = env.gmRequests.filter(r => r.url.includes('/work-order/page')).length;
+  assert.equal(afterCount, beforeCount, '全部已完结时打开面板不应重复拉取分页接口');
+  assert.equal(btn.querySelector('.qsb-ti-badge'), null, '全部已完结时角标应消失');
 });
 

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         取数宝后台助手
 // @namespace    https://dep.ai-indeed.com/qushubao-userscripts
-// @version      1.9.0
+// @version      2.0.0
 // @description  任务运行记录店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 运维系统工单号直达 + 门户信封工单历史（状态同步与工单直达） + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
 // @author       青藤 / 临夏
 // @icon         http://dep-cloud-fe-ops.ii-ai.tech/favicon.png
@@ -29,7 +29,7 @@
   // 常量与配置
   // ═══════════════════════════════════════════════════════════════
   const LOG_TAG = '[qushubao-userscripts.user.js]';  // 控制台统一前缀，与脚本文件名一致
-  const VERSION = 'v1.9.0';            // 与头部 @version 保持一致，发版时同步修改
+  const VERSION = 'v2.0.0';            // 与头部 @version 保持一致，发版时同步修改
   const TASK_EXECUTE_ROUTE = /^\/mallQuan\/taskExecuteManagementV2/;  // 任务执行页路由，按此激活对应页面模块
   const TASK_MANAGEMENT_ROUTE = /^\/mallQuan\/taskManagement(?:\/|$)/; // 计划管理页路由
   const DATA_CENTER_ROUTE = /^\/mallQuan\/dataCenter/;                // 数据中心页路由
@@ -3762,6 +3762,20 @@
     return e;
   }
 
+  function opsUnreachableError(detail) {
+    const reason = detail ? `（${detail}）` : '';
+    const e = new Error(
+      `无法连接运维系统（${OPS_HOST}）${reason}：并非脚本代码问题。若在外网请连接公司内网 VPN；若已在内网且开着全局代理/外部 VPN，请将 ${OPS_HOST} 加入直连绕过规则后重试。`
+    );
+    e.code = 'OPS_UNREACHABLE';
+    e.detail = detail || '';
+    return e;
+  }
+
+  function isOpsUnreachableError(err) {
+    return Boolean(err && err.code === 'OPS_UNREACHABLE');
+  }
+
   function clearOpsSession() {
     gmDel(OPS_SESSION_KEY);
   }
@@ -4098,17 +4112,37 @@
     return trigger ? stripOpsPrefix(trigger.textContent) : '';
   }
 
-  function gmHttpPost(path, body, token) {
+  function classifyOpsHttpFailure(status, text) {
+    if (status === 0) return opsUnreachableError('请求被拦截或连接中断');
+    if (status === 407 || status >= 500) {
+      return opsUnreachableError(`代理或运维网关返回 HTTP ${status}`);
+    }
+    if (status === 403 || /^\s*</.test(String(text || ''))) {
+      return opsUnreachableError(`运维网关返回非接口页（HTTP ${status}）`);
+    }
+    return new Error(`工单系统返回非 JSON（HTTP ${status}）`);
+  }
+
+  function gmHttpPost(path, body, token, opts) {
     return new Promise((resolve, reject) => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        reject(opsUnreachableError('当前浏览器处于离线状态'));
+        return;
+      }
       const url = `${OPS_API_BASE}${path}`;
       const headers = { 'Content-Type': 'application/json' };
       if (token) headers.Authorization = `Bearer ${token}`;
       const payload = JSON.stringify(body || {});
+      const timeoutMs = (opts && opts.timeoutMs) || 15000;
       const parse = (status, text) => {
+        if (status === 0) {
+          reject(opsUnreachableError('请求被拦截或连接中断'));
+          return;
+        }
         try {
           resolve({ status, body: JSON.parse(text || '{}') });
         } catch (_) {
-          reject(new Error(`工单系统返回非 JSON（HTTP ${status}）`));
+          reject(classifyOpsHttpFailure(status, text));
         }
       };
 
@@ -4118,16 +4152,54 @@
           url,
           headers,
           data: payload,
-          timeout: 30000,
+          timeout: timeoutMs,
           onload: r => parse(r.status, r.responseText),
-          onerror: () => reject(new Error('无法连接工单系统，请确认网络/内网正常')),
-          ontimeout: () => reject(new Error('工单系统响应超时'))
+          onerror: r => reject(opsUnreachableError(r && r.status ? `网络错误 HTTP ${r.status}` : '网络不可达或连接被拒')),
+          ontimeout: () => reject(opsUnreachableError('连接超时'))
         });
         return;
       }
       fetch(url, { method: 'POST', headers, body: payload })
         .then(async r => parse(r.status, await r.text()))
-        .catch(() => reject(new Error('无法连接工单系统')));
+        .catch(() => reject(opsUnreachableError('网络不可达或跨域连接失败')));
+    });
+  }
+
+  /* 轻探针：判断运维系统是否网络可达（避免无缓存登录态时在外网盲开死页签并误报“登录态失效”） */
+  function probeOpsReachable(timeoutMs = 5000) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return Promise.reject(opsUnreachableError('当前浏览器处于离线状态'));
+    }
+    if (typeof GM_xmlhttpRequest !== 'function') {
+      return Promise.resolve(true);
+    }
+    return new Promise((resolve, reject) => {
+      GM_xmlhttpRequest({
+        method: 'POST',
+        url: `${OPS_API_BASE}/1.0.0/work-order/meta`,
+        headers: { 'Content-Type': 'application/json' },
+        data: '{}',
+        timeout: timeoutMs,
+        onload: r => {
+          if (r.status === 0 || r.status === 407 || r.status === 502 || r.status === 503 || r.status === 504) {
+            reject(classifyOpsHttpFailure(r.status, r.responseText));
+            return;
+          }
+          try {
+            JSON.parse(r.responseText || '{}');
+            resolve(true);
+          } catch (_) {
+            const err = classifyOpsHttpFailure(r.status, r.responseText);
+            if (isOpsUnreachableError(err)) {
+              reject(err);
+              return;
+            }
+            resolve(true);
+          }
+        },
+        onerror: r => reject(opsUnreachableError(r && r.status ? `网络错误 HTTP ${r.status}` : '网络不可达或连接被拒')),
+        ontimeout: () => reject(opsUnreachableError('连接超时'))
+      });
     });
   }
 
@@ -4152,6 +4224,8 @@
     } else {
       gmDel(OPS_SESSION_KEY);
     }
+    /* 无缓存登录态前先快速探测运维域名连通性：未连公司内网时直接明确报错，不开死页签、不误判为未登录 */
+    await probeOpsReachable(5000);
     const started = Date.now();
     const opened = openOpsSyncTab();
     const deadline = started + (opened ? 12000 : 1000);
@@ -4188,6 +4262,9 @@
     if (typeof GM_xmlhttpRequest !== 'function') {
       throw new Error('当前环境不支持跨域附件上传');
     }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw opsUnreachableError('当前浏览器处于离线状态');
+    }
     const fd = new FormData();
     fd.append('file', file);
     fd.append('fileMd5', [file.name || 'file', file.size || 0, file.lastModified || 0].join('-'));
@@ -4200,9 +4277,14 @@
         data: fd,
         timeout: 120000,
         onload: async r => {
+          if (r.status === 0) {
+            reject(opsUnreachableError('请求被拦截或连接中断'));
+            return;
+          }
           let body = {};
           try { body = JSON.parse(r.responseText || '{}'); } catch (_) {
-            reject(new Error('附件上传响应解析失败'));
+            const err = classifyOpsHttpFailure(r.status, r.responseText);
+            reject(isOpsUnreachableError(err) ? err : new Error('附件上传响应解析失败'));
             return;
           }
           const isAuthErr = r.status === 401 || /token|登录|授权|认证|过期|expire/i.test(String(body.msg || ''));
@@ -4231,8 +4313,8 @@
             fileSize: Number(file.size || 0)
           });
         },
-        onerror: () => reject(new Error('附件上传失败，无法连接工单系统')),
-        ontimeout: () => reject(new Error('附件上传超时'))
+        onerror: r => reject(opsUnreachableError(r && r.status ? `网络错误 HTTP ${r.status}` : '网络不可达或连接被拒')),
+        ontimeout: () => reject(opsUnreachableError('附件上传连接超时'))
       });
     });
   }
@@ -4267,6 +4349,10 @@
     gmSet(TICKET_HISTORY_KEY, (Array.isArray(list) ? list : []).slice(0, TICKET_HISTORY_MAX));
   }
 
+  function isTicketTerminal(rec) {
+    return Boolean(rec && rec.status === 'COMPLETED');
+  }
+
   /* 提交成功后记录一条工单（按 orderNo 去重，新记录置顶） */
   function recordTicketHistory(info) {
     if (!info || (!info.orderNo && !info.id)) return;
@@ -4274,6 +4360,7 @@
     const list = loadTicketHistory().filter(r => String(r.orderNo || '') !== orderNo);
     list.unshift({ ...info, orderNo, createdAt: Number(info.createdAt) || Date.now() });
     saveTicketHistory(list);
+    if (typeof updateTicketInboxBadge === 'function') updateTicketInboxBadge();
   }
 
   /* 首次打开面板时用既有「已建工单」缓存播种历史（只有 id/orderNo/at，其余字段等同步回填） */
@@ -4296,7 +4383,7 @@
   }
 
   /* 与运维 work-order/page 记录合并：优先按 orderNo、其次按内部 id 匹配，
-     更新状态并回填播种记录缺失的标题/连接器/描述。纯函数，便于测试。 */
+     更新状态/处理人/标题并回填播种记录缺失字段。纯函数，便于测试。 */
   function mergeTicketStatuses(localList, opsRecords) {
     const byOrderNo = new Map();
     const byId = new Map();
@@ -4315,18 +4402,25 @@
       next.statusName = String(ops.statusName || TICKET_STATUS_META[next.status]?.label || '');
       next.syncedAt = Date.now();
       if (!next.id && ops.id) next.id = String(ops.id);
-      if (!next.title && ops.title) next.title = String(ops.title);
+      if (ops.title) next.title = String(ops.title);
       if (!next.connectorName && ops.connectorName) next.connectorName = String(ops.connectorName);
       if (!next.description && ops.description) next.description = String(ops.description);
+      if (!next.tenantName && ops.tenantName) next.tenantName = String(ops.tenantName);
+      const handler = ops.handlerUserName || ops.handlerName || ops.assigneeName;
+      if (handler) next.handlerName = String(handler);
       if (!next.createdAt && ops.createTime) next.createdAt = Date.parse(ops.createTime) || next.createdAt;
+      if (ops.updateTime) next.updatedAt = Date.parse(ops.updateTime) || next.updatedAt || 0;
       return next;
     });
     return { list, matched };
   }
 
-  /* 同步查询区间：最早一条本地记录的创建日 → 今天（与 recentDaysRange 同为北京时区口径） */
+  /* 同步查询区间：优先取未完结记录的最早创建日 → 今天（若全已完结则覆盖全部记录） */
   function ticketHistorySyncRange(list) {
-    const times = (Array.isArray(list) ? list : []).map(r => Number(r && r.createdAt) || 0).filter(Boolean);
+    const arr = Array.isArray(list) ? list : [];
+    const active = arr.filter(r => r && !isTicketTerminal(r));
+    const source = active.length ? active : arr;
+    const times = source.map(r => Number(r && r.createdAt) || 0).filter(Boolean);
     const earliest = times.length ? Math.min.apply(null, times) : Date.now();
     const fmt = ts => {
       const d = new Date(ts);
@@ -4873,6 +4967,7 @@
       notice: '',
       result: null,
       authFailed: false,
+      netFailed: false,
       sourceButton: null,
       sourceOpTd: null,
       sourceKey: '',
@@ -5771,9 +5866,11 @@
     let inner = '';
     if (S.error) inner += `<div class="qsbt-errorbar">${ICONS.alert}<span>${esc(S.error)}</span></div>`;
     if (S.step === 'loading') {
-      const loadingInner = S.authFailed
-        ? `<div class="qsbt-authfail">未自动同步到工单系统登录态：请先在新打开的运维系统页签中登录，然后点击下方「重试」再次自动同步。</div>`
-        : `<div class="qsbt-loading"><span class="qsbt-spinner"></span><span>正在自动同步运维系统登录态并加载负责人…</span></div>`;
+      const loadingInner = S.netFailed
+        ? `<div class="qsbt-authfail">当前无法连接运维系统（${esc(OPS_HOST)}），这是网络/内网限制导致，<b>并非脚本代码问题</b>。若在外网请连接公司内网 VPN；若已在公司内网且开着全局代理/外部 VPN，请将运维域名加入直连绕过后点击下方「重试」。</div>`
+        : S.authFailed
+          ? `<div class="qsbt-authfail">未自动同步到工单系统登录态：请先在新打开的运维系统页签中登录，然后点击下方「重试」再次自动同步。</div>`
+          : `<div class="qsbt-loading"><span class="qsbt-spinner"></span><span>正在自动同步运维系统登录态并加载负责人…</span></div>`;
       return inner + renderSource(ctx) + loadingInner;
     }
     if (S.step === 'success') return renderSuccess();
@@ -6485,6 +6582,9 @@
   function renderFooter() {
     if (!S.open || S.step === 'success') return '';
     if (S.step === 'loading') {
+      if (S.netFailed) {
+        return `<footer class="qsbt-foot"><span class="note">运维系统不可达（未连内网/VPN）</span><button class="qsbt-btn ghost" data-a="close">关闭</button><button class="qsbt-btn primary" data-a="retry-load">重试</button></footer>`;
+      }
       if (S.authFailed) {
         return `<footer class="qsbt-foot"><span class="note">登录态自动同步失败</span><button class="qsbt-btn ghost" data-a="close">关闭</button><button class="qsbt-btn primary" data-a="retry-load">重试</button></footer>`;
       }
@@ -6650,6 +6750,7 @@
     S.step = 'loading';
     S.error = '';
     S.authFailed = false;
+    S.netFailed = false;
     render();
     if (S.previewMode) {
       S.meta = FALLBACK_TICKET_META;
@@ -6667,11 +6768,11 @@
       const issueType = inferIssueType(ctx);
       const [meta, tenants] = await Promise.all([
         opsPost('/1.0.0/work-order/meta', {}).catch(e => {
-          if (e.code === 'NEED_LOGIN') throw e;
+          if (e.code === 'NEED_LOGIN' || e.code === 'OPS_UNREACHABLE') throw e;
           return FALLBACK_TICKET_META;
         }),
         opsPost('/1.0.0/work-order/create/tenants', {}).catch(e => {
-          if (e.code === 'NEED_LOGIN') throw e;
+          if (e.code === 'NEED_LOGIN' || e.code === 'OPS_UNREACHABLE') throw e;
           return [];
         })
       ]);
@@ -6691,7 +6792,7 @@
       try {
         const [assigneeData, linkedItems] = await Promise.all([
           opsPost('/1.0.0/work-order/create/assignees', { issueType }).catch(e => {
-            if (e.code === 'NEED_LOGIN') throw e;
+            if (e.code === 'NEED_LOGIN' || e.code === 'OPS_UNREACHABLE') throw e;
             return [];
           }),
           loadWorkItems(ctx)
@@ -6699,7 +6800,7 @@
         assignees = assigneeData;
         workItems = linkedItems;
       } catch (e) {
-        if (e.code === 'NEED_LOGIN') throw e;
+        if (e.code === 'NEED_LOGIN' || e.code === 'OPS_UNREACHABLE') throw e;
       }
       S.assignees = normalizeAssignees(assignees);
       S.workItems = workItems;
@@ -6708,6 +6809,12 @@
       S.step = 'edit';
       render();
     } catch (e) {
+      if (e.code === 'OPS_UNREACHABLE') {
+        S.netFailed = true;
+        S.error = e.message;
+        render();
+        return;
+      }
       if (e.code === 'NEED_LOGIN') {
         /* 登录步已移除：展示详细同步失败信息并停在加载态等待用户重试 */
         S.authFailed = true;
@@ -6798,17 +6905,18 @@
     S.attachments = [];
     S.uploadingCount = 0;
     S.authFailed = false;
+    S.netFailed = false;
     ensureUI();
     render();
     try {
-      /* 不做前置登录校验（直接复用运维系统登录态）；首个请求若抛 NEED_LOGIN 则展示详细错误并支持重试 */
+      /* 不做前置登录校验（直接复用运维系统登录态）；首个请求若抛 NEED_LOGIN/OPS_UNREACHABLE 则展示详细错误并支持重试 */
       const [metaRes, tenantsRes] = await Promise.all([
         opsPost('/1.0.0/work-order/meta', {}).catch(e => {
-          if (e.code === 'NEED_LOGIN') throw e;
+          if (e.code === 'NEED_LOGIN' || e.code === 'OPS_UNREACHABLE') throw e;
           return null;
         }),
         opsPost('/1.0.0/work-order/create/tenants', {}).catch(e => {
-          if (e.code === 'NEED_LOGIN') throw e;
+          if (e.code === 'NEED_LOGIN' || e.code === 'OPS_UNREACHABLE') throw e;
           return [];
         })
       ]);
@@ -6829,7 +6937,7 @@
       const issueType = inferIssueType(ctx);
       const range0 = runDateRange(ctx);
       const safe = p => p.catch(e => {
-        if (e.code === 'NEED_LOGIN') throw e;
+        if (e.code === 'NEED_LOGIN' || e.code === 'OPS_UNREACHABLE') throw e;
         return null;
       });
       const [assigneeData, connectorsRaw, storesRaw, worksRaw, platformTree, desktopsRaw] = await Promise.all([
@@ -6883,6 +6991,12 @@
       render();
     } catch (e) {
       if (token !== S.reviewToken) return;
+      if (e.code === 'OPS_UNREACHABLE') {
+        S.netFailed = true;
+        S.error = e.message;
+        render();
+        return;
+      }
       if (e.code === 'NEED_LOGIN') {
         /* 登录步已移除：展示详细同步失败信息并停在加载态等待用户重试 */
         S.authFailed = true;
@@ -6923,6 +7037,11 @@
       if (!patchIssueTypeDom()) render();
     } catch (e) {
       S.issueLoading = false;
+      if (e.code === 'OPS_UNREACHABLE') {
+        S.error = e.message;
+        render();
+        return;
+      }
       if (e.code === 'NEED_LOGIN') {
         /* 登录步已移除：留在编辑步展示详细错误，修复登录态后可重试切换 */
         S.error = e.message;
@@ -6947,6 +7066,7 @@
     S.error = '';
     S.result = null;
     S.authFailed = false;
+    S.netFailed = false;
     ensureUI();
     /* 不做前置登录校验：直接复用运维系统登录态拉取目录，拿不到 token 时展示详细错误并支持重试 */
     await prepareForm();
@@ -7317,6 +7437,7 @@
         updateTicketRowBtn(S.sourceOpTd, { id: createdId, orderNo });
       }
       if (createdId) {
+        const assignee = S.assignees.find(a => a.userId === f.handlerUserId);
         recordTicketHistory({
           id: createdId,
           orderNo: String(data && data.orderNo || createdId),
@@ -7324,6 +7445,8 @@
           connectorName: String(f.connectorName || ''),
           description: String(f.description || ''),
           tenantId: String((S.context && S.context.tenantId) || ''),
+          tenantName: String((S.context && S.context.tenantName) || ''),
+          handlerName: String((assignee && assignee.label) || f.assigneeText || ''),
           status: 'PENDING',
           statusName: TICKET_STATUS_META.PENDING.label,
           syncedAt: Date.now()
@@ -7333,6 +7456,12 @@
       render();
       console.info(LOG_TAG, '工单创建成功', orderNo, S.context && S.context.planName, S.context && S.context.workUuid);
     } catch (e) {
+      if (e.code === 'OPS_UNREACHABLE') {
+        S.step = 'edit';
+        S.error = e.message;
+        render();
+        return;
+      }
       if (e.code === 'NEED_LOGIN') {
         openOpsSyncTab();
         S.step = 'edit';
@@ -10463,49 +10592,104 @@
   let ticketInboxRetryInterval = 0;
   let ticketInboxPanel = null;
   let ticketInboxPanelSync = null;   // 同步状态位引用（头部内层，不便反查）
+  let ticketInboxPanelLive = null;   // 复制反馈 live region（按钮外）
   let ticketInboxPanelSyncToken = 0;
-  const ticketInboxState = { syncing: false, error: '', needLogin: false, syncedAt: 0 };
+  const tiCopyTimers = new WeakMap();
+  const ticketInboxState = { syncing: false, error: '', errorCode: '', needLogin: false, syncedAt: 0, filter: 'all' };
 
   const TICKET_INBOX_CSS = `
-    #${TICKET_INBOX_BTN_ID} { display:inline-flex; align-items:center; }
+    #${TICKET_INBOX_BTN_ID} { position:relative; display:inline-flex; align-items:center; }
     #${TICKET_INBOX_BTN_ID} svg { width:1em; height:1em; }
+    .qsb-ti-badge {
+      position:absolute; top:-5px; right:-7px; min-width:16px; height:16px; padding:0 4px;
+      border-radius:999px; background:#ff4d4f; color:#fff; font-size:10px; font-weight:600;
+      line-height:16px; text-align:center; pointer-events:none; box-shadow:0 0 0 1.5px #fff;
+    }
     .qsb-ti-panel {
-      position:fixed; z-index:2147483643; width:430px; max-width:calc(100vw - 24px);
-      max-height:540px; display:flex; flex-direction:column;
+      position:fixed; z-index:2147483643; width:440px; max-width:calc(100vw - 24px);
+      max-height:min(560px, calc(100vh - 76px)); display:flex; flex-direction:column;
       background:#fff; border:1px solid #ececf1; border-radius:10px;
       box-shadow:0 8px 28px rgba(31,35,41,.16);
       font-size:13px; line-height:1.5; color:#333;
       animation:qsb-ti-in .15s ease; overflow:hidden;
     }
     @keyframes qsb-ti-in { from { opacity:0; transform:translateY(-4px); } to { opacity:1; transform:none; } }
+    @media (prefers-reduced-motion: reduce) { .qsb-ti-panel { animation:none; } }
     .qsb-ti-head {
       padding:11px 14px; border-bottom:1px solid #f0f0f3;
       display:flex; align-items:center; gap:10px; flex:none;
     }
     .qsb-ti-title { font-weight:600; font-size:14px; flex:none; }
     .qsb-ti-sync {
-      flex:1; min-width:0; font-size:12px; color:#999;
-      white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:right;
+      flex:1; min-width:0; display:flex; align-items:center; justify-content:flex-end; gap:6px;
+      font-size:12px; color:#999;
     }
-    .qsb-ti-sync .qsb-ti-act { color:#1677ff; cursor:pointer; margin-left:6px; user-select:none; }
+    .qsb-ti-sync-txt {
+      min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+    }
+    .qsb-ti-sync .qsb-ti-act { color:#1677ff; cursor:pointer; flex:none; user-select:none; background:none; border:0; padding:0; font:inherit; }
     .qsb-ti-sync .qsb-ti-act:hover { text-decoration:underline; }
-    .qsb-ti-list { overflow-y:auto; padding:6px 8px 8px; }
+    .qsb-ti-tabs {
+      display:flex; align-items:center; gap:14px; padding:0 14px;
+      border-bottom:1px solid #f0f0f3; flex:none; overflow-x:auto;
+    }
+    .qsb-ti-tab {
+      position:relative; flex:none; padding:7px 2px; border:0; background:none;
+      color:#6b7280; font-size:12px; line-height:1.4; cursor:pointer; white-space:nowrap;
+    }
+    .qsb-ti-tab:hover { color:#1d2129; }
+    .qsb-ti-tab[aria-selected="true"] { color:#1677ff; font-weight:600; }
+    .qsb-ti-tab[aria-selected="true"]::after {
+      content:""; position:absolute; inset:auto 0 0; border-block-end:2px solid #1677ff;
+    }
+    .qsb-ti-notice {
+      padding:9px 14px; font-size:12px; line-height:1.55; flex:none;
+      background:#fff7e6; border-bottom:1px solid #ffe7ba; color:#874d00;
+    }
+    .qsb-ti-notice strong { display:block; font-weight:600; margin-bottom:2px; color:#ad4e00; }
+    .qsb-ti-notice--net { background:#fff2f0; border-bottom-color:#ffccc7; color:#820014; }
+    .qsb-ti-notice--net strong { color:#cf1322; }
+    .qsb-ti-list { overflow-y:auto; padding:6px 8px 8px; flex:1; min-height:0; }
     .qsb-ti-list::-webkit-scrollbar { width:5px; }
     .qsb-ti-list::-webkit-scrollbar-thumb { background:#d9d9d9; border-radius:4px; }
+    .qsb-ti-card { position:relative; border-radius:6px; }
+    .qsb-ti-card:hover { background:#f5f7fa; }
     .qsb-ti-item { display:block; padding:8px 10px; border-radius:6px; color:inherit; text-decoration:none; }
-    .qsb-ti-item:hover { background:#f5f7fa; }
     .qsb-ti-placeholder { color:#c0c4cc; font-weight:400; }
     .qsb-ti-row1 { display:flex; align-items:center; gap:8px; }
     .qsb-ti-name { flex:1; min-width:0; font-weight:600; color:#1d2129;
       white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     .qsb-ti-status { display:inline-flex; align-items:center; gap:5px; font-size:12px; flex:none; }
     .qsb-ti-dot { width:8px; height:8px; border-radius:50%; flex:none; background:#bbb; }
-    .qsb-ti-row2 { display:flex; align-items:center; gap:8px; margin-top:3px; color:#86909c; font-size:12px; }
+    .qsb-ti-row2 { display:flex; align-items:center; gap:8px; margin-top:3px; padding-inline-end:28px; color:#86909c; font-size:12px; }
     .qsb-ti-connector { flex:1; min-width:0;
+      white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .qsb-ti-meta { flex:none; font-size:11.5px; color:#9ca3af; max-width:110px;
       white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     .qsb-ti-orderno { font-family:ui-monospace,Menlo,Consolas,monospace; flex:none; }
     .qsb-ti-desc { margin-top:3px; color:#6b7280; font-size:12px;
       white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .qsb-ti-copy {
+      position:absolute; right:8px; top:30px; min-width:24px; min-height:24px; padding:3px;
+      display:inline-flex; align-items:center; justify-content:center;
+      border:1px solid #e5e7eb; border-radius:5px; background:#fff; color:#6b7280; cursor:pointer;
+      transition:opacity .15s, color .15s, border-color .15s;
+    }
+    .qsb-ti-copy:hover { color:#1677ff; border-color:#91caff; }
+    .qsb-ti-copy[data-copied] { color:#389e0d; border-color:#b7eb8f; background:#f6ffed; opacity:1; }
+    .qsb-ti-copy[data-failed] { color:#cf1322; border-color:#ffa39e; background:#fff1f0; opacity:1; }
+    .qsb-ti-copy svg { width:13px; height:13px; }
+    @media (hover: hover) {
+      .qsb-ti-copy { opacity:0; }
+      .qsb-ti-card:hover .qsb-ti-copy,
+      .qsb-ti-card:focus-within .qsb-ti-copy,
+      .qsb-ti-copy:focus-visible,
+      .qsb-ti-copy[data-copied],
+      .qsb-ti-copy[data-failed] { opacity:1; }
+    }
+    .qsb-ti-live {
+      position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap;
+    }
     .qsb-ti-empty { padding:34px 0 30px; text-align:center; color:#999; }
     .qsb-ti-empty .qsb-ti-empty-sub { margin-top:5px; font-size:12px; color:#bbb; }
   `;
@@ -10551,12 +10735,36 @@
     return btn;
   }
 
+  function updateTicketInboxBadge() {
+    const btn = document.getElementById(TICKET_INBOX_BTN_ID);
+    if (!btn) return;
+    const activeCount = loadTicketHistory().filter(r => !isTicketTerminal(r)).length;
+    let badge = btn.querySelector('.qsb-ti-badge');
+    if (!activeCount) {
+      if (badge) badge.remove();
+      btn.title = '工单历史';
+      return;
+    }
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.className = 'qsb-ti-badge';
+      badge.setAttribute('aria-hidden', 'true');
+      btn.appendChild(badge);
+    }
+    badge.textContent = activeCount > 99 ? '99+' : String(activeCount);
+    btn.title = `工单历史（${activeCount} 条未完结）`;
+  }
+
   function mountTicketInboxButton() {
-    if (document.getElementById(TICKET_INBOX_BTN_ID)) return;
+    if (document.getElementById(TICKET_INBOX_BTN_ID)) {
+      updateTicketInboxBadge();
+      return;
+    }
     const anchor = findInboxAnchor();
     if (!anchor) return;
     /* 插到用户头像下拉之前（既有消息图标右侧），保持图标簇视觉次序 */
     anchor.insertBefore(buildInboxButton(), anchor.querySelector('div[class*="ant-dropdown-trigger"]'));
+    updateTicketInboxBadge();
   }
 
   function onInboxBtnClick(e) {
@@ -10567,25 +10775,89 @@
 
   function tiSyncStatusText() {
     if (ticketInboxState.syncing) return '同步中…';
-    if (ticketInboxState.error) return ticketInboxState.error;
+    if (ticketInboxState.error) {
+      if (ticketInboxState.errorCode === 'OPS_UNREACHABLE') return '未连内网 / 运维不可达';
+      if (ticketInboxState.errorCode === 'NEED_LOGIN') return '登录态已失效';
+      return ticketInboxState.error;
+    }
     if (ticketInboxState.syncedAt) {
       const d = new Date(ticketInboxState.syncedAt);
       const pad = n => String(n).padStart(2, '0');
       return `已同步 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
     }
+    const records = loadTicketHistory();
+    if (records.length && records.every(isTicketTerminal)) return '全部已完成';
     return '';
+  }
+
+  function tiFormatTime(ts) {
+    const n = Number(ts);
+    if (!n || !Number.isFinite(n)) return '';
+    const d = new Date(n);
+    const pad = x => String(x).padStart(2, '0');
+    const now = new Date();
+    const md = `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    return d.getFullYear() === now.getFullYear() ? md : `${d.getFullYear()}-${md}`;
+  }
+
+  const TI_COPY_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+  const TI_CHECK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+
+  function tiLegacyCopy(text) {
+    const field = document.createElement('textarea');
+    field.value = text;
+    field.setAttribute('readonly', '');
+    field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0';
+    document.body.appendChild(field);
+    field.select();
+    try { return Boolean(document.execCommand && document.execCommand('copy')); } catch (_) { return false; }
+    finally { field.remove(); }
+  }
+
+  async function tiCopyOrderNo(btn, orderNo) {
+    const text = String(orderNo || '').trim();
+    if (!text) return;
+    let ok = false;
+    try {
+      if (navigator && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      } else {
+        ok = tiLegacyCopy(text);
+      }
+    } catch (_) {
+      ok = tiLegacyCopy(text);
+    }
+    clearTimeout(tiCopyTimers.get(btn));
+    btn.removeAttribute('data-copied');
+    btn.removeAttribute('data-failed');
+    btn.setAttribute(ok ? 'data-copied' : 'data-failed', '');
+    btn.innerHTML = ok ? TI_CHECK_SVG : TI_COPY_SVG;
+    btn.title = ok ? `已复制 ${text}` : '复制失败';
+    if (ticketInboxPanelLive) {
+      ticketInboxPanelLive.textContent = ok ? `已复制工单号 ${text}` : '复制失败';
+    }
+    tiCopyTimers.set(btn, setTimeout(() => {
+      btn.removeAttribute('data-copied');
+      btn.removeAttribute('data-failed');
+      btn.innerHTML = TI_COPY_SVG;
+      btn.title = `复制工单号 ${text}`;
+      if (ticketInboxPanelLive) ticketInboxPanelLive.textContent = '';
+    }, 1800));
   }
 
   function tiRenderItem(rec) {
     const meta = TICKET_STATUS_META[rec.status] || null;
     const statusColor = meta ? meta.color : '#bbb';
     const statusLabel = rec.statusName || (meta && meta.label) || (rec.status ? String(rec.status) : '未同步');
+    const card = document.createElement('div');
+    card.className = 'qsb-ti-card';
     const item = document.createElement('a');
     item.className = 'qsb-ti-item';
     item.href = ticketDetailUrl(rec.id || rec.orderNo);
     item.target = '_blank';
     item.rel = 'noopener';
-    item.title = [rec.title, rec.connectorName, rec.description].filter(Boolean).join('\n');
+    item.title = [rec.title, rec.connectorName, rec.tenantName, rec.handlerName, rec.description].filter(Boolean).join('\n');
     const row1 = document.createElement('div');
     row1.className = 'qsb-ti-row1';
     row1.appendChild(tiSpan('qsb-ti-name' + (rec.title ? '' : ' qsb-ti-placeholder'), rec.title || '（无标题）'));
@@ -10596,12 +10868,29 @@
     row1.appendChild(status);
     const row2 = document.createElement('div');
     row2.className = 'qsb-ti-row2';
-    row2.appendChild(tiSpan('qsb-ti-connector' + (rec.connectorName ? '' : ' qsb-ti-placeholder'), rec.connectorName || '（无连接器）'));
+    const connText = rec.connectorName || '（无连接器）';
+    row2.appendChild(tiSpan('qsb-ti-connector' + (rec.connectorName ? '' : ' qsb-ti-placeholder'), connText));
+    const subMeta = [tiFormatTime(rec.createdAt), rec.handlerName || rec.tenantName].filter(Boolean).join(' · ');
+    if (subMeta) row2.appendChild(tiSpan('qsb-ti-meta', subMeta));
     row2.appendChild(tiSpan('qsb-ti-orderno', rec.orderNo));
     item.appendChild(row1);
     item.appendChild(row2);
     if (rec.description) item.appendChild(tiSpan('qsb-ti-desc', rec.description));
-    return item;
+    card.appendChild(item);
+    if (rec.orderNo) {
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'qsb-ti-copy';
+      copyBtn.setAttribute('aria-label', `复制工单号 ${rec.orderNo}`);
+      copyBtn.title = `复制工单号 ${rec.orderNo}`;
+      copyBtn.innerHTML = TI_COPY_SVG;
+      copyBtn.addEventListener('click', e => {
+        if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+        tiCopyOrderNo(copyBtn, rec.orderNo);
+      });
+      card.appendChild(copyBtn);
+    }
+    return card;
   }
 
   function tiClearChildren(el) {
@@ -10617,29 +10906,96 @@
     const listEl = ticketInboxPanel.querySelector('.qsb-ti-list');
     const syncEl = ticketInboxPanelSync;
     if (!listEl) return;
+    const records = loadTicketHistory();
     tiClearChildren(syncEl);
     const syncText = tiSyncStatusText();
-    if (syncText) {
-      syncEl.appendChild(document.createTextNode(syncText));
-      if (ticketInboxState.error) {
-        const act = document.createElement('span');
-        act.className = 'qsb-ti-act';
-        act.textContent = ticketInboxState.needLogin ? '打开运维系统' : '重试';
-        act.addEventListener('click', () => {
-          if (ticketInboxState.needLogin) {
-            ticketInboxState.error = '';
-            ticketInboxState.needLogin = false;
-            renderTicketInboxPanel();
-            openOpsSyncTab();
-          } else {
-            syncTicketInboxStatuses();
-          }
-        });
-        syncEl.appendChild(act);
-      }
+    if (syncText) syncEl.appendChild(tiSpan('qsb-ti-sync-txt', syncText));
+    if (ticketInboxState.error) {
+      const act = document.createElement('button');
+      act.type = 'button';
+      act.className = 'qsb-ti-act';
+      act.textContent = ticketInboxState.needLogin ? '打开运维系统' : '重试';
+      act.addEventListener('click', () => {
+        if (ticketInboxState.needLogin) {
+          ticketInboxState.error = '';
+          ticketInboxState.errorCode = '';
+          ticketInboxState.needLogin = false;
+          renderTicketInboxPanel();
+          openOpsSyncTab();
+        } else {
+          syncTicketInboxStatuses({ force: true });
+        }
+      });
+      syncEl.appendChild(act);
+    } else if (!ticketInboxState.syncing && records.length) {
+      const refreshBtn = document.createElement('button');
+      refreshBtn.type = 'button';
+      refreshBtn.className = 'qsb-ti-act';
+      refreshBtn.textContent = '刷新';
+      refreshBtn.addEventListener('click', () => syncTicketInboxStatuses({ force: true }));
+      syncEl.appendChild(refreshBtn);
     }
+
+    let tabs = ticketInboxPanel.querySelector('.qsb-ti-tabs');
+    if (records.length) {
+      const activeCnt = records.filter(r => !isTicketTerminal(r)).length;
+      const doneCnt = records.length - activeCnt;
+      const defs = [
+        { id: 'all', label: `全部 ${records.length}` },
+        { id: 'active', label: `处理中 ${activeCnt}` },
+        { id: 'done', label: `已完成 ${doneCnt}` }
+      ];
+      if (!tabs) {
+        tabs = document.createElement('div');
+        tabs.className = 'qsb-ti-tabs';
+        tabs.setAttribute('role', 'tablist');
+        tabs.setAttribute('aria-label', '工单状态筛选');
+        defs.forEach(def => {
+          const tab = document.createElement('button');
+          tab.type = 'button';
+          tab.className = 'qsb-ti-tab';
+          tab.setAttribute('role', 'tab');
+          tab.setAttribute('data-filter', def.id);
+          tab.addEventListener('click', () => {
+            if (ticketInboxState.filter === def.id) return;
+            ticketInboxState.filter = def.id;
+            renderTicketInboxPanel();
+          });
+          tabs.appendChild(tab);
+        });
+        ticketInboxPanel.insertBefore(tabs, listEl);
+      }
+      tabs.hidden = false;
+      defs.forEach(def => {
+        const tab = tabs.querySelector(`[data-filter="${def.id}"]`);
+        if (!tab) return;
+        tab.setAttribute('aria-selected', ticketInboxState.filter === def.id ? 'true' : 'false');
+        tab.textContent = def.label;
+      });
+    } else if (tabs) {
+      tabs.remove();
+    }
+
+    const oldNotice = ticketInboxPanel.querySelector('.qsb-ti-notice');
+    if (oldNotice) oldNotice.remove();
+    if (ticketInboxState.errorCode === 'OPS_UNREACHABLE' || ticketInboxState.errorCode === 'NEED_LOGIN') {
+      const notice = document.createElement('div');
+      notice.className = 'qsb-ti-notice' + (ticketInboxState.errorCode === 'OPS_UNREACHABLE' ? ' qsb-ti-notice--net' : '');
+      const heading = document.createElement('strong');
+      const body = document.createElement('span');
+      if (ticketInboxState.errorCode === 'OPS_UNREACHABLE') {
+        heading.textContent = '无法访问运维系统（非脚本问题）';
+        body.textContent = `当前无法连通运维系统（${OPS_HOST}），并非脚本故障。若在外网请连接公司内网 VPN；若已在内网且开着全局代理/外部 VPN，请将运维域名加入直连绕过规则后点「重试」。`;
+      } else {
+        heading.textContent = '尚未同步运维系统登录态';
+        body.textContent = '请先点右上角「打开运维系统」完成登录，再回到本页重新打开或刷新。';
+      }
+      notice.appendChild(heading);
+      notice.appendChild(body);
+      ticketInboxPanel.insertBefore(notice, listEl);
+    }
+
     tiClearChildren(listEl);
-    const records = loadTicketHistory();
     if (!records.length) {
       const empty = document.createElement('div');
       empty.className = 'qsb-ti-empty';
@@ -10651,12 +11007,25 @@
       listEl.appendChild(empty);
       return;
     }
-    records.forEach(rec => listEl.appendChild(tiRenderItem(rec)));
+    const filtered = ticketInboxState.filter === 'active'
+      ? records.filter(r => !isTicketTerminal(r))
+      : ticketInboxState.filter === 'done'
+        ? records.filter(isTicketTerminal)
+        : records;
+    if (!filtered.length) {
+      const empty = document.createElement('div');
+      empty.className = 'qsb-ti-empty';
+      empty.textContent = ticketInboxState.filter === 'active' ? '当前没有处理中的工单' : '暂无已完成的工单';
+      listEl.appendChild(empty);
+      return;
+    }
+    filtered.forEach(rec => listEl.appendChild(tiRenderItem(rec)));
   }
 
   function openTicketInboxPanel() {
     if (ticketInboxPanel) return;
     seedTicketHistoryFromCreated();
+    updateTicketInboxBadge();
     const panel = document.createElement('div');
     panel.className = 'qsb-ti-panel';
     panel.setAttribute('data-qsbt-ignore', '1');
@@ -10671,18 +11040,26 @@
     sync.className = 'qsb-ti-sync';
     head.appendChild(title);
     head.appendChild(sync);
+    const live = document.createElement('span');
+    live.className = 'qsb-ti-live';
+    live.setAttribute('role', 'status');
     const list = document.createElement('div');
     list.className = 'qsb-ti-list';
     panel.appendChild(head);
+    panel.appendChild(live);
     panel.appendChild(list);
     document.body.appendChild(panel);
     ticketInboxPanel = panel;
     ticketInboxPanelSync = sync;
-    /* 顶部图钉：面板右缘与按钮右缘对齐，展开在按钮下方 */
+    ticketInboxPanelLive = live;
+    /* 顶部图钉：面板右缘与按钮右缘对齐，展开在按钮下方，自适应视口高度避免裁剪 */
     const btn = document.getElementById(TICKET_INBOX_BTN_ID);
     if (btn && typeof btn.getBoundingClientRect === 'function') {
       const r = btn.getBoundingClientRect();
-      panel.style.top = `${Math.max(8, (r.bottom || 0) + 10)}px`;
+      const top = Math.max(8, (r.bottom || 0) + 10);
+      panel.style.top = `${top}px`;
+      const vh = window.innerHeight || document.documentElement.clientHeight || 900;
+      panel.style.maxHeight = `${Math.max(240, Math.min(560, vh - top - 16))}px`;
       const width = r.width || 20;
       panel.style.right = `${Math.max(8, (window.innerWidth || document.documentElement.clientWidth || 1920) - (r.right || width) - (20 - width) / 2)}px`;
     }
@@ -10699,6 +11076,7 @@
       ticketInboxPanel = null;
     }
     ticketInboxPanelSync = null;
+    ticketInboxPanelLive = null;
     document.removeEventListener('click', onInboxDocClick, true);
     document.removeEventListener('keydown', onInboxDocKeydown, true);
   }
@@ -10723,8 +11101,10 @@
     saveTicketHistory(merged);
     ticketInboxState.syncing = false;
     ticketInboxState.error = '';
+    ticketInboxState.errorCode = '';
     ticketInboxState.needLogin = false;
     ticketInboxState.syncedAt = Date.now();
+    updateTicketInboxBadge();
     if (ticketInboxPanel) renderTicketInboxPanel();
     return true;
   }
@@ -10732,27 +11112,55 @@
   function tiApplySyncError(e, token) {
     if (token !== ticketInboxPanelSyncToken) return;
     ticketInboxState.syncing = false;
-    ticketInboxState.needLogin = e && e.code === 'NEED_LOGIN';
+    ticketInboxState.errorCode = (e && e.code) ? String(e.code) : '';
+    ticketInboxState.needLogin = ticketInboxState.errorCode === 'NEED_LOGIN';
     ticketInboxState.error = ticketInboxState.needLogin
       ? '登录态已失效'
-      : `同步失败：${(e && e.message) || '未知错误'}`;
+      : ticketInboxState.errorCode === 'OPS_UNREACHABLE'
+        ? e.message
+        : `同步失败：${(e && e.message) || '未知错误'}`;
     if (ticketInboxPanel) renderTicketInboxPanel();
   }
 
-  async function syncTicketInboxStatuses() {
+  async function syncTicketInboxStatuses(opts) {
     const records = loadTicketHistory();
-    if (!records.length) return;   // 没有可同步对象，空态即可
+    const force = Boolean(opts && opts.force);
+    const targets = force ? records : records.filter(r => !isTicketTerminal(r));
     const token = ++ticketInboxPanelSyncToken;
+    if (!targets.length) {
+      /* 无待追踪工单（空态或全部已完结且非手动刷新）：只做轻量连通探针，不浪费分页查询 */
+      try {
+        await probeOpsReachable(4000);
+        if (token !== ticketInboxPanelSyncToken) return;
+        if (ticketInboxState.errorCode === 'OPS_UNREACHABLE') {
+          ticketInboxState.error = '';
+          ticketInboxState.errorCode = '';
+          if (ticketInboxPanel) renderTicketInboxPanel();
+        }
+      } catch (e) {
+        if (isOpsUnreachableError(e)) tiApplySyncError(e, token);
+      }
+      return;
+    }
     ticketInboxState.syncing = true;
     ticketInboxState.error = '';
+    ticketInboxState.errorCode = '';
     ticketInboxState.needLogin = false;
     if (ticketInboxPanel) renderTicketInboxPanel();
     try {
-      const range = ticketHistorySyncRange(records);
-      const orderNos = new Set(records.map(r => String(r.orderNo || '')).filter(Boolean));
-      const ids = new Set(records.map(r => String(r.id || '')).filter(Boolean));
-      const isHit = o => o && ((o.orderNo && orderNos.has(String(o.orderNo))) || (o.id && ids.has(String(o.id))));
+      const range = ticketHistorySyncRange(targets);
       const opsRecords = [];
+      const hitOrderNos = new Set();
+      const hitIds = new Set();
+      const ingestOps = page => {
+        page.forEach(o => {
+          if (!o) return;
+          opsRecords.push(o);
+          if (o.orderNo) hitOrderNos.add(String(o.orderNo));
+          if (o.id) hitIds.add(String(o.id));
+        });
+      };
+      const isRecHit = r => Boolean(r && ((r.orderNo && hitOrderNos.has(String(r.orderNo))) || (r.id && hitIds.has(String(r.id)))));
       for (let pageNo = 1; pageNo <= 4; pageNo++) {
         const biz = await opsPost('/1.0.0/work-order/page', {
           pageNo,
@@ -10766,10 +11174,36 @@
           createEndDate: range.createEndDate
         });
         const page = (biz && Array.isArray(biz.records)) ? biz.records : [];
-        opsRecords.push(...page);
-        if (records.every(r => opsRecords.some(isHit))) break;
+        ingestOps(page);
+        if (targets.every(isRecHit)) break;
         const pages = Number(biz && biz.pages) || 1;
         if (pageNo >= pages || pageNo >= 4 || !page.length) break;
+      }
+      /* 兜底补查：被新单挤出前 4 页的未完结老单，按单号日期缩小到单日定向拉取（最多补查 3 个日期） */
+      const missed = targets.filter(r => !isRecHit(r));
+      if (missed.length) {
+        const missedDays = Array.from(new Set(missed.map(r => parseOrderNoDate(r.orderNo)).filter(Boolean))).slice(0, 3);
+        for (const day of missedDays) {
+          for (let pageNo = 1; pageNo <= 2; pageNo++) {
+            const biz = await opsPost('/1.0.0/work-order/page', {
+              pageNo,
+              pageSize: 100,
+              issueTypes: [],
+              statuses: [],
+              createModes: [],
+              sortField: 'createTime',
+              sortOrder: 'descend',
+              createStartDate: day,
+              createEndDate: day
+            });
+            const page = (biz && Array.isArray(biz.records)) ? biz.records : [];
+            ingestOps(page);
+            if (missed.every(isRecHit)) break;
+            const pages = Number(biz && biz.pages) || 1;
+            if (pageNo >= pages || !page.length) break;
+          }
+          if (missed.every(isRecHit)) break;
+        }
       }
       tiApplySyncResult(opsRecords, token);
     } catch (e) {
