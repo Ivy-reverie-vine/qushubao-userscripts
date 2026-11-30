@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         取数宝后台助手
 // @namespace    https://dep.ai-indeed.com/qushubao-userscripts
-// @version      2.2.0
-// @description  任务运行记录店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 运维系统工单号直达 + 门户信封工单历史（状态同步与工单直达） + 门户问题反馈（纸飞机直达飞书表单） + 版本更新公告弹窗与在线使用手册 + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
+// @version      2.3.0
+// @description  任务运行记录日期 Tab 运行中徽章、店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 运维系统工单号直达 + 门户信封工单历史（状态同步与工单直达） + 门户问题反馈（纸飞机直达飞书表单） + 版本更新公告弹窗与在线使用手册 + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
 // @author       青藤 / 临夏
 // @icon         http://dep-cloud-fe-ops.ii-ai.tech/favicon.png
 // @match        https://dep.ai-indeed.com/*
@@ -29,7 +29,7 @@
   // 常量与配置
   // ═══════════════════════════════════════════════════════════════
   const LOG_TAG = '[qushubao-userscripts.user.js]';  // 控制台统一前缀，与脚本文件名一致
-  const VERSION = 'v2.2.0';            // 与头部 @version 保持一致，发版时同步修改
+  const VERSION = 'v2.3.0';            // 与头部 @version 保持一致，发版时同步修改
   const TASK_EXECUTE_ROUTE = /^\/mallQuan\/taskExecuteManagementV2/;  // 任务执行页路由，按此激活对应页面模块
   const TASK_MANAGEMENT_ROUTE = /^\/mallQuan\/taskManagement(?:\/|$)/; // 计划管理页路由
   const DATA_CENTER_ROUTE = /^\/mallQuan\/dataCenter/;                // 数据中心页路由
@@ -960,6 +960,84 @@
         vertical-align: middle;
       }
       .qsb-modal-ticket-btn:hover { background: #e6f7ff; border-color: #40a9ff; }
+
+      /* 运行记录日期 Tab 运行中任务徽章与浮层 */
+      @keyframes qsb-date-run-pulse {
+        0% { box-shadow: 0 0 0 0 rgba(22, 93, 255, 0.55); }
+        70% { box-shadow: 0 0 0 5px rgba(22, 93, 255, 0); }
+        100% { box-shadow: 0 0 0 0 rgba(22, 93, 255, 0); }
+      }
+      .qsb-date-run-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        height: 20px;
+        padding: 0 7px 0 6px;
+        border-radius: 9999px;
+        background: #E8F3FF;
+        border: 1px solid #BEDAFF;
+        color: #165DFF;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1;
+        white-space: nowrap;
+        box-sizing: border-box;
+        transition: background 0.15s ease, border-color 0.15s ease;
+      }
+      .qsb-date-run-badge:hover {
+        background: #D6E9FF;
+        border-color: #94BFFF;
+      }
+      .qsb-date-run-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #165DFF;
+        flex-shrink: 0;
+        animation: qsb-date-run-pulse 1.8s ease-out infinite;
+      }
+      .qsb-date-run-tip {
+        position: fixed;
+        z-index: 100002;
+        min-width: 240px;
+        max-width: 380px;
+        background: #fff;
+        border: 1px solid #E5E8EF;
+        border-radius: 8px;
+        box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+        padding: 10px 12px;
+        font-size: 12px;
+        color: #1D2129;
+        display: none;
+      }
+      .qsb-date-run-tip-hd {
+        margin-bottom: 6px;
+        padding-bottom: 6px;
+        border-bottom: 1px solid #F2F3F5;
+        font-weight: 600;
+        color: #165DFF;
+      }
+      .qsb-date-run-tip-list {
+        max-height: 200px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .qsb-date-run-tip-item {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .qsb-date-run-tip-name {
+        color: #1D2129;
+        line-height: 1.4;
+        word-break: break-all;
+      }
+      .qsb-date-run-tip-meta {
+        color: #86909C;
+        font-size: 11px;
+      }
     `;
     document.head.appendChild(style);
   }
@@ -2107,11 +2185,13 @@
         n.classList?.contains('qsb-highlight') ||
         n.classList?.contains('qsb-ticket-btn') ||
         n.classList?.contains('qsb-ticket-done-link') ||
-        n.classList?.contains('qsb-modal-ticket-btn')
+        n.classList?.contains('qsb-modal-ticket-btn') ||
+        n.classList?.contains('qsb-date-run-badge') ||
+        n.classList?.contains('qsb-date-run-tip')
       );
       const isOwnChange = mutations.every(m => {
         const t = m.target;
-        if (t.closest?.('.qsb-tooltip, .qsb-status-bar, .qsb-filter-bar, .qsb-filter-form-item, [data-qsb-bot-col], #qsb-ticket-root, #qsb-changelog-dialog, #qsb-changelog-btn, .qsb-ticket-btn, .qsb-ticket-done-link, .qsb-modal-ticket-btn')) return true;
+        if (t.closest?.('.qsb-tooltip, .qsb-status-bar, .qsb-filter-bar, .qsb-filter-form-item, [data-qsb-bot-col], #qsb-ticket-root, #qsb-changelog-dialog, #qsb-changelog-btn, .qsb-ticket-btn, .qsb-ticket-done-link, .qsb-modal-ticket-btn, .qsb-date-run-badge, .qsb-date-run-tip')) return true;
         if (t.classList?.contains('qsb-highlight')) return true;
         for (const n of m.addedNodes) {
           if (isBotColNode(n)) return true;
@@ -7503,11 +7583,292 @@
 })();
 
   // ═══════════════════════════════════════════════════════════════
-  // 注册：任务运行记录页（筛选 + 报错外显 + 机器人列 + 一键提工单）
+  // 日期 Tab 运行中任务徽章（按 exeOrder/record/new 一次拉取近一个月运行中单据）
+  // ═══════════════════════════════════════════════════════════════
+  const DATE_RUN_THROTTLE_MS = 3000;
+  const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+  const dateRunningMap = new Map(); // date(YYYY-MM-DD) -> Array<{ planId, planName, startTime, orderCount }>
+  let dateRunningFetchedAt = 0;
+  let dateRunningInFlight = false;
+  let dateRunningAbort = null;
+  let dateRunningTipEl = null;
+  let dateRunningTipHideTimer = null;
+  let dateRunningRenderTimer1 = null;
+  let dateRunningRenderTimer2 = null;
+
+  function groupRunningOrdersByDate(records) {
+    const grouped = new Map();
+    if (!Array.isArray(records)) return grouped;
+    for (const r of records) {
+      if (!r || typeof r !== 'object') continue;
+      const startTime = typeof r.startTime === 'string' ? r.startTime.trim() : '';
+      const date = startTime.slice(0, 10);
+      if (!DATE_KEY_RE.test(date)) continue;
+      let planMap = grouped.get(date);
+      if (!planMap) {
+        planMap = new Map();
+        grouped.set(date, planMap);
+      }
+      const key = String(r.planId || r.planName || r.exeOrderUuid || '');
+      if (!key) continue;
+      const existing = planMap.get(key);
+      if (existing) {
+        existing.orderCount += 1;
+      } else {
+        planMap.set(key, {
+          planId: r.planId != null ? String(r.planId) : '',
+          planName: r.planName || '未命名计划',
+          startTime,
+          orderCount: 1
+        });
+      }
+    }
+    const result = new Map();
+    for (const [date, planMap] of grouped.entries()) {
+      result.set(date, Array.from(planMap.values()));
+    }
+    return result;
+  }
+
+  function hideDateRunningTip() {
+    clearTimeout(dateRunningTipHideTimer);
+    dateRunningTipHideTimer = null;
+    if (dateRunningTipEl) dateRunningTipEl.style.display = 'none';
+  }
+
+  function scheduleHideDateRunningTip() {
+    clearTimeout(dateRunningTipHideTimer);
+    dateRunningTipHideTimer = setTimeout(() => {
+      dateRunningTipHideTimer = null;
+      if (dateRunningTipEl) dateRunningTipEl.style.display = 'none';
+    }, 160);
+  }
+
+  function ensureDateRunningTip() {
+    if (dateRunningTipEl && document.body.contains(dateRunningTipEl)) return dateRunningTipEl;
+    const tip = document.createElement('div');
+    tip.id = 'qsb-date-run-tip';
+    tip.className = 'qsb-date-run-tip';
+    tip.addEventListener('mouseenter', () => {
+      clearTimeout(dateRunningTipHideTimer);
+      dateRunningTipHideTimer = null;
+    });
+    tip.addEventListener('mouseleave', scheduleHideDateRunningTip);
+    document.body.appendChild(tip);
+    dateRunningTipEl = tip;
+    return tip;
+  }
+
+  function showDateRunningTip(badge, date) {
+    const items = dateRunningMap.get(date);
+    if (!items || !items.length) {
+      hideDateRunningTip();
+      return;
+    }
+    clearTimeout(dateRunningTipHideTimer);
+    dateRunningTipHideTimer = null;
+    const tip = ensureDateRunningTip();
+    tip.textContent = '';
+
+    const hd = document.createElement('div');
+    hd.className = 'qsb-date-run-tip-hd';
+    hd.textContent = `${date} 运行中（${items.length} 个计划）`;
+    tip.appendChild(hd);
+
+    const list = document.createElement('div');
+    list.className = 'qsb-date-run-tip-list';
+    for (const it of items) {
+      const row = document.createElement('div');
+      row.className = 'qsb-date-run-tip-item';
+      const nameEl = document.createElement('div');
+      nameEl.className = 'qsb-date-run-tip-name';
+      nameEl.textContent = it.planName;
+      const metaEl = document.createElement('div');
+      metaEl.className = 'qsb-date-run-tip-meta';
+      metaEl.textContent = `开始于 ${it.startTime}` + (it.orderCount > 1 ? ` · ${it.orderCount} 个执行单` : '');
+      row.appendChild(nameEl);
+      row.appendChild(metaEl);
+      list.appendChild(row);
+    }
+    tip.appendChild(list);
+
+    tip.style.display = 'block';
+    if (typeof badge.getBoundingClientRect === 'function') {
+      const r = badge.getBoundingClientRect();
+      const tw = tip.offsetWidth || 260;
+      const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1280;
+      const left = Math.max(12, Math.min(r.left + (r.width || 0) / 2 - tw / 2, vw - tw - 12));
+      tip.style.left = `${left}px`;
+      tip.style.top = `${r.bottom + 8}px`;
+    }
+  }
+
+  function renderDateRunningBadges() {
+    if (!isTaskExecuteActive()) return;
+    const tabs = Array.from(document.querySelectorAll('div[data-date]'))
+      .filter(el => DATE_KEY_RE.test(el.getAttribute('data-date') || ''));
+    if (!tabs.length) {
+      hideDateRunningTip();
+      return;
+    }
+
+    const strip = tabs[0].parentElement;
+    const wasNearRight = Boolean(
+      strip && typeof strip.scrollWidth === 'number' && typeof strip.clientWidth === 'number'
+      && (strip.scrollWidth - strip.clientWidth - (strip.scrollLeft || 0)) < 40
+    );
+
+    isSelfModifyingDOM = true;
+    try {
+      for (const tab of tabs) {
+        const date = tab.getAttribute('data-date');
+        const items = dateRunningMap.get(date);
+        const count = items ? items.length : 0;
+        const existing = tab.querySelector('.qsb-date-run-badge');
+
+        if (!count) {
+          if (existing) existing.remove();
+          continue;
+        }
+        if (existing) {
+          const numEl = existing.querySelector('.qsb-date-run-num');
+          if (numEl && numEl.textContent !== String(count)) numEl.textContent = String(count);
+          continue;
+        }
+
+        const badge = document.createElement('span');
+        badge.className = 'qsb-date-run-badge';
+        badge.setAttribute('data-qsb-date-run', date);
+        const dot = document.createElement('span');
+        dot.className = 'qsb-date-run-dot';
+        const num = document.createElement('span');
+        num.className = 'qsb-date-run-num';
+        num.textContent = String(count);
+        badge.appendChild(dot);
+        badge.appendChild(num);
+        badge.addEventListener('mouseenter', () => showDateRunningTip(badge, date));
+        badge.addEventListener('mouseleave', scheduleHideDateRunningTip);
+        tab.appendChild(badge);
+      }
+      if (strip && wasNearRight) {
+        strip.scrollLeft = strip.scrollWidth;
+      }
+    } finally {
+      isSelfModifyingDOM = false;
+    }
+  }
+
+  function getIndustryProductsParam() {
+    try {
+      return new URLSearchParams(location.search || '').get('industryProducts') || '1';
+    } catch (_) {
+      return '1';
+    }
+  }
+
+  function scheduleDateRunningRerender() {
+    clearTimeout(dateRunningRenderTimer1);
+    clearTimeout(dateRunningRenderTimer2);
+    dateRunningRenderTimer1 = setTimeout(() => {
+      dateRunningRenderTimer1 = null;
+      renderDateRunningBadges();
+    }, 150);
+    dateRunningRenderTimer2 = setTimeout(() => {
+      dateRunningRenderTimer2 = null;
+      renderDateRunningBadges();
+    }, 600);
+  }
+
+  function syncDateRunningCounts({ fromDateList = false, force = false } = {}) {
+    if (!isTaskExecuteActive()) return;
+    if (fromDateList) scheduleDateRunningRerender();
+    const hasDateTabs = Boolean(document.querySelector('div[data-date]'));
+    if (!fromDateList && !hasDateTabs) return;
+
+    const now = Date.now();
+    if (!force && (dateRunningInFlight || (dateRunningFetchedAt && now - dateRunningFetchedAt < DATE_RUN_THROTTLE_MS))) {
+      renderDateRunningBadges();
+      return;
+    }
+
+    if (dateRunningAbort) {
+      dateRunningAbort.abort();
+      dateRunningAbort = null;
+    }
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    dateRunningAbort = controller;
+    dateRunningInFlight = true;
+
+    portalPost('/exeOrder/record/new', {
+      pageNo: 1,
+      pageSize: 500,
+      industryProducts: getIndustryProductsParam(),
+      dateQuery: '1',
+      jobName: '',
+      rpaStatus: RPA_STATUS.RUNNING
+    }, { signal: controller?.signal, withMenuCode: true })
+      .then(res => {
+        if (!isTaskExecuteActive() || dateRunningAbort !== controller) return;
+        if (res && String(res.code) === '10000' && Array.isArray(res.bizData?.records)) {
+          const grouped = groupRunningOrdersByDate(res.bizData.records);
+          dateRunningMap.clear();
+          for (const [d, list] of grouped.entries()) dateRunningMap.set(d, list);
+          dateRunningFetchedAt = Date.now();
+          renderDateRunningBadges();
+        }
+      })
+      .catch(err => {
+        if (err && err.name === 'AbortError') return;
+      })
+      .finally(() => {
+        if (dateRunningAbort === controller) {
+          dateRunningAbort = null;
+          dateRunningInFlight = false;
+        }
+      });
+  }
+
+  function cleanupDateRunningBadges() {
+    if (dateRunningAbort) {
+      dateRunningAbort.abort();
+      dateRunningAbort = null;
+    }
+    dateRunningInFlight = false;
+    dateRunningFetchedAt = 0;
+    dateRunningMap.clear();
+    clearTimeout(dateRunningTipHideTimer);
+    dateRunningTipHideTimer = null;
+    clearTimeout(dateRunningRenderTimer1);
+    dateRunningRenderTimer1 = null;
+    clearTimeout(dateRunningRenderTimer2);
+    dateRunningRenderTimer2 = null;
+    isSelfModifyingDOM = true;
+    try {
+      document.querySelectorAll('.qsb-date-run-badge').forEach(el => el.remove());
+      if (dateRunningTipEl) {
+        dateRunningTipEl.remove();
+        dateRunningTipEl = null;
+      }
+    } finally {
+      isSelfModifyingDOM = false;
+    }
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  // 注册：任务运行记录页（筛选 + 报错外显 + 机器人列 + 一键提工单 + 日期运行中徽章）
   // ═══════════════════════════════════════════════════════════════
   onResponse('/job/record/new', {
     onRequest: tryExtractDateFromBody,      // 从请求体取 dateTime
-    onResponse: onListResponseReceived      // 从响应体取记录，排队预加载
+    onResponse(data, url, reqContext) {
+      onListResponseReceived(data, url, reqContext); // 从响应体取记录，排队预加载
+      syncDateRunningCounts();
+    }
+  });
+
+  onResponse('/record/date/list', {
+    onResponse() {
+      syncDateRunningCounts({ fromDateList: true });
+    }
   });
 
   registerPage({
@@ -7527,6 +7888,7 @@
       syncBotColumn();
       syncTicketButtons();
       bindResultModalTrigger();
+      syncDateRunningCounts();
 
       let retries = 0;
       const tryInject = () => {
@@ -7545,6 +7907,7 @@
             syncBotColumn();
             syncTicketButtons();
             attachTooltipListeners();
+            syncDateRunningCounts();
           }, 1000);
         } else {
           retries++;
@@ -7573,6 +7936,7 @@
       removeFieldSettingInjected();
       removeBotColumn(getMainTable());
       removeTicketButtons();
+      cleanupDateRunningBadges();
       TicketWizard.destroy();
       ticketRowBusy = false;
 
@@ -11330,6 +11694,19 @@
 
   /* 每次发版在数组首位追加新版本即可，首项 version 与顶部 VERSION 一致时升版自动弹出一次 */
   const CHANGELOG_RELEASES = [
+    {
+      version: 'v2.3.0',
+      date: '2026-11-30',
+      summary: '运行记录日期 Tab 新增「运行中任务」行内蓝胶囊徽章，悬停可查计划明细。',
+      items: [
+        {
+          tag: 'feat',
+          title: '日期 Tab 运行中任务徽章',
+          desc: '通过单次查询拉取近一个月运行中单据，在存在运行中任务的日期 Tab 右侧显示行内蓝胶囊计数，悬停查看运行中的计划名称、开始时间与执行单数。',
+          anchor: '#feat-task-execute',
+        },
+      ],
+    },
     {
       version: 'v2.2.0',
       date: '2026-11-30',

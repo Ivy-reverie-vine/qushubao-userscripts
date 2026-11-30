@@ -6050,4 +6050,186 @@ test('版本更新弹窗：已读版本不自动弹出，且文档站 index.html
   }
 });
 
+test('运行记录日期 Tab 运行中徽章：按日分组去重、零噪音挂载、浮层明细、节流与 teardown 清理', async () => {
+  function makeRichNode(tag = 'div') {
+    const attrs = {};
+    const listeners = {};
+    const node = {
+      tagName: String(tag).toUpperCase(),
+      id: '',
+      className: '',
+      textContent: '',
+      style: {},
+      children: [],
+      parentElement: null,
+      offsetWidth: 260,
+      classList: {
+        add(...cs) {
+          const set = new Set((node.className || '').split(/\s+/).filter(Boolean));
+          cs.forEach(c => set.add(c));
+          node.className = Array.from(set).join(' ');
+        },
+        remove(...cs) {
+          const set = new Set((node.className || '').split(/\s+/).filter(Boolean));
+          cs.forEach(c => set.delete(c));
+          node.className = Array.from(set).join(' ');
+        },
+        contains(c) { return (node.className || '').split(/\s+/).includes(c); }
+      },
+      setAttribute(k, v) { attrs[k] = String(v); },
+      getAttribute(k) { return k in attrs ? attrs[k] : null; },
+      hasAttribute(k) { return k in attrs; },
+      removeAttribute(k) { delete attrs[k]; },
+      appendChild(c) {
+        if (!c) return c;
+        c.parentElement = node;
+        node.children.push(c);
+        return c;
+      },
+      remove() {
+        if (node.parentElement) {
+          const idx = node.parentElement.children.indexOf(node);
+          if (idx >= 0) node.parentElement.children.splice(idx, 1);
+          node.parentElement = null;
+        }
+      },
+      contains(target) {
+        if (target === node) return true;
+        return node.children.some(c => typeof c.contains === 'function' && c.contains(target));
+      },
+      addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+      removeEventListener(type, fn) {
+        if (listeners[type]) listeners[type] = listeners[type].filter(f => f !== fn);
+      },
+      dispatch(type, evt = {}) {
+        (listeners[type] || []).forEach(fn => fn(evt));
+      },
+      getBoundingClientRect() { return { left: 1000, right: 1032, top: 178, bottom: 198, width: 32, height: 20 }; },
+      querySelector(sel) { return node.querySelectorAll(sel)[0] || null; },
+      querySelectorAll(sel) {
+        const out = [];
+        const match = el => {
+          if (sel === 'div[data-date]') return el.tagName === 'DIV' && el.hasAttribute('data-date');
+          if (sel.startsWith('.')) return el.classList.contains(sel.slice(1));
+          if (sel.startsWith('#')) return el.id === sel.slice(1);
+          return false;
+        };
+        const walk = cur => {
+          for (const ch of cur.children) {
+            if (match(ch)) out.push(ch);
+            walk(ch);
+          }
+        };
+        walk(node);
+        return out;
+      },
+      closest: () => null,
+    };
+    return node;
+  }
+
+  const body = makeRichNode('body');
+  const head = makeRichNode('head');
+  const strip = makeRichNode('div');
+  strip.scrollWidth = 2000;
+  strip.clientWidth = 1400;
+  strip.scrollLeft = 580; // 距右端 20px (< 40px)
+  body.appendChild(strip);
+
+  const tabByDate = {};
+  for (const d of ['2026-11-28', '2026-11-29', '2026-11-30']) {
+    const tab = makeRichNode('div');
+    tab.setAttribute('data-date', d);
+    const label = makeRichNode('span');
+    label.textContent = d;
+    tab.appendChild(label);
+    strip.appendChild(tab);
+    tabByDate[d] = tab;
+  }
+
+  const customDocument = {
+    readyState: 'complete',
+    cookie: '',
+    body,
+    head,
+    documentElement: makeRichNode('html'),
+    getElementById(id) { return head.querySelector('#' + id) || body.querySelector('#' + id); },
+    createElement(tag) { return makeRichNode(tag); },
+    querySelector(sel) { return body.querySelector(sel); },
+    querySelectorAll(sel) { return body.querySelectorAll(sel); },
+    addEventListener() { },
+    removeEventListener() { },
+  };
+
+  let runningRecords = [
+    // 同一 19 位雪花 planId 在 11-30 有两条运行中执行单，应去重计为 1 个计划并累计 2 个执行单
+    { exeOrderUuid: 'eo-1', planId: '2125503548748763137', planName: '计划A-拼多多', startTime: '2026-11-30 18:10:01', rpaStatus: 1 },
+    { exeOrderUuid: 'eo-2', planId: '2125503548748763137', planName: '计划A-拼多多', startTime: '2026-11-30 18:15:00', rpaStatus: 1 },
+    { exeOrderUuid: 'eo-3', planId: '2125502748836274177', planName: '计划B-星级', startTime: '2026-11-30 18:53:02', rpaStatus: 1 },
+    { exeOrderUuid: 'eo-4', planId: '2100144468060602369', planName: '计划C-罗盘', startTime: '2026-11-29 15:40:03', rpaStatus: 1 },
+  ];
+
+  const env = createEnv({
+    pathname: TARGET,
+    customDocument,
+    onFetch(url, bodyObj) {
+      if (url.includes('/exeOrder/record/new')) {
+        assert.equal(bodyObj.rpaStatus, 1);
+        assert.equal(bodyObj.dateQuery, '1');
+        return { code: '10000', bizData: { total: String(runningRecords.length), pages: '1', records: runningRecords } };
+      }
+      return null;
+    }
+  });
+
+  env.boot();
+  await env.flushAsync();
+
+  const exeCalls1 = env.fetchCalls.filter(c => c.url.includes('/exeOrder/record/new'));
+  assert.equal(exeCalls1.length, 1, '进入带日期栏页面应拉取一次运行中单据');
+
+  // 11-28 为 0，不应挂载徽章；11-29 为 1；11-30 去重后为 2
+  assert.equal(tabByDate['2026-11-28'].querySelector('.qsb-date-run-badge'), null, '无运行中任务的日期不应挂载徽章');
+  const b29 = tabByDate['2026-11-29'].querySelector('.qsb-date-run-badge');
+  const b30 = tabByDate['2026-11-30'].querySelector('.qsb-date-run-badge');
+  assert.ok(b29 && b30, '有运行中任务的日期应挂载徽章');
+  assert.equal(b29.querySelector('.qsb-date-run-num').textContent, '1');
+  assert.equal(b30.querySelector('.qsb-date-run-num').textContent, '2');
+  assert.equal(strip.scrollLeft, 2000, '原本靠右滚到底时挂载徽章应自动补滚防右边缘裁切');
+
+  // 悬停 11-30 徽章应展示浮层明细，包含去重后的计划名和执行单计数
+  b30.dispatch('mouseenter');
+  const tip = body.querySelector('#qsb-date-run-tip');
+  assert.ok(tip && tip.style.display === 'block', '悬停徽章应显示浮层');
+  assert.equal(tip.querySelector('.qsb-date-run-tip-hd').textContent, '2026-11-30 运行中（2 个计划）');
+  const metas = tip.querySelectorAll('.qsb-date-run-tip-meta').map(m => m.textContent);
+  assert.ok(metas.some(t => t.includes('2 个执行单')), '同计划多执行单应在浮层标注执行单数量');
+
+  // 节流验证：短时间内再次触发 /record/date/list 响应不应重复请求接口
+  const xhrDate = new env.FakeXHR();
+  xhrDate.open('POST', '/frameWorkPortal/opt/qymall/1.0.0/record/date/list');
+  xhrDate.responseText = JSON.stringify({ code: '10000', bizData: [] });
+  xhrDate.send('{}');
+  xhrDate.fire('load');
+  await env.flushAsync();
+  assert.equal(env.fetchCalls.filter(c => c.url.includes('/exeOrder/record/new')).length, 1, '节流窗口内不应重复请求');
+
+  // 离开页面 teardown 应彻底清理徽章与浮层
+  env.push('/mallQuan/otherPage');
+  await env.flushAsync();
+  assert.equal(body.querySelectorAll('.qsb-date-run-badge').length, 0, 'teardown 应移除所有运行中徽章');
+  assert.equal(body.querySelector('#qsb-date-run-tip'), null, 'teardown 应移除浮层');
+
+  // 再次进入且 11-29 已全部结束，应重新拉取且仅保留 11-30 徽章
+  runningRecords = [
+    { exeOrderUuid: 'eo-3', planId: '2125502748836274177', planName: '计划B-星级', startTime: '2026-11-30 18:53:02', rpaStatus: 1 },
+  ];
+  env.push(TARGET);
+  await env.flushAsync();
+  assert.equal(env.fetchCalls.filter(c => c.url.includes('/exeOrder/record/new')).length, 2, '重入页面应重置节流并重新拉取');
+  assert.equal(tabByDate['2026-11-29'].querySelector('.qsb-date-run-badge'), null, '结束后对应日期徽章应消失');
+  assert.equal(tabByDate['2026-11-30'].querySelector('.qsb-date-run-num').textContent, '1');
+});
+
+
 
