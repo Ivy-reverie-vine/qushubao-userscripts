@@ -5,7 +5,7 @@
 ## 1. 项目边界与核心约束
 
 - **目标站点**：`https://dep.ai-indeed.com`（取数宝 / mallQuan 后台）与 `https://dep-cloud-fe-ops.ii-ai.tech`（取数宝运维系统，仅用于工单登录态桥接与工单号直达）。
-- **唯一产物**：`qushubao-userscripts.user.js`（单文件 IIFE）。
+- **核心产物**：`qushubao-userscripts.user.js`（单文件 IIFE 用户脚本）与 `index.html`（GitHub Pages 纯静态在线使用手册，同源托管于 `https://ivy-reverie-vine.github.io/qushubao-userscripts/`）。
 - **特权限制**：仅因跨域调用运维工单接口允许声明 `GM_xmlhttpRequest`、`GM_getValue`、`GM_setValue`、`GM_deleteValue`、`GM_openInTab`、`unsafeWindow` 与 `@connect dep-cloud-fe-ops.ii-ai.tech`；门户业务请求与剪贴板读写仍使用页面原生 API（`fetch` / `XMLHttpRequest` / `navigator.clipboard`），`fetch`/`XHR`/`history` 拦截挂载到 `unsafeWindow ?? window`。
 - **零依赖与纯内联**：禁止引入构建工具、打包器与 npm 依赖；样式必须动态注入 `<style>` 或行内样式，禁止外部外链。
 - **数据精度陷阱**：取数宝 19 位雪花 ID 全程必须保持 `string`，**严禁**使用 `parseInt` 或 `Number()` 转换。
@@ -45,13 +45,15 @@
 
 ## 4. 工作流与操作守卫（硬规则）
 
-### 版本号与 Commit（用户要求 commit 时一次性完成）
-1. **同步更新两处版本号**（必须完全一致）：
-   - 脚本头部注释：`// @version      x.y.z`
+### 版本号、更新公告与 Commit（用户要求 commit 时一次性完成）
+1. **同步更新版本号、内置公告与在线文档**（脚本升版时必须四处联动、完全一致）：
+   - 脚本头部注释：`// @version      x.y.z`（有新增大功能时同步维护 `@description`）
    - 脚本常量：`const VERSION = 'vx.y.z'`
+   - 脚本内置更新弹窗：`CHANGELOG_RELEASES` 数组首位追加对应 `vx.y.z` 条目（含 `date`、`summary`、`items` 及指向手册的 `anchor`），保证用户升版后首次进入门户自动弹出新版本介绍。
+   - 在线使用手册（`index.html`）：同步更新顶栏/安装按钮/更新日志标题中的最新版本号，在 `#changelog` 首位补充对应版本条目并迁移「当前版本」标记；若有新增功能、按钮、FAQ 或页面交互变化，必须同步更新对应功能章节，且确保 `CHANGELOG_RELEASES` 引用的所有 `#anchor` 在 `index.html` 中真实存在（由 `tests/core.test.mjs` 校验）。
 2. **Git Commit**：使用中文规范提交信息 `type(scope): 摘要`。
 3. **禁止自动 Push**：除非用户明确下达推送指令（如“推送 / push”），否则 commit 即止。
-4. **免升版例外**：仅修改 `AGENTS.md`、`docs/`、`tests/` 等非脚本文件时无需升版。
+4. **免升版例外**：仅修改 `AGENTS.md`、`docs/`、`tests/` 或 `index.html` 纯文案/样式微调等非脚本代码变更时无需升版。
 
 ### 测试验证
 - **测试命令**：`node --test tests/core.test.mjs`
