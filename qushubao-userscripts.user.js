@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         取数宝后台助手
 // @namespace    https://dep.ai-indeed.com/qushubao-userscripts
-// @version      2.0.0
-// @description  任务运行记录店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 运维系统工单号直达 + 门户信封工单历史（状态同步与工单直达） + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
+// @version      2.1.0
+// @description  任务运行记录店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 运维系统工单号直达 + 门户信封工单历史（状态同步与工单直达） + 门户问题反馈（纸飞机直达飞书表单） + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
 // @author       青藤 / 临夏
 // @icon         http://dep-cloud-fe-ops.ii-ai.tech/favicon.png
 // @match        https://dep.ai-indeed.com/*
@@ -29,7 +29,7 @@
   // 常量与配置
   // ═══════════════════════════════════════════════════════════════
   const LOG_TAG = '[qushubao-userscripts.user.js]';  // 控制台统一前缀，与脚本文件名一致
-  const VERSION = 'v2.0.0';            // 与头部 @version 保持一致，发版时同步修改
+  const VERSION = 'v2.1.0';            // 与头部 @version 保持一致，发版时同步修改
   const TASK_EXECUTE_ROUTE = /^\/mallQuan\/taskExecuteManagementV2/;  // 任务执行页路由，按此激活对应页面模块
   const TASK_MANAGEMENT_ROUTE = /^\/mallQuan\/taskManagement(?:\/|$)/; // 计划管理页路由
   const DATA_CENTER_ROUTE = /^\/mallQuan\/dataCenter/;                // 数据中心页路由
@@ -10582,11 +10582,19 @@
   });
 
   // ═══════════════════════════════════════════════════════════════
-  // 功能 6：门户信封按钮（工单历史面板）。全局一次性组件：
-  // 内核 matchPage() 首个命中且仅单激活页，信封必须跨页常驻，
+  // 功能 6：门户信封按钮（工单历史面板）与反馈按钮。全局一次性组件：
+  // 内核 matchPage() 首个命中且仅单激活页，Header 图标必须跨页常驻，
   // 因此不走 registerPage，自管幂等挂载（MutationObserver 抗 SPA 重渲染）。
   // ═══════════════════════════════════════════════════════════════
   const TICKET_INBOX_BTN_ID = 'qsb-ticket-inbox-btn';
+  const FEEDBACK_BTN_ID = 'qsb-feedback-btn';
+  const FEEDBACK_FORM_URL = 'https://vcnqg4onvmmf.feishu.cn/share/base/form/shrcnImjab6eRQbiLypRNhz9ogh';
+  const FEEDBACK_MODULE_ROUTES = [
+    [TASK_EXECUTE_ROUTE, '任务执行记录'],
+    [TASK_MANAGEMENT_ROUTE, '计划管理'],
+    [DATA_CENTER_ROUTE, '数据中心'],
+    [ACCOUNT_STORE_ROUTE, '店铺账号管理'],
+  ];
   const TICKET_INBOX_STYLE_ID = 'qsb-ticket-inbox-style';
   let ticketInboxObserver = null;
   let ticketInboxRetryInterval = 0;
@@ -10598,8 +10606,8 @@
   const ticketInboxState = { syncing: false, error: '', errorCode: '', needLogin: false, syncedAt: 0, filter: 'all' };
 
   const TICKET_INBOX_CSS = `
-    #${TICKET_INBOX_BTN_ID} { position:relative; display:inline-flex; align-items:center; }
-    #${TICKET_INBOX_BTN_ID} svg { width:1em; height:1em; }
+    #${TICKET_INBOX_BTN_ID}, #${FEEDBACK_BTN_ID} { position:relative; display:inline-flex; align-items:center; }
+    #${TICKET_INBOX_BTN_ID} svg, #${FEEDBACK_BTN_ID} svg { width:1em; height:1em; }
     .qsb-ti-badge {
       position:absolute; top:-5px; right:-7px; min-width:16px; height:16px; padding:0 4px;
       border-radius:999px; background:#ff4d4f; color:#fff; font-size:10px; font-weight:600;
@@ -10711,14 +10719,14 @@
 
   /* 头部右侧图标簇：headerMenu（CSS Modules 哈希类）内、含用户头像下拉的 flex 容器。
      哈希后缀会随发版漂移，统一用 [class*=] 包含匹配。 */
-  function findInboxAnchor() {
+  function findHeaderCluster() {
     const header = document.querySelector('div[class*="headerMenu"]');
     if (!header) return null;
     const trigger = header.querySelector('div[class*="ant-dropdown-trigger"]');
     if (!trigger) return null;
     const cluster = trigger.parentElement;
     if (!cluster || cluster === header || !String(cluster.className || '').includes('flex')) return null;
-    return cluster;
+    return { cluster, trigger };
   }
 
   function buildInboxButton() {
@@ -10755,16 +10763,102 @@
     btn.title = `工单历史（${activeCount} 条未完结）`;
   }
 
+  function detectFeedbackModule(pathname = (typeof location !== 'undefined' ? location.pathname : '')) {
+    const path = String(pathname || '');
+    for (const [re, label] of FEEDBACK_MODULE_ROUTES) {
+      if (re.test(path)) return label;
+    }
+    return path && path !== '/' ? `取数宝门户 (${path})` : '取数宝门户';
+  }
+
+  function formatFeedbackTime(date = new Date()) {
+    const d = date instanceof Date ? date : new Date(date);
+    const pad = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+
+  function buildFeedbackFormUrl({
+    pathname = (typeof location !== 'undefined' ? location.pathname : ''),
+    nickName = getPortalNickName(),
+    version = VERSION,
+    now = new Date(),
+  } = {}) {
+    const pairs = [
+      ['prefill_产品类型', '取数宝后台助手'],
+      ['hide_产品类型', '1'],
+      ['prefill_进度', '待评估'],
+      ['hide_进度', '1'],
+      ['prefill_版本号', String(version || VERSION)],
+      ['hide_版本号', '1'],
+      ['prefill_提交时间', formatFeedbackTime(now)],
+      ['hide_提交时间', '1'],
+      ['prefill_功能模块', detectFeedbackModule(pathname)],
+    ];
+    const reporter = String(nickName || '').trim();
+    if (reporter) pairs.push(['prefill_反馈人', reporter]);
+    const qs = pairs.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');
+    return `${FEEDBACK_FORM_URL}?${qs}`;
+  }
+
+  function openFeedbackForm() {
+    const url = buildFeedbackFormUrl();
+    if (typeof GM_openInTab === 'function') {
+      GM_openInTab(url, { active: true, insert: true });
+      return url;
+    }
+    try { pageWin.open?.(url, '_blank', 'noopener,noreferrer'); } catch (_) { }
+    return url;
+  }
+
+  function buildFeedbackButton() {
+    const btn = document.createElement('span');
+    btn.id = FEEDBACK_BTN_ID;
+    btn.className = 'anticon text-[#8B909F] hover:text-main-color text-[20px] cursor-pointer';
+    btn.setAttribute('data-qsbt-ignore', '1');
+    btn.setAttribute('role', 'button');
+    btn.setAttribute('tabindex', '0');
+    btn.setAttribute('aria-label', '问题与需求反馈');
+    btn.title = '问题与需求反馈';
+    btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+      + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+      + '<line x1="22" y1="2" x2="11" y2="13"></line>'
+      + '<polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>';
+    btn.addEventListener('click', e => {
+      if (e && typeof e.preventDefault === 'function') e.preventDefault();
+      openFeedbackForm();
+    });
+    btn.addEventListener('keydown', e => {
+      if (e && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        openFeedbackForm();
+      }
+    });
+    return btn;
+  }
+
+  function mountFeedbackButton() {
+    if (document.getElementById(FEEDBACK_BTN_ID)) return;
+    const found = findHeaderCluster();
+    if (!found) return;
+    found.cluster.insertBefore(buildFeedbackButton(), found.trigger);
+  }
+
   function mountTicketInboxButton() {
     if (document.getElementById(TICKET_INBOX_BTN_ID)) {
       updateTicketInboxBadge();
       return;
     }
-    const anchor = findInboxAnchor();
-    if (!anchor) return;
-    /* 插到用户头像下拉之前（既有消息图标右侧），保持图标簇视觉次序 */
-    anchor.insertBefore(buildInboxButton(), anchor.querySelector('div[class*="ant-dropdown-trigger"]'));
+    const found = findHeaderCluster();
+    if (!found) return;
+    /* 插到反馈按钮（若有）或用户头像下拉之前，保持 [信封, 反馈, 头像] 视觉次序 */
+    const ref = document.getElementById(FEEDBACK_BTN_ID) || found.trigger;
+    found.cluster.insertBefore(buildInboxButton(), ref);
     updateTicketInboxBadge();
+  }
+
+  function mountHeaderButtons() {
+    mountTicketInboxButton();
+    mountFeedbackButton();
   }
 
   function onInboxBtnClick(e) {
@@ -11223,6 +11317,8 @@
     }
     const btn = document.getElementById(TICKET_INBOX_BTN_ID);
     if (btn) btn.remove();
+    const feedbackBtn = document.getElementById(FEEDBACK_BTN_ID);
+    if (feedbackBtn) feedbackBtn.remove();
     const style = document.getElementById(TICKET_INBOX_STYLE_ID);
     if (style) style.remove();
   }
@@ -11230,21 +11326,27 @@
   function ensureTicketInbox() {
     if (!document.body) return;
     ensureTicketInboxStyle();
-    if (document.getElementById(TICKET_INBOX_BTN_ID)) {
+    const bothMounted = Boolean(
+      document.getElementById(TICKET_INBOX_BTN_ID) && document.getElementById(FEEDBACK_BTN_ID)
+    );
+    if (bothMounted) {
       /* 已挂载：轮询期结束；后续 SPA 重渲染由观察者看守补挂 */
       if (ticketInboxRetryInterval) {
         clearInterval(ticketInboxRetryInterval);
         ticketInboxRetryInterval = 0;
       }
       if (!ticketInboxObserver) {
-        ticketInboxObserver = new MutationObserver(() => mountTicketInboxButton());
+        ticketInboxObserver = new MutationObserver(() => mountHeaderButtons());
         ticketInboxObserver.observe(document.body, { childList: true, subtree: true });
       }
       return;
     }
-    mountTicketInboxButton();
+    mountHeaderButtons();
+    const mountedNow = Boolean(
+      document.getElementById(TICKET_INBOX_BTN_ID) && document.getElementById(FEEDBACK_BTN_ID)
+    );
     /* 首次挂载前用轮询等 SPA 头部渲染；挂载成功（下一次轮询或本次）后切换为观察者看守 */
-    if (!document.getElementById(TICKET_INBOX_BTN_ID) && !ticketInboxRetryInterval) {
+    if (!mountedNow && !ticketInboxRetryInterval) {
       ticketInboxRetryInterval = setInterval(ensureTicketInbox, 1000);
     }
   }
@@ -11257,6 +11359,11 @@
     getState: () => ({ ...ticketInboxState, open: Boolean(ticketInboxPanel), mounted: Boolean(document.getElementById(TICKET_INBOX_BTN_ID)) }),
     merge: mergeTicketStatuses,
     record: recordTicketHistory
+  };
+  pageWin.__QSB_FEEDBACK__ = {
+    buildUrl: buildFeedbackFormUrl,
+    open: openFeedbackForm,
+    getModule: detectFeedbackModule,
   };
 
   if (typeof pageWin.__qsbCleanup === 'function') {

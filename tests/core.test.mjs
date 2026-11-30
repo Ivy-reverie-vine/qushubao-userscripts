@@ -5900,3 +5900,60 @@ test('门户信封优化：跳过已完结单、超4页老单按单号日补查�
   assert.equal(btn.querySelector('.qsb-ti-badge'), null, '全部已完结时角标应消失');
 });
 
+test('门户反馈按钮：头部顺序挂载、点击/键盘打开预填飞书表单、路由识别与清理', async () => {
+  const env = createInboxEnv({ gmStore: {}, pageResponse: null });
+  await env.drain();
+
+  const inboxBtn = env.body.querySelector('#qsb-ticket-inbox-btn');
+  const fbBtn = env.body.querySelector('#qsb-feedback-btn');
+  assert.ok(inboxBtn && fbBtn, '信封与反馈按钮都应挂载到头部图标簇');
+
+  const idxInbox = env.cluster.children.indexOf(inboxBtn);
+  const idxFb = env.cluster.children.indexOf(fbBtn);
+  const idxTrigger = env.cluster.children.indexOf(env.trigger);
+  assert.ok(idxInbox >= 0 && idxFb > idxInbox && idxTrigger > idxFb, '图标顺序应为 [信封, 反馈, 用户头像]');
+
+  // 点击触发 GM_openInTab
+  fbBtn.dispatch('click');
+  assert.equal(env.syncTabOpens.length, 1, '点击反馈按钮应打开飞书表单标签页');
+  const openedUrl = new URL(env.syncTabOpens[0]);
+  assert.equal(openedUrl.origin + openedUrl.pathname, 'https://vcnqg4onvmmf.feishu.cn/share/base/form/shrcnImjab6eRQbiLypRNhz9ogh');
+  assert.equal(openedUrl.searchParams.get('prefill_产品类型'), '取数宝后台助手');
+  assert.equal(openedUrl.searchParams.get('hide_产品类型'), '1');
+  assert.equal(openedUrl.searchParams.get('prefill_进度'), '待评估');
+  assert.equal(openedUrl.searchParams.get('hide_进度'), '1');
+  assert.equal(openedUrl.searchParams.get('hide_版本号'), '1');
+  assert.ok(/^v\d+\.\d+\.\d+/.test(openedUrl.searchParams.get('prefill_版本号') || ''), '应预填脚本版本号');
+  assert.equal(openedUrl.searchParams.get('hide_提交时间'), '1');
+  assert.ok(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(openedUrl.searchParams.get('prefill_提交时间') || ''), '应预填本地提交时间');
+  assert.equal(openedUrl.searchParams.get('prefill_功能模块'), '取数宝门户 (/mallQuan/market)');
+  assert.equal(openedUrl.searchParams.get('prefill_反馈人'), null, '无昵称时不应拼接空反馈人');
+
+  // 键盘 Enter 同样触发
+  fbBtn.dispatch('keydown', { key: 'Enter', preventDefault() { } });
+  assert.equal(env.syncTabOpens.length, 2, 'Enter 键应可触发反馈打开');
+
+  // 路由识别与显式昵称预填
+  const fbApi = env.pageWinObj.__QSB_FEEDBACK__;
+  assert.equal(fbApi.getModule('/mallQuan/taskExecuteManagementV2'), '任务执行记录');
+  assert.equal(fbApi.getModule('/mallQuan/taskManagement/list'), '计划管理');
+  assert.equal(fbApi.getModule('/mallQuan/dataCenter'), '数据中心');
+  assert.equal(fbApi.getModule('/mallQuan/accountStoreManagement'), '店铺账号管理');
+
+  const withUser = new URL(fbApi.buildUrl({
+    pathname: '/mallQuan/dataCenter',
+    nickName: '临夏',
+    version: 'v2.0.0',
+    now: new Date(2026, 10, 30, 17, 45, 9),
+  }));
+  assert.equal(withUser.searchParams.get('prefill_功能模块'), '数据中心');
+  assert.equal(withUser.searchParams.get('prefill_反馈人'), '临夏');
+  assert.equal(withUser.searchParams.get('prefill_提交时间'), '2026-11-30 17:45:09');
+
+  // 清理钩子应移除两个 Header 按钮
+  env.pageWinObj.__qsbCleanup();
+  assert.equal(env.body.querySelector('#qsb-ticket-inbox-btn'), null);
+  assert.equal(env.body.querySelector('#qsb-feedback-btn'), null);
+});
+
+
