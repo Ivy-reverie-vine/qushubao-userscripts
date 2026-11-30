@@ -1,0 +1,1848 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>取数宝后台助手 · 使用手册与更新日志</title>
+  <meta name="description" content="取数宝后台 Tampermonkey 效率增强脚本在线使用手册、安装引导与版本更新日志。">
+  <style>
+    :root {
+      --bg-canvas: #f6f7f9;
+      --bg-surface: #ffffff;
+      --bg-subtle: #f1f4f8;
+      --border-soft: rgba(15, 23, 42, .09);
+      --border-strong: rgba(15, 23, 42, .16);
+      --text-main: #14181f;
+      --text-body: #374151;
+      --text-muted: #5c6676;
+      --brand: #1677ff;
+      --brand-hover: #0958d9;
+      --brand-soft: #edf5ff;
+      --brand-border: #bae0ff;
+      --green-fg: #15803d;
+      --green-bg: #e8f8ef;
+      --green-border: #bbf7d0;
+      --amber-fg: #b45309;
+      --amber-bg: #fff7e6;
+      --amber-border: #fde68a;
+      --red-fg: #b91c1c;
+      --red-bg: #fef2f2;
+      --red-border: #fecaca;
+      --purple-fg: #6d28d9;
+      --purple-bg: #f5f3ff;
+      --topbar-h: 60px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html {
+      scroll-behavior: smooth;
+      scroll-padding-top: calc(var(--topbar-h) + 24px);
+      background: var(--bg-canvas);
+      color: var(--text-main);
+      font-family: var(--font-sans);
+      font-size: 15px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+      scrollbar-color: #cbd5e1 transparent;
+      scrollbar-width: thin;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
+    }
+
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      caret-color: var(--brand);
+    }
+
+    ::selection {
+      background: #dbeafe;
+      color: #0b3d91;
+    }
+
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; border: 2px solid transparent; background-clip: content-box; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; border: 2px solid transparent; background-clip: content-box; }
+
+    a {
+      color: var(--brand);
+      text-underline-offset: 3px;
+      text-decoration-thickness: 1px;
+    }
+    a:hover { color: var(--brand-hover); }
+
+    :focus-visible {
+      outline: 2px solid var(--brand);
+      outline-offset: 2px;
+      border-radius: 4px;
+    }
+
+    code, .mono {
+      font-family: var(--font-mono);
+      font-size: .88em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    code {
+      padding: 1px 6px;
+      border-radius: 5px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-soft);
+      color: #0f172a;
+    }
+
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    /* ─── 顶栏 ─── */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      height: var(--topbar-h);
+      background: rgba(255, 255, 255, .92);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border-soft);
+    }
+
+    .topbar-inner {
+      max-width: 1220px;
+      height: 100%;
+      margin: 0 auto;
+      padding: 0 20px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--text-main);
+      font-weight: 700;
+      font-size: 15.5px;
+      letter-spacing: -0.015em;
+      flex: none;
+    }
+
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: var(--brand);
+      color: #fff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: none;
+    }
+
+    .ver-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--brand-soft);
+      border: 1px solid var(--brand-border);
+      color: var(--brand-hover);
+      font-size: 12px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      text-decoration: none;
+    }
+
+    .search-box {
+      position: relative;
+      flex: 1;
+      max-width: 340px;
+      margin-inline-start: auto;
+    }
+
+    .search-box svg {
+      position: absolute;
+      left: 11px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 15px;
+      height: 15px;
+      color: var(--text-muted);
+      pointer-events: none;
+    }
+
+    .search-input {
+      width: 100%;
+      height: 36px;
+      padding: 0 42px 0 34px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-canvas);
+      color: var(--text-main);
+      font: inherit;
+      font-size: 13.5px;
+      transition: background .15s, border-color .15s, box-shadow .15s;
+    }
+
+    .search-input::placeholder { color: var(--text-muted); }
+    .search-input:focus {
+      outline: none;
+      background: #fff;
+      border-color: var(--brand);
+      box-shadow: 0 0 0 3px rgba(22, 119, 255, .12);
+    }
+
+    .search-kbd {
+      position: absolute;
+      right: 9px;
+      top: 50%;
+      transform: translateY(-50%);
+      padding: 1px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--border-strong);
+      background: #fff;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.4;
+      pointer-events: none;
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: none;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 36px;
+      padding: 0 14px;
+      border-radius: 8px;
+      font: inherit;
+      font-size: 13.5px;
+      font-weight: 500;
+      text-decoration: none;
+      cursor: pointer;
+      border: 1px solid transparent;
+      white-space: nowrap;
+      transition: background .15s, border-color .15s, color .15s;
+    }
+
+    .btn-primary {
+      background: var(--brand);
+      color: #fff;
+    }
+    .btn-primary:hover { background: var(--brand-hover); color: #fff; }
+
+    .btn-ghost {
+      background: #fff;
+      color: var(--text-main);
+      border-color: var(--border-strong);
+    }
+    .btn-ghost:hover { background: var(--bg-subtle); color: var(--text-main); }
+
+    .menu-toggle {
+      display: none;
+      width: 36px;
+      height: 36px;
+      padding: 0;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: #fff;
+      color: var(--text-main);
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex: none;
+    }
+
+    /* ─── 主体双栏布局 ─── */
+    .shell {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 28px 20px 72px;
+      display: grid;
+      grid-template-columns: 236px minmax(0, 1fr);
+      gap: 32px;
+      align-items: start;
+    }
+
+    .sidebar {
+      position: sticky;
+      top: calc(var(--topbar-h) + 24px);
+      max-height: calc(100dvh - var(--topbar-h) - 48px);
+      overflow-y: auto;
+      padding-right: 6px;
+    }
+
+    .nav-group { margin-bottom: 20px; }
+    .nav-group-title {
+      padding: 0 10px 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      letter-spacing: 0.02em;
+    }
+
+    .nav-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+
+    .nav-link {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      color: var(--text-body);
+      text-decoration: none;
+      font-size: 13.5px;
+      line-height: 1.4;
+      transition: background .12s, color .12s;
+    }
+
+    .nav-link:hover { background: rgba(15, 23, 42, .05); color: var(--text-main); }
+    .nav-link[aria-current="true"] {
+      background: var(--brand-soft);
+      color: var(--brand-hover);
+      font-weight: 600;
+    }
+
+    .nav-link svg { width: 15px; height: 15px; flex: none; opacity: .78; }
+    .nav-link[aria-current="true"] svg { opacity: 1; }
+
+    /* ─── 正文纸面 ─── */
+    .doc-paper {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-lg);
+      padding: 36px 44px 48px;
+      min-width: 0;
+    }
+
+    .doc-hero {
+      padding-bottom: 28px;
+      border-bottom: 1px solid var(--border-soft);
+    }
+
+    .doc-hero h1 {
+      margin: 0;
+      font-size: clamp(1.75rem, 2.8vw, 2.25rem);
+      line-height: 1.2;
+      letter-spacing: -0.025em;
+      font-weight: 700;
+      color: var(--text-main);
+      text-wrap: balance;
+    }
+
+    .doc-lead {
+      margin: 12px 0 0;
+      max-width: 66ch;
+      font-size: 15.5px;
+      color: var(--text-body);
+      line-height: 1.7;
+    }
+
+    .hero-bar {
+      margin-top: 22px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .hero-meta {
+      margin-top: 16px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    .hero-meta span { display: inline-flex; align-items: center; gap: 6px; }
+    .hero-meta svg { width: 14px; height: 14px; color: var(--brand); }
+
+    .search-status {
+      display: none;
+      margin: 18px 0 0;
+      padding: 10px 14px;
+      border-radius: 9px;
+      background: var(--brand-soft);
+      border: 1px solid var(--brand-border);
+      color: var(--brand-hover);
+      font-size: 13.5px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .search-status.is-visible { display: flex; }
+
+    /* ─── 章节排版 ─── */
+    .doc-section {
+      padding-top: 40px;
+      margin-top: 36px;
+      border-top: 1px solid var(--border-soft);
+    }
+    .doc-section:first-of-type {
+      margin-top: 0;
+      border-top: 0;
+      padding-top: 32px;
+    }
+    .doc-section[hidden] { display: none; }
+
+    .sec-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px 16px;
+      margin-bottom: 12px;
+    }
+
+    .doc-section h2 {
+      margin: 0;
+      font-size: 1.35rem;
+      line-height: 1.3;
+      letter-spacing: -0.02em;
+      color: var(--text-main);
+      text-wrap: balance;
+    }
+
+    .route-chip {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-muted);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-soft);
+      padding: 2px 8px;
+      border-radius: 6px;
+    }
+
+    .sec-intro {
+      margin: 0 0 18px;
+      max-width: 68ch;
+      color: var(--text-body);
+    }
+
+    .doc-section h3 {
+      margin: 24px 0 8px;
+      font-size: 1.02rem;
+      font-weight: 600;
+      color: var(--text-main);
+    }
+
+    .doc-section p {
+      margin: 0 0 12px;
+      max-width: 68ch;
+      color: var(--text-body);
+    }
+
+    /* ─── 步骤条 ─── */
+    .steps {
+      list-style: none;
+      margin: 18px 0 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      counter-reset: qsb-step;
+    }
+
+    .steps li {
+      position: relative;
+      padding: 14px 16px 14px 52px;
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-md);
+      background: #fbfcfd;
+      counter-increment: qsb-step;
+    }
+
+    .steps li::before {
+      content: counter(qsb-step);
+      position: absolute;
+      left: 16px;
+      top: 14px;
+      width: 24px;
+      height: 24px;
+      border-radius: 999px;
+      background: var(--brand);
+      color: #fff;
+      font-size: 12.5px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .steps strong { display: block; margin-bottom: 3px; color: var(--text-main); font-size: 14.5px; }
+    .steps p { margin: 0; font-size: 13.5px; color: var(--text-body); }
+
+    .dl-channels {
+      margin-top: 10px;
+      border-top: 1px dashed var(--border-soft);
+      padding-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      font-size: 13.2px;
+    }
+
+    .dl-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 10px;
+      color: var(--text-body);
+    }
+
+    .dl-browser {
+      min-width: 96px;
+      font-weight: 600;
+      color: var(--text-main);
+    }
+
+    .dl-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 9px;
+      border-radius: 6px;
+      background: #fff;
+      border: 1px solid var(--border-strong);
+      color: var(--brand-hover);
+      font-size: 12.5px;
+      font-weight: 500;
+      text-decoration: none;
+      transition: border-color .14s, background .14s;
+    }
+    .dl-link:hover { background: var(--brand-soft); border-color: var(--brand-border); color: var(--brand-hover); }
+    .dl-link--rec {
+      background: var(--brand-soft);
+      border-color: var(--brand-border);
+    }
+
+    .dl-note { font-size: 12.2px; color: var(--text-muted); }
+
+    .inline-guide {
+      margin-top: 10px;
+      border: 1px solid var(--border-soft);
+      border-radius: 8px;
+      background: #fff;
+      font-size: 13px;
+    }
+
+    .inline-guide summary {
+      padding: 8px 12px;
+      font-weight: 500;
+      color: var(--brand-hover);
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .inline-guide summary::-webkit-details-marker { display: none; }
+    .inline-guide summary::after {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-right: 1.6px solid var(--brand);
+      border-bottom: 1.6px solid var(--brand);
+      transform: rotate(45deg);
+      transition: transform .16s ease;
+      flex: none;
+    }
+    .inline-guide[open] summary::after { transform: rotate(-135deg); }
+    .inline-guide-body {
+      padding: 9px 12px 11px;
+      border-top: 1px solid var(--border-soft);
+      color: var(--text-body);
+      line-height: 1.65;
+    }
+    .inline-guide-body ol { margin: 0; padding-left: 18px; }
+    .inline-guide-body li { padding: 0; border: 0; background: none; margin-bottom: 4px; }
+    .inline-guide-body li::before { content: none; }
+    .inline-guide-body li:last-child { margin-bottom: 0; }
+
+    /* ─── 能力明细表 ─── */
+    .feat-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 14px 0 18px;
+      font-size: 13.8px;
+    }
+
+    .feat-table th {
+      text-align: left;
+      padding: 9px 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-muted);
+      background: var(--bg-canvas);
+      border-top: 1px solid var(--border-soft);
+      border-bottom: 1px solid var(--border-soft);
+    }
+
+    .feat-table td {
+      padding: 11px 12px;
+      border-bottom: 1px solid var(--border-soft);
+      vertical-align: top;
+      color: var(--text-body);
+    }
+
+    .feat-table td:first-child {
+      width: 28%;
+      font-weight: 600;
+      color: var(--text-main);
+    }
+
+    /* ─── 提示条（细边框+柔底，拒绝粗左边框） ─── */
+    .callout {
+      margin: 16px 0;
+      padding: 12px 15px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--brand-border);
+      background: var(--brand-soft);
+      color: #1e3a5f;
+      font-size: 13.5px;
+      line-height: 1.65;
+    }
+
+    .callout strong { color: #0b3d91; }
+
+    .callout--warn {
+      border-color: var(--amber-border);
+      background: var(--amber-bg);
+      color: #78350f;
+    }
+    .callout--warn strong { color: #92400e; }
+
+    /* ─── 色球图例 ─── */
+    .legend-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 18px;
+      margin: 10px 0 14px;
+      font-size: 13px;
+      color: var(--text-body);
+    }
+    .legend-item { display: inline-flex; align-items: center; gap: 7px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+    .dot--customer { background: #ef4444; }
+    .dot--platform { background: #f59e0b; }
+    .dot--flow { background: #8b5cf6; }
+
+    /* ─── 门户顶栏几何线框示意图 ─── */
+    .diagram-box {
+      margin: 18px 0 4px;
+      padding: 18px;
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-md);
+      background: #f9fafb;
+    }
+
+    .diagram-caption {
+      margin-top: 10px;
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+
+    .diagram-svg {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    /* ─── FAQ 手风琴 ─── */
+    .faq-list { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+
+    .faq-item {
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-md);
+      background: #fbfcfd;
+      overflow: hidden;
+    }
+
+    .faq-item summary {
+      padding: 13px 16px;
+      font-weight: 600;
+      font-size: 14.2px;
+      color: var(--text-main);
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .faq-item summary::-webkit-details-marker { display: none; }
+    .faq-item summary::after {
+      content: "";
+      width: 8px;
+      height: 8px;
+      border-right: 1.8px solid var(--text-muted);
+      border-bottom: 1.8px solid var(--text-muted);
+      transform: rotate(45deg);
+      transition: transform .18s ease;
+      flex: none;
+      margin-right: 2px;
+    }
+    .faq-item[open] summary::after { transform: rotate(-135deg); }
+    .faq-body {
+      padding: 0 16px 14px;
+      font-size: 13.8px;
+      color: var(--text-body);
+      border-top: 1px solid var(--border-soft);
+      padding-top: 12px;
+    }
+    .faq-body p:last-child { margin-bottom: 0; }
+
+    /* ─── 版本更新日志 ─── */
+    .cl-filters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 12px 0 20px;
+    }
+
+    .filter-chip {
+      padding: 4px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: #fff;
+      color: var(--text-body);
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all .14s;
+    }
+    .filter-chip:hover { border-color: var(--brand); color: var(--brand); }
+    .filter-chip[aria-pressed="true"] {
+      background: var(--brand);
+      border-color: var(--brand);
+      color: #fff;
+    }
+
+    .release-list { display: flex; flex-direction: column; gap: 22px; }
+
+    .release-entry {
+      padding-bottom: 22px;
+      border-bottom: 1px solid var(--border-soft);
+    }
+    .release-entry:last-child { border-bottom: 0; padding-bottom: 0; }
+    .release-entry[hidden] { display: none; }
+
+    .release-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+
+    .release-ver {
+      font-size: 1.08rem;
+      font-weight: 700;
+      color: var(--text-main);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .release-date {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .release-latest {
+      padding: 1px 8px;
+      border-radius: 999px;
+      background: var(--brand-soft);
+      color: var(--brand-hover);
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+
+    .release-items {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .release-items li {
+      display: flex;
+      align-items: baseline;
+      gap: 9px;
+      font-size: 13.8px;
+      color: var(--text-body);
+    }
+    .release-items li[hidden] { display: none; }
+
+    .tag {
+      flex: none;
+      padding: 1px 7px;
+      border-radius: 5px;
+      font-size: 11.5px;
+      font-weight: 600;
+      line-height: 1.55;
+    }
+    .tag--feat { background: var(--brand-soft); color: var(--brand-hover); }
+    .tag--improve { background: var(--green-bg); color: var(--green-fg); }
+    .tag--fix { background: var(--amber-bg); color: var(--amber-fg); }
+
+    /* ─── 参与共建与致谢 ─── */
+    .contrib-list {
+      list-style: none;
+      margin: 14px 0 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .contrib-list li {
+      padding: 12px 15px;
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-md);
+      background: #fbfcfd;
+      font-size: 13.8px;
+      color: var(--text-body);
+    }
+
+    .contrib-list strong {
+      display: block;
+      margin-bottom: 3px;
+      color: var(--text-main);
+      font-size: 14.2px;
+    }
+
+    .credit-people {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 10px;
+      margin: 12px 0 20px;
+    }
+
+    .credit-person {
+      display: flex;
+      align-items: flex-start;
+      gap: 11px;
+      padding: 12px 14px;
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-md);
+      background: #fbfcfd;
+      text-decoration: none;
+      color: inherit;
+      transition: border-color .14s, background .14s;
+    }
+
+    a.credit-person:hover {
+      border-color: var(--brand-border);
+      background: var(--brand-soft);
+      color: inherit;
+    }
+
+    .credit-avatar {
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      background: var(--brand-soft);
+      border: 1px solid var(--brand-border);
+      color: var(--brand-hover);
+      font-size: 14px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: none;
+      margin-top: 1px;
+    }
+
+    .credit-avatar--lead { background: #fff7e6; border-color: #fde68a; color: #b45309; }
+    .credit-avatar--host { background: #f5f3ff; border-color: #ddd6fe; color: #6d28d9; }
+    .credit-avatar--green { background: #e8f8ef; border-color: #bbf7d0; color: #15803d; }
+
+    .credit-head {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+
+    .credit-name {
+      font-weight: 600;
+      font-size: 14px;
+      color: var(--text-main);
+      line-height: 1.3;
+    }
+
+    .credit-badge {
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: var(--bg-subtle);
+      color: var(--text-muted);
+      font-size: 11.5px;
+      font-weight: 500;
+      line-height: 1.5;
+    }
+
+    .credit-role {
+      display: block;
+      margin-top: 4px;
+      font-size: 12.6px;
+      color: var(--text-muted);
+      line-height: 1.5;
+    }
+
+    .thanks-note {
+      margin: 16px 0 20px;
+      padding: 16px 18px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-soft);
+      background: #f9fafb;
+      color: var(--text-body);
+      font-size: 14px;
+      line-height: 1.75;
+    }
+
+    .thanks-note p { margin: 0 0 8px; max-width: none; }
+    .thanks-note p:last-child { margin-bottom: 0; }
+
+    .eco-list {
+      list-style: none;
+      margin: 10px 0 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 13.8px;
+      color: var(--text-body);
+    }
+
+    .eco-list li {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 4px 10px;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--border-soft);
+    }
+
+    .eco-list li:last-child { border-bottom: 0; }
+    .eco-list a, .eco-name { font-weight: 600; color: var(--text-main); }
+    .eco-list a:hover { color: var(--brand-hover); }
+
+    /* ─── 页脚 ─── */
+    .doc-footer {
+      margin-top: 40px;
+      padding-top: 20px;
+      border-top: 1px solid var(--border-soft);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12.8px;
+      color: var(--text-muted);
+    }
+
+    .copy-feedback {
+      font-size: 12.5px;
+      color: var(--green-fg);
+      font-weight: 500;
+    }
+
+    /* ─── 响应式 ─── */
+    @media (max-width: 960px) {
+      .shell {
+        grid-template-columns: 1fr;
+        gap: 0;
+        padding: 16px 14px 56px;
+      }
+
+      .menu-toggle { display: inline-flex; }
+
+      .sidebar {
+        display: none;
+        position: fixed;
+        inset: var(--topbar-h) 0 0 0;
+        z-index: 35;
+        max-height: none;
+        background: rgba(255, 255, 255, .98);
+        padding: 18px 20px 32px;
+        border-top: 1px solid var(--border-soft);
+      }
+      .sidebar.is-open { display: block; }
+
+      .doc-paper { padding: 24px 20px 36px; border-radius: 12px; }
+      .search-box { max-width: 220px; }
+      .topbar-actions .btn-ghost { display: none; }
+    }
+
+    @media (max-width: 600px) {
+      .search-box { display: none; }
+      .feat-table thead { display: none; }
+      .feat-table tr, .feat-table td { display: block; width: 100% !important; }
+      .feat-table td:first-child { padding-bottom: 2px; border-bottom: 0; }
+      .feat-table td:last-child { padding-top: 2px; padding-bottom: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <button type="button" class="menu-toggle" id="menuToggle" aria-label="展开目录" aria-expanded="false" aria-controls="docSidebar">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"></line><line x1="4" y1="12" x2="20" y2="12"></line><line x1="4" y1="18" x2="20" y2="18"></line></svg>
+      </button>
+
+      <a class="brand" href="#top">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path><path d="M8 7h8"></path><path d="M8 11h6"></path></svg>
+        </span>
+        <span>取数宝后台助手</span>
+      </a>
+      <a class="ver-pill" href="#changelog" title="查看版本更新日志">v2.2.0</a>
+
+      <div class="search-box">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+        <input id="docSearch" class="search-input" type="search" placeholder="搜索功能、按钮或问题…" aria-label="搜索手册内容">
+        <span class="search-kbd" aria-hidden="true">/</span>
+      </div>
+
+      <div class="topbar-actions">
+        <a class="btn btn-ghost" href="https://vcnqg4onvmmf.feishu.cn/share/base/form/shrcnImjab6eRQbiLypRNhz9ogh" target="_blank" rel="noopener noreferrer">问题反馈</a>
+        <a class="btn btn-primary" href="./qushubao-userscripts.user.js">安装 / 更新脚本</a>
+      </div>
+    </div>
+  </header>
+
+  <div class="shell" id="top">
+    <aside class="sidebar" id="docSidebar" aria-label="文档目录">
+      <div class="nav-group">
+        <div class="nav-group-title">快速开始</div>
+        <ul class="nav-list">
+          <li><a class="nav-link" href="#quickstart"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>安装与自动更新</a></li>
+        </ul>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-group-title">页面功能指南</div>
+        <ul class="nav-list">
+          <li><a class="nav-link" href="#feat-task-execute"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>任务运行记录</a></li>
+          <li><a class="nav-link" href="#feat-ticket"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>一键提工单与工单历史</a></li>
+          <li><a class="nav-link" href="#feat-task-mgmt"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>计划管理导出</a></li>
+          <li><a class="nav-link" href="#feat-data-center"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>数据中心导出与复制</a></li>
+          <li><a class="nav-link" href="#feat-account-store"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="7" y1="9" x2="17" y2="9"></line><line x1="7" y1="14" x2="13" y2="14"></line></svg>店铺账号管理</a></li>
+          <li><a class="nav-link" href="#feat-portal-tools"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v4l2.5 2.5"></path></svg>门户顶栏工具</a></li>
+        </ul>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-group-title">支持与记录</div>
+        <ul class="nav-list">
+          <li><a class="nav-link" href="#faq"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>常见问题排查</a></li>
+          <li><a class="nav-link" href="#changelog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v4l3 3"></path><circle cx="12" cy="12" r="9"></circle></svg>版本更新日志</a></li>
+        </ul>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-group-title">关于项目</div>
+        <ul class="nav-list">
+          <li><a class="nav-link" href="#security"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>权限与隐私说明</a></li>
+          <li><a class="nav-link" href="#contributing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"></circle><circle cx="6" cy="6" r="3"></circle><path d="M13 6h3a2 2 0 0 1 2 2v7"></path><line x1="6" y1="9" x2="6" y2="21"></line></svg>反馈与参与共建</a></li>
+          <li><a class="nav-link" href="#acknowledgments"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>致谢与贡献者</a></li>
+        </ul>
+      </div>
+    </aside>
+
+    <main class="doc-paper">
+      <div class="doc-hero">
+        <h1>取数宝后台助手使用手册</h1>
+        <p class="doc-lead">
+          面向取数宝后台（<code>dep.ai-indeed.com</code>）的 Tampermonkey 效率增强脚本。把日常高频的异常排查、一键提工单、工单状态追踪、在用连接器导出、表字段导出与店铺 ID 跨页检索直接融入原后台界面，零外部依赖、开箱即用。
+        </p>
+        <div class="hero-bar">
+          <a class="btn btn-primary" href="./qushubao-userscripts.user.js">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            一键安装 / 更新（v2.2.0）
+          </a>
+          <button type="button" class="btn btn-ghost" id="copyInstallBtn">复制脚本安装链接</button>
+          <span class="copy-feedback" id="copyFeedback" role="status" aria-live="polite"></span>
+        </div>
+        <div class="hero-meta">
+          <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>适用站点：dep.ai-indeed.com / dep-cloud-fe-ops.ii-ai.tech</span>
+          <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>更新源：GitHub Pages 自动检查更新</span>
+          <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>维护者：青藤 / 临夏</span>
+        </div>
+
+        <div class="search-status" id="searchStatus" role="status">
+          <span id="searchSummary"></span>
+          <button type="button" class="btn btn-ghost" id="clearSearchBtn" style="height:28px;padding:0 10px;font-size:12.5px;">清空搜索</button>
+        </div>
+      </div>
+
+      <!-- 1. 快速开始 -->
+      <section class="doc-section" id="quickstart" data-searchable>
+        <div class="sec-head">
+          <h2>安装与自动更新</h2>
+          <span class="route-chip">30 秒上手</span>
+        </div>
+        <p class="sec-intro">只需安装一次 Tampermonkey 浏览器扩展与本脚本，后续发布新版本会自动推送更新并在进入后台时弹出变更说明。</p>
+
+        <ol class="steps">
+          <li>
+            <strong>安装 Tampermonkey（篡改猴）浏览器扩展（国内免代理直连）</strong>
+            <p>按你使用的浏览器任选下方渠道直接下载安装，全部支持国内直连无需代理：</p>
+            <div class="dl-channels">
+              <div class="dl-row">
+                <span class="dl-browser">Edge 浏览器</span>
+                <a class="dl-link dl-link--rec" href="https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd" target="_blank" rel="noopener noreferrer">微软官方商店直达 ↗</a>
+                <span class="dl-note">最省心，国内直连点「获取」一键安装</span>
+              </div>
+              <div class="dl-row">
+                <span class="dl-browser">Chrome 浏览器</span>
+                <a class="dl-link" href="https://www.crxsoso.com/webstore/detail/dhdgffkkebhmkfjojejmpbldmpobfkfo" target="_blank" rel="noopener noreferrer">Crx搜搜离线包 ↗</a>
+                <a class="dl-link" href="https://chrome.zzzmh.cn/info/dhdgffkkebhmkfjojejmpbldmpobfkfo" target="_blank" rel="noopener noreferrer">极简插件备用 ↗</a>
+                <span class="dl-note">免代理下载 .crx / .zip 离线安装包</span>
+              </div>
+              <div class="dl-row">
+                <span class="dl-browser">其他浏览器</span>
+                <a class="dl-link" href="https://www.tampermonkey.net/" target="_blank" rel="noopener noreferrer">Tampermonkey 官网 ↗</a>
+                <span class="dl-note">支持 Firefox / Safari / Opera</span>
+              </div>
+            </div>
+            <details class="inline-guide">
+              <summary>Chrome 离线包（.crx / .zip）怎么安装？点击查看 3 步指引</summary>
+              <div class="inline-guide-body">
+                <ol>
+                  <li>在地址栏输入 <code>chrome://extensions/</code> 回车，打开右上角的 <strong>开发者模式</strong>。</li>
+                  <li>将下载好的 <code>.crx</code> 文件直接拖入扩展管理页面，弹窗点击「添加扩展程序」。（若提示程序包无效，可将后缀改为 <code>.zip</code> 解压后，点左上角「加载已解压的扩展程序」选择解压目录。）</li>
+                  <li>Chrome 120+ 请在篡改猴「详情」中确认开启 <strong>允许运行用户脚本</strong>（或保持开发者模式开启）。</li>
+                </ol>
+              </div>
+            </details>
+          </li>
+          <li>
+            <strong>点击顶部「安装 / 更新脚本」按钮</strong>
+            <p>浏览器会自动打开 Tampermonkey 安装确认页，点击「安装」或「更新」即可完成部署。</p>
+          </li>
+          <li>
+            <strong>刷新取数宝后台，确认顶栏图标出现</strong>
+            <p>进入 <code>https://dep.ai-indeed.com</code> 后，右上角用户头像左侧会出现 <strong>信封（工单历史）</strong>、<strong>纸飞机（问题反馈）</strong> 与 <strong>手册（更新说明）</strong> 三个图标，表示脚本已正常工作。</p>
+          </li>
+        </ol>
+
+        <div class="diagram-box" aria-label="取数宝门户右上角助手图标位置示意图">
+          <svg class="diagram-svg" viewBox="0 0 760 154" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="headerDiagramTitle">
+            <title id="headerDiagramTitle">取数宝门户右上角助手三个全局图标位置示意</title>
+            <!-- 门户顶栏底条 -->
+            <rect x="1" y="10" width="758" height="52" rx="10" fill="#FFFFFF" stroke="#DCE2EC"/>
+            <rect x="20" y="25" width="96" height="22" rx="5" fill="#EEF2F7"/>
+            <text x="68" y="40" text-anchor="middle" fill="#64748B" font-size="12" font-family="sans-serif">取数宝后台</text>
+            <!-- 三个注入图标的高亮容器 -->
+            <rect x="466" y="18" width="150" height="36" rx="8" fill="#EDF5FF" stroke="#91CAFF" stroke-dasharray="4 3"/>
+            <!-- 信封 -->
+            <g transform="translate(486, 26)" stroke="#1677FF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="3" width="16" height="14" rx="2"/>
+              <polyline points="2,5 10,11 18,5"/>
+            </g>
+            <circle cx="506" cy="28" r="5.5" fill="#FF4D4F" stroke="#FFFFFF" stroke-width="1.5"/>
+            <!-- 纸飞机 -->
+            <g transform="translate(534, 26)" stroke="#1677FF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="2" x2="9" y2="11"/>
+              <polygon points="18,2 12,18 9,11 2,8 18,2"/>
+            </g>
+            <!-- 手册 -->
+            <g transform="translate(580, 26)" stroke="#1677FF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 16.5v-12A2 2 0 0 1 5 2.5h12v16H5a2 2 0 0 1 0-4h12"/>
+              <path d="M7 6.5h6"/>
+              <path d="M7 9.5h4.5"/>
+            </g>
+            <circle cx="599" cy="27" r="3.5" fill="#FF4D4F" stroke="#FFFFFF" stroke-width="1.5"/>
+            <!-- 用户头像 -->
+            <circle cx="654" cy="36" r="13" fill="#E2E8F0"/>
+            <rect x="676" y="30" width="56" height="12" rx="4" fill="#E2E8F0"/>
+            <!-- 标注引线 -->
+            <line x1="496" y1="62" x2="496" y2="90" stroke="#94A3B8" stroke-width="1.2"/>
+            <line x1="543" y1="62" x2="543" y2="116" stroke="#94A3B8" stroke-width="1.2"/>
+            <line x1="590" y1="62" x2="590" y2="90" stroke="#94A3B8" stroke-width="1.2"/>
+            <!-- 标注胶囊 -->
+            <rect x="380" y="90" width="132" height="26" rx="6" fill="#FFFFFF" stroke="#CBD5E1"/>
+            <text x="446" y="107" text-anchor="middle" fill="#14181F" font-size="12" font-weight="600" font-family="sans-serif">信封 · 工单历史</text>
+
+            <rect x="477" y="116" width="132" height="26" rx="6" fill="#FFFFFF" stroke="#CBD5E1"/>
+            <text x="543" y="133" text-anchor="middle" fill="#14181F" font-size="12" font-weight="600" font-family="sans-serif">纸飞机 · 问题反馈</text>
+
+            <rect x="574" y="90" width="150" height="26" rx="6" fill="#FFFFFF" stroke="#CBD5E1"/>
+            <text x="649" y="107" text-anchor="middle" fill="#14181F" font-size="12" font-weight="600" font-family="sans-serif">手册 · 更新说明/文档</text>
+          </svg>
+          <div class="diagram-caption">顶栏三个按钮从左到右固定排布在用户头像左侧，跨页面常驻且不干扰原生菜单。</div>
+        </div>
+      </section>
+
+      <!-- 2. 任务运行记录 -->
+      <section class="doc-section" id="feat-task-execute" data-searchable>
+        <div class="sec-head">
+          <h2>任务运行记录</h2>
+          <span class="route-chip">/mallQuan/taskExecuteManagementV2</span>
+        </div>
+        <p class="sec-intro">把异常定位与机器人排查直接搬到主表格视图，不用逐条点开执行详情弹窗。</p>
+
+        <table class="feat-table">
+          <thead>
+            <tr>
+              <th>功能点</th>
+              <th>使用方式与效果</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>店铺名称筛选</td>
+              <td>在原生搜索栏自动注入「店铺名称」筛选输入与候选下拉，输入关键词即时过滤主表格行并高亮命中内容，支持与原生条件配合使用。</td>
+            </tr>
+            <tr>
+              <td>静默预加载与异常色球外显</td>
+              <td>后台按安全节奏静默拉取失败记录的报错归因，在状态旁直接展示分类色球；鼠标悬浮色球即可预览报错分类、错误码与详细异常摘要，无需反复点击详情弹窗。</td>
+            </tr>
+            <tr>
+              <td>「机器人」自定义列</td>
+              <td>在计划视图自动补充「机器人」列，展示当前计划绑定的机器人；完全接入原生「自定义字段」弹窗，支持勾选显隐和拖拽调整列顺序。</td>
+            </tr>
+            <tr>
+              <td>行内 / 弹窗「一键提工单」</td>
+              <td>失败任务行与执行结果弹窗右上角提供「一键提工单」入口，点击即可自动采集当前运行报错上下文进入提单向导。</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="legend-row" aria-label="报错归因色球分类说明">
+          <span class="legend-item"><span class="dot dot--customer"></span><strong>1xxx 客户侧</strong>（账号密码、授权、验证码等）</span>
+          <span class="legend-item"><span class="dot dot--platform"></span><strong>2xxx 平台侧</strong>（目标平台接口/页面变动等）</span>
+          <span class="legend-item"><span class="dot dot--flow"></span><strong>3xxx 流程侧</strong>（流程逻辑、脚本执行异常等）</span>
+        </div>
+      </section>
+
+      <!-- 3. 一键提工单与工单历史 -->
+      <section class="doc-section" id="feat-ticket" data-searchable>
+        <div class="sec-head">
+          <h2>一键提工单与工单历史</h2>
+          <span class="route-chip">门户 ↔ 运维系统直连</span>
+        </div>
+        <p class="sec-intro">打通取数宝后台与运维工单系统（<code>dep-cloud-fe-ops.ii-ai.tech</code>），从自动收集报错、提交工单到后续进度追踪全流程闭环。</p>
+
+        <table class="feat-table">
+          <thead>
+            <tr>
+              <th>功能点</th>
+              <th>使用方式与效果</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>智能上下文采集</td>
+              <td>自动展开执行订单内的失败 Work（成功 Work 不发多余请求），选中单条 Work 后自动联动对应连接器与报错详情，不覆盖你手动编辑过的描述。</td>
+            </tr>
+            <tr>
+              <td>四档优先级进度条</td>
+              <td>支持点击或拖拽选择 <strong>低 / 中 / 高 / 紧急</strong> 四档优先级，机器人默认「可停（全天 00:00–23:59）」，可按需调整可停时段。</td>
+            </tr>
+            <tr>
+              <td>免校验直连运维态 &amp; 附件预览</td>
+              <td>在运维系统登录后自动同步登录态，后续提单免重复校验直进编辑步；支持粘贴/上传截图并点击小眼睛放大预览。</td>
+            </tr>
+            <tr>
+              <td>门户顶栏「信封」工单历史</td>
+              <td>顶栏图标自动显示未完结工单数角标；展开面板支持按「全部 / 处理中 / 已完成」筛选、自动同步运维系统最新状态、一键复制工单号，点击条目直达运维系统对应工单详情页。</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="callout callout--warn">
+          <strong>网络环境说明：</strong>工单提交与状态同步依赖公司内网访问 <code>dep-cloud-fe-ops.ii-ai.tech</code>。若提示「无法访问运维系统（非脚本问题）」，请检查是否已连接公司内网 VPN，或将运维域名加入代理直连绕过规则。
+        </div>
+      </section>
+
+      <!-- 4. 计划管理导出 -->
+      <section class="doc-section" id="feat-task-mgmt" data-searchable>
+        <div class="sec-head">
+          <h2>计划管理导出</h2>
+          <span class="route-chip">/mallQuan/taskManagement</span>
+        </div>
+        <p class="sec-intro">拦截原生「下载」按钮，一键按需选择普通导出或整理好的「在用连接器」分析报表。</p>
+
+        <table class="feat-table">
+          <thead>
+            <tr>
+              <th>功能点</th>
+              <th>使用方式与效果</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>下载弹窗分流</td>
+              <td>点击页面原生「下载」后弹出选择框：点 <strong>普通导出计划</strong> 放行原导出逻辑；点 <strong>在用连接器导出</strong> 进入高级报表导出面板。</td>
+            </tr>
+            <tr>
+              <td>全历史累计运行次数</td>
+              <td>自动汇总所选计划的全历史累计运行次数（自动跨页去重），勾选范围较小时定向按计划查询，范围大时并发全量拉取，并可导出「闲置连接器」Sheet。</td>
+            </tr>
+            <tr>
+              <td>自定义字段与「仅次数」预设</td>
+              <td>支持勾选需要导出的列并自动记住个人字段偏好；使用「仅次数」预设可跳过店铺和表接口，极速拿到运行统计表；导出过程中随时可取消。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- 5. 数据中心导出与复制 -->
+      <section class="doc-section" id="feat-data-center" data-searchable>
+        <div class="sec-head">
+          <h2>数据中心导出与复制</h2>
+          <span class="route-chip">/mallQuan/dataCenter</span>
+        </div>
+        <p class="sec-intro">展开连接器表列表后，直接导出标准 Excel 表结构文档或一键复制启用表名清单，无须手抄字段。</p>
+
+        <table class="feat-table">
+          <thead>
+            <tr>
+              <th>功能点</th>
+              <th>使用方式与效果</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>单表导出 Excel</td>
+              <td>展开行内新增「导出Excel」列，点击单行链接即可下载该表的字段映射 Excel（含规范表头与前四行细边框）。</td>
+            </tr>
+            <tr>
+              <td>整连接器多 Sheet 导出</td>
+              <td>点击嵌套表表头的 <strong>导出Excel</strong> 文字入口，可将当前连接器下所有启用表一次性导出为同一个 <code>.xlsx</code> 文件（每张表独立一个 Sheet）。</td>
+            </tr>
+            <tr>
+              <td>复制启用表名</td>
+              <td>在嵌套表表头的「表中文名称」和「表英文名称」列头分别提供快捷复制按钮，一键复制所有启用表的中文名或英文名列表。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- 6. 店铺账号管理 -->
+      <section class="doc-section" id="feat-account-store" data-searchable>
+        <div class="sec-head">
+          <h2>店铺账号管理</h2>
+          <span class="route-chip">/mallQuan/accountStoreManagement</span>
+        </div>
+        <p class="sec-intro">不破坏原生搜索框体验，直接扩展按店铺 ID 与企业 ID 跨页全量检索，并在表格中直观展示完整 ID。</p>
+
+        <table class="feat-table">
+          <thead>
+            <tr>
+              <th>功能点</th>
+              <th>使用方式与效果</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>扩展原生搜索下拉</td>
+              <td>在搜索类型下拉中无侵入新增 <strong>店铺/企业ID</strong>、<strong>店铺ID</strong>、<strong>企业ID</strong> 三个选项；切换回原生选项时零干扰并自动还原表格。</td>
+            </tr>
+            <tr>
+              <td>跨页全量检索与高亮</td>
+              <td>选择 ID 维度搜索时自动按安全间隔拉取全量列表并做本地缓存，支持关键词精准匹配与高亮显示，并附带命中计数角标。</td>
+            </tr>
+            <tr>
+              <td>19 位雪花 ID 外显保真</td>
+              <td>在主表格「店铺名称」列后自动插入「店铺ID」「企业ID」两列，19 位雪花 ID 全程以字符串处理，绝不发生精度截断。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- 7. 门户顶栏工具 -->
+      <section class="doc-section" id="feat-portal-tools" data-searchable>
+        <div class="sec-head">
+          <h2>门户顶栏全局工具</h2>
+          <span class="route-chip">全站常驻</span>
+        </div>
+        <p class="sec-intro">无论停留在取数宝哪个子页面，顶栏右上角始终提供三个高频工具入口。</p>
+
+        <table class="feat-table">
+          <thead>
+            <tr>
+              <th>顶栏按钮</th>
+              <th>作用与交互细节</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>信封 · 工单历史</td>
+              <td>查看历史提交的工单、未完结角标、状态自动同步、单号复制与一键直达运维详情页。</td>
+            </tr>
+            <tr>
+              <td>纸飞机 · 问题与需求反馈</td>
+              <td>一键打开飞书反馈表单，自动预填产品类型、当前所在功能模块、脚本版本号、本地提交时间与门户登录昵称，省去手动填基础信息。</td>
+            </tr>
+            <tr>
+              <td>手册 · 更新说明与在线文档</td>
+              <td>脚本升版后首次进入后台自动弹出一次更新介绍弹窗（读后按版本号记账不再打扰）；点击顶栏图标随时回看各版本更新记录，或一键打开本在线手册。</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="callout">
+          <strong>想自定义更新推送？</strong>每次发版只需在脚本顶部 <code>CHANGELOG_RELEASES</code> 数组首位追加新版本条目，并同步递增 <code>@version</code> 与 <code>VERSION</code>，用户更新脚本后首次打开后台就会自动收到新功能弹窗。
+        </div>
+      </section>
+
+      <!-- 8. 常见问题 -->
+      <section class="doc-section" id="faq" data-searchable>
+        <div class="sec-head">
+          <h2>常见问题排查</h2>
+          <span class="route-chip">FAQ</span>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item">
+            <summary>提示「无法访问运维系统（非脚本问题）」怎么办？</summary>
+            <div class="faq-body">
+              <p>运维系统域名 <code>dep-cloud-fe-ops.ii-ai.tech</code> 仅限公司内网访问。</p>
+              <p>如果你在公司外部网络，请先连接公司内网 VPN；如果你已在公司内网但开启了全局代理或外部 VPN，请将 <code>dep-cloud-fe-ops.ii-ai.tech</code> 加入代理直连/绕过规则，再点击面板内的「重试」。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>提工单或同步状态时提示「尚未同步运维系统登录态」？</summary>
+            <div class="faq-body">
+              <p>点击提示中的「打开运维系统」并在运维页完成一次登录即可。脚本会自动在运维页把登录态安全桥接到本地 Tampermonkey 存储中，回到取数宝门户刷新或点击重试即可自动连通。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>怎么手动检查并更新到最新版本？</summary>
+            <div class="faq-body">
+              <p>方式一：直接点击本页右上角的 <strong>安装 / 更新脚本</strong> 按钮，在弹出的 Tampermonkey 页面点「更新」。</p>
+              <p>方式二：打开浏览器扩展栏的 Tampermonkey 图标 →「检查用户脚本更新」，脚本会自动从 GitHub Pages 更新源拉取最新版。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>安装脚本后在取数宝页面没看到任何变化？</summary>
+            <div class="faq-body">
+              <p>1. 确认当前网址为 <code>https://dep.ai-indeed.com/...</code>，且 Tampermonkey 图标上显示「取数宝后台助手」处于启用状态。</p>
+              <p>2. Chrome 120+ 用户需在 <code>chrome://extensions/</code> 中开启右上角「开发者模式」或在 Tampermonkey 扩展详情中开启「允许运行用户脚本」，然后刷新取数宝页面。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>遇到 Bug 或有新功能建议怎么反馈？</summary>
+            <div class="faq-body">
+              <p>直接在取数宝后台右上角点击 <strong>纸飞机图标</strong>，会自动打开飞书反馈表并帮你预填当前所在页面模块和脚本版本号，只需补充问题描述或截图即可。</p>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <!-- 9. 更新日志 -->
+      <section class="doc-section" id="changelog" data-searchable>
+        <div class="sec-head">
+          <h2>版本更新日志</h2>
+          <span class="route-chip tabular">最新 v2.2.0</span>
+        </div>
+        <p class="sec-intro">以下记录与脚本内置更新弹窗保持同步，可按类型筛选查看。</p>
+
+        <div class="cl-filters" role="group" aria-label="按变更类型筛选">
+          <button type="button" class="filter-chip" data-cl-filter="all" aria-pressed="true">全部</button>
+          <button type="button" class="filter-chip" data-cl-filter="feat" aria-pressed="false">新功能</button>
+          <button type="button" class="filter-chip" data-cl-filter="improve" aria-pressed="false">优化</button>
+          <button type="button" class="filter-chip" data-cl-filter="fix" aria-pressed="false">修复</button>
+        </div>
+
+        <div class="release-list" id="releaseList">
+          <article class="release-entry">
+            <div class="release-head">
+              <span class="release-ver">v2.2.0</span>
+              <span class="release-latest">当前版本</span>
+              <span class="release-date">2026-11-30</span>
+            </div>
+            <ul class="release-items">
+              <li data-tag="feat"><span class="tag tag--feat">新功能</span><span>新增脚本内版本更新公告弹窗：升版首次进入取数宝后台自动弹一次，支持切换查看历史版本，并新增顶栏手册图标随时回看。</span></li>
+              <li data-tag="feat"><span class="tag tag--feat">新功能</span><span>上线 GitHub Pages 在线使用手册与一键安装页，弹窗内可按模块锚点直达对应操作指南。</span></li>
+            </ul>
+          </article>
+
+          <article class="release-entry">
+            <div class="release-head">
+              <span class="release-ver">v2.1.0</span>
+              <span class="release-date">2026-11-30</span>
+            </div>
+            <ul class="release-items">
+              <li data-tag="feat"><span class="tag tag--feat">新功能</span><span>门户顶部新增纸飞机「问题与需求反馈」按钮，一键打开飞书表单并自动预填产品类型、模块、脚本版本号、提交时间与反馈人。</span></li>
+            </ul>
+          </article>
+
+          <article class="release-entry">
+            <div class="release-head">
+              <span class="release-ver">v2.0.0</span>
+              <span class="release-date">2026-11-28</span>
+            </div>
+            <ul class="release-items">
+              <li data-tag="feat"><span class="tag tag--feat">新功能</span><span>上线门户顶部「信封」工单历史面板，支持未完结角标提醒、状态筛选、工单号复制、自动同步运维状态与直达运维详情页。</span></li>
+              <li data-tag="improve"><span class="tag tag--improve">优化</span><span>跳过已完结工单减少无效分页请求，超 4 页老单按单号日期定向补查。</span></li>
+              <li data-tag="improve"><span class="tag tag--improve">优化</span><span>增加非公司内网及代理拦截（含 407）导致的运维不可达明确提示，区分网络问题与脚本故障。</span></li>
+            </ul>
+          </article>
+
+          <article class="release-entry">
+            <div class="release-head">
+              <span class="release-ver">v1.7.x</span>
+              <span class="release-date">2026-11-20</span>
+            </div>
+            <ul class="release-items">
+              <li data-tag="feat"><span class="tag tag--feat">新功能</span><span>一键提工单分步向导上线：支持 Work 单选联动报错上下文、四档动效优先级滑块、免登录校验直连运维态与附件截图预览。</span></li>
+              <li data-tag="feat"><span class="tag tag--feat">新功能</span><span>计划管理下载支持「在用连接器导出」Excel，含全历史累计运行次数统计、自定义导出字段与「仅次数」快速预设。</span></li>
+              <li data-tag="feat"><span class="tag tag--feat">新功能</span><span>运行记录计划视图新增可配置「机器人」自定义列，接入原生自定义字段弹窗开关与拖拽排序。</span></li>
+              <li data-tag="feat"><span class="tag tag--feat">新功能</span><span>店铺账号管理扩展原生搜索下拉，支持按店铺 ID / 企业 ID 跨页全量检索并外显 19 位保真 ID 列。</span></li>
+              <li data-tag="feat"><span class="tag tag--feat">新功能</span><span>数据中心新增表字段导出 Excel（单表 / 整个连接器多 Sheet）与表头「复制启用表名」按钮。</span></li>
+            </ul>
+          </article>
+
+          <article class="release-entry">
+            <div class="release-head">
+              <span class="release-ver">v1.0.5</span>
+              <span class="release-date">2026-11-05</span>
+            </div>
+            <ul class="release-items">
+              <li data-tag="feat"><span class="tag tag--feat">新功能</span><span>首个版本发布：任务运行记录店铺名称模糊筛选与失败异常归因色球静默预加载外显。</span></li>
+            </ul>
+          </article>
+        </div>
+      </section>
+
+      <!-- 10. 权限与隐私说明 -->
+      <section class="doc-section" id="security" data-searchable>
+        <div class="sec-head">
+          <h2>权限与隐私说明</h2>
+          <span class="route-chip">透明最小权限</span>
+        </div>
+        <p class="sec-intro">脚本坚持单文件、零外部依赖、零埋点遥测原则，所有代码均公开可审。以下为脚本头部声明的全部权限及唯一用途：</p>
+
+        <table class="feat-table">
+          <thead>
+            <tr>
+              <th>声明项</th>
+              <th>实际用途与数据范围</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>@match</code> 生效域名</td>
+              <td>仅匹配 <code>dep.ai-indeed.com/*</code>（取数宝后台）与 <code>dep-cloud-fe-ops.ii-ai.tech/*</code>（内部运维工单系统），绝不在其他任何网站运行。</td>
+            </tr>
+            <tr>
+              <td><code>@connect</code> + <code>GM_xmlhttpRequest</code></td>
+              <td>仅白名单放行 <code>dep-cloud-fe-ops.ii-ai.tech</code>，用于在取数宝后台内完成「一键提工单」与工单状态同步；不向任何第三方服务器发送请求。</td>
+            </tr>
+            <tr>
+              <td><code>GM_getValue / setValue / deleteValue</code></td>
+              <td>仅保存在你本机浏览器 Tampermonkey 存储中，用于记住导出字段偏好、运维登录态桥接缓存、个人工单历史以及已读更新版本号，不上报云端。</td>
+            </tr>
+            <tr>
+              <td><code>GM_openInTab</code> / <code>unsafeWindow</code></td>
+              <td>用于打开运维工单详情、飞书反馈表与本在线手册；在不修改门户源码的前提下监听当前页面列表响应，驱动筛选、报错外显与 19 位 ID 保真展示。</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="callout">
+          <strong>源码可审计：</strong>脚本无混淆、无构建打包产物，直接打开 <a href="./qushubao-userscripts.user.js">qushubao-userscripts.user.js</a> 即可逐行查阅全部实现。
+        </div>
+      </section>
+
+      <!-- 11. 反馈与参与共建 -->
+      <section class="doc-section" id="contributing" data-searchable>
+        <div class="sec-head">
+          <h2>反馈与参与共建</h2>
+          <span class="route-chip">Contributing</span>
+        </div>
+        <p class="sec-intro">无论你是一线使用同学还是开发者，都欢迎一起让取数宝后台更好用：</p>
+
+        <ul class="contrib-list">
+          <li>
+            <strong>提交 Bug 或新功能需求（推荐）</strong>
+            直接在取数宝后台右上角点击 <strong>纸飞机图标</strong>（或点 <a href="https://vcnqg4onvmmf.feishu.cn/share/base/form/shrcnImjab6eRQbiLypRNhz9ogh" target="_blank" rel="noopener noreferrer">飞书反馈表单 ↗</a>），表单会自动预填当前页面模块和脚本版本号，补充复现步骤或期待场景即可。
+          </li>
+          <li>
+            <strong>在 GitHub 提 Issue / Pull Request</strong>
+            欢迎访问 <a href="https://github.com/Ivy-reverie-vine/qushubao-userscripts" target="_blank" rel="noopener noreferrer">GitHub 仓库 ↗</a> 查阅源码或提交改进。仓库无 npm 依赖、无构建步骤，修改后可直接运行 <code>node --test tests/core.test.mjs</code> 执行全量单元测试验证。
+          </li>
+          <li>
+            <strong>分享给身边的团队伙伴</strong>
+            觉得好用时，点击页面顶部的「复制脚本安装链接」或直接分享本手册地址，新同事 30 秒即可完成配置。
+          </li>
+        </ul>
+      </section>
+
+      <!-- 12. 致谢与贡献者 -->
+      <section class="doc-section" id="acknowledgments" data-searchable>
+        <div class="sec-head">
+          <h2>致谢与贡献者</h2>
+          <span class="route-chip">Acknowledgments</span>
+        </div>
+        <p class="sec-intro">这个工具从最初解决运行记录报错排查的一个小脚本，一步步长成覆盖多个高频页面的后台助手，离不开大家的持续反馈与信任。</p>
+
+        <h3>核心研发与维护</h3>
+        <div class="credit-people">
+          <a class="credit-person" href="https://github.com/Ivy-reverie-vine/qushubao-userscripts" target="_blank" rel="noopener noreferrer">
+            <span class="credit-avatar" aria-hidden="true">青</span>
+            <span>
+              <span class="credit-head">
+                <span class="credit-name">青藤</span>
+                <span class="credit-badge">主要维护者</span>
+              </span>
+              <span class="credit-role">整体架构设计、核心功能迭代与项目长期维护</span>
+            </span>
+          </a>
+          <div class="credit-person">
+            <span class="credit-avatar" aria-hidden="true">临</span>
+            <span>
+              <span class="credit-head">
+                <span class="credit-name">临夏</span>
+                <span class="credit-badge">一键提工单维护者</span>
+              </span>
+              <span class="credit-role">一键提工单向导研发与运维工单链路维护</span>
+            </span>
+          </div>
+        </div>
+
+        <h3>项目指导与共创伙伴</h3>
+        <div class="credit-people">
+          <div class="credit-person">
+            <span class="credit-avatar credit-avatar--lead" aria-hidden="true">风</span>
+            <span>
+              <span class="credit-head">
+                <span class="credit-name">风耀</span>
+                <span class="credit-badge">项目经理 / 需求把控</span>
+              </span>
+              <span class="credit-role">统筹业务方向与核心需求优先级，指导推动工具在团队一线落地</span>
+            </span>
+          </div>
+          <div class="credit-person">
+            <span class="credit-avatar credit-avatar--host" aria-hidden="true">栾</span>
+            <span>
+              <span class="credit-head">
+                <span class="credit-name">栾栾</span>
+                <span class="credit-badge">主理人</span>
+              </span>
+              <span class="credit-role">统筹产品体验、版本推广与团队日常协同</span>
+            </span>
+          </div>
+          <div class="credit-person">
+            <span class="credit-avatar credit-avatar--green" aria-hidden="true">奥</span>
+            <span>
+              <span class="credit-head">
+                <span class="credit-name">奥丁</span>
+                <span class="credit-badge">核心反馈者</span>
+              </span>
+              <span class="credit-role">持续提炼业务高频痛点，贡献众多实用改进建议</span>
+            </span>
+          </div>
+          <div class="credit-person">
+            <span class="credit-avatar credit-avatar--green" aria-hidden="true">泠</span>
+            <span>
+              <span class="credit-head">
+                <span class="credit-name">泠落</span>
+                <span class="credit-badge">内测人员</span>
+              </span>
+              <span class="credit-role">新版本抢先体验、真机回归测试与体验细节把关</span>
+            </span>
+          </div>
+        </div>
+
+        <h3>特别鸣谢 · 每一位实习技术支持工程师</h3>
+        <div class="thanks-note">
+          <p><strong>特别感谢在日常运维与故障排查一线并肩作战的每一位实习技术支持工程师。</strong></p>
+          <p>无论是运行记录里的报错色球与机器人列、一键提工单的四档优先级与工单历史同步，还是计划管理的在用连接器导出、数据中心多 Sheet 导出和 19 位 ID 保真检索——几乎每一个顺手的小功能，都源自大家在真实一线工作中甩过来的一句「这个地方每天点得好累，能不能顺手优化一下」。工具因一线而生，也因每一位并肩作战的伙伴越用越好用。</p>
+        </div>
+
+        <h3>开源工具与技术生态</h3>
+        <ul class="eco-list">
+          <li>
+            <a href="https://www.tampermonkey.net/" target="_blank" rel="noopener noreferrer">Tampermonkey ↗</a>
+            <span>提供稳定跨浏览器的用户脚本运行沙箱、本地存储与自动检查更新机制。</span>
+          </li>
+          <li>
+            <a href="https://pages.github.com/" target="_blank" rel="noopener noreferrer">GitHub &amp; GitHub Pages ↗</a>
+            <span>承担源码开源托管、版本演进记录、脚本更新分发与本在线使用手册的静态托管。</span>
+          </li>
+          <li>
+            <span class="eco-name">现代 Web 平台标准（W3C / MDN）</span>
+            <span>借助原生 <code>&lt;dialog&gt;</code>、Shadow DOM 样式隔离、MutationObserver 与纯手写 OOXML/ZIP 导出，实现了真正的单文件零依赖运行。</span>
+          </li>
+        </ul>
+      </section>
+
+      <footer class="doc-footer">
+        <span>取数宝后台助手 · 单文件零依赖 Tampermonkey 脚本</span>
+        <span>
+          <a href="#top">回到顶部 ↑</a>
+          ·
+          <a href="./qushubao-userscripts.user.js">下载脚本源码</a>
+          ·
+          <a href="https://github.com/Ivy-reverie-vine/qushubao-userscripts" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>
+        </span>
+      </footer>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      /* 移动端目录抽屉 */
+      const menuBtn = document.getElementById('menuToggle');
+      const sidebar = document.getElementById('docSidebar');
+      if (menuBtn && sidebar) {
+        const setOpen = open => {
+          sidebar.classList.toggle('is-open', open);
+          menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        };
+        menuBtn.addEventListener('click', () => setOpen(!sidebar.classList.contains('is-open')));
+        sidebar.addEventListener('click', e => {
+          if (e.target.closest('a')) setOpen(false);
+        });
+        document.addEventListener('keydown', e => {
+          if (e.key === 'Escape' && sidebar.classList.contains('is-open')) setOpen(false);
+        });
+      }
+
+      /* 复制安装链接 */
+      const copyBtn = document.getElementById('copyInstallBtn');
+      const copyFeedback = document.getElementById('copyFeedback');
+      if (copyBtn && copyFeedback) {
+        let timer = 0;
+        copyBtn.addEventListener('click', async () => {
+          const url = new URL('./qushubao-userscripts.user.js', window.location.href).href;
+          try {
+            await navigator.clipboard.writeText(url);
+            copyFeedback.textContent = '已复制安装链接，可发给同事打开安装';
+          } catch (_) {
+            copyFeedback.textContent = url;
+          }
+          clearTimeout(timer);
+          timer = setTimeout(() => { copyFeedback.textContent = ''; }, 3200);
+        });
+      }
+
+      /* 侧栏当前章节高亮 */
+      const navLinks = Array.from(document.querySelectorAll('.nav-link[href^="#"]'));
+      const sections = navLinks
+        .map(a => document.querySelector(a.getAttribute('href')))
+        .filter(Boolean);
+
+      const setActiveLink = id => {
+        navLinks.forEach(a => {
+          a.setAttribute('aria-current', a.getAttribute('href') === '#' + id ? 'true' : 'false');
+        });
+      };
+
+      if (sections.length && 'IntersectionObserver' in window) {
+        const observer = new IntersectionObserver(entries => {
+          const visible = entries
+            .filter(e => e.isIntersecting)
+            .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+          if (visible.length) setActiveLink(visible[0].target.id);
+        }, { rootMargin: '-84px 0px -65% 0px', threshold: 0 });
+        sections.forEach(sec => observer.observe(sec));
+        setActiveLink(location.hash ? location.hash.slice(1) : sections[0].id);
+      }
+
+      /* 文档实时关键词搜索（按 / 快捷聚焦） */
+      const searchInput = document.getElementById('docSearch');
+      const searchStatus = document.getElementById('searchStatus');
+      const searchSummary = document.getElementById('searchSummary');
+      const clearSearchBtn = document.getElementById('clearSearchBtn');
+      const searchableSections = Array.from(document.querySelectorAll('[data-searchable]'));
+
+      const applySearch = raw => {
+        const kw = String(raw || '').trim().toLowerCase();
+        if (!kw) {
+          searchableSections.forEach(s => { s.hidden = false; });
+          searchStatus.classList.remove('is-visible');
+          return;
+        }
+        let hits = 0;
+        searchableSections.forEach(s => {
+          const matched = (s.textContent || '').toLowerCase().includes(kw);
+          s.hidden = !matched;
+          if (matched) hits++;
+        });
+        searchSummary.textContent = hits
+          ? `关键词「${raw.trim()}」匹配到 ${hits} 个章节`
+          : `未找到包含「${raw.trim()}」的章节，可尝试其他关键词`;
+        searchStatus.classList.add('is-visible');
+      };
+
+      if (searchInput) {
+        searchInput.addEventListener('input', () => applySearch(searchInput.value));
+        searchInput.addEventListener('keydown', e => {
+          if (e.key === 'Escape') {
+            searchInput.value = '';
+            applySearch('');
+            searchInput.blur();
+          }
+        });
+        document.addEventListener('keydown', e => {
+          if (e.key === '/' && document.activeElement !== searchInput && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName || '')) {
+            e.preventDefault();
+            searchInput.focus();
+          }
+        });
+      }
+      if (clearSearchBtn && searchInput) {
+        clearSearchBtn.addEventListener('click', () => {
+          searchInput.value = '';
+          applySearch('');
+          searchInput.focus();
+        });
+      }
+
+      /* 更新日志按变更类型筛选 */
+      const filterChips = Array.from(document.querySelectorAll('[data-cl-filter]'));
+      const releaseEntries = Array.from(document.querySelectorAll('#releaseList .release-entry'));
+      filterChips.forEach(chip => {
+        chip.addEventListener('click', () => {
+          const type = chip.getAttribute('data-cl-filter');
+          filterChips.forEach(c => c.setAttribute('aria-pressed', c === chip ? 'true' : 'false'));
+          releaseEntries.forEach(entry => {
+            const items = Array.from(entry.querySelectorAll('.release-items li'));
+            let visibleCount = 0;
+            items.forEach(li => {
+              const show = type === 'all' || li.getAttribute('data-tag') === type;
+              li.hidden = !show;
+              if (show) visibleCount++;
+            });
+            entry.hidden = visibleCount === 0;
+          });
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

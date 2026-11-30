@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         取数宝后台助手
 // @namespace    https://dep.ai-indeed.com/qushubao-userscripts
-// @version      2.1.0
-// @description  任务运行记录店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 运维系统工单号直达 + 门户信封工单历史（状态同步与工单直达） + 门户问题反馈（纸飞机直达飞书表单） + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
+// @version      2.2.0
+// @description  任务运行记录店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 运维系统工单号直达 + 门户信封工单历史（状态同步与工单直达） + 门户问题反馈（纸飞机直达飞书表单） + 版本更新公告弹窗与在线使用手册 + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
 // @author       青藤 / 临夏
 // @icon         http://dep-cloud-fe-ops.ii-ai.tech/favicon.png
 // @match        https://dep.ai-indeed.com/*
@@ -29,7 +29,7 @@
   // 常量与配置
   // ═══════════════════════════════════════════════════════════════
   const LOG_TAG = '[qushubao-userscripts.user.js]';  // 控制台统一前缀，与脚本文件名一致
-  const VERSION = 'v2.1.0';            // 与头部 @version 保持一致，发版时同步修改
+  const VERSION = 'v2.2.0';            // 与头部 @version 保持一致，发版时同步修改
   const TASK_EXECUTE_ROUTE = /^\/mallQuan\/taskExecuteManagementV2/;  // 任务执行页路由，按此激活对应页面模块
   const TASK_MANAGEMENT_ROUTE = /^\/mallQuan\/taskManagement(?:\/|$)/; // 计划管理页路由
   const DATA_CENTER_ROUTE = /^\/mallQuan\/dataCenter/;                // 数据中心页路由
@@ -2111,7 +2111,7 @@
       );
       const isOwnChange = mutations.every(m => {
         const t = m.target;
-        if (t.closest?.('.qsb-tooltip, .qsb-status-bar, .qsb-filter-bar, .qsb-filter-form-item, [data-qsb-bot-col], #qsb-ticket-root, .qsb-ticket-btn, .qsb-ticket-done-link, .qsb-modal-ticket-btn')) return true;
+        if (t.closest?.('.qsb-tooltip, .qsb-status-bar, .qsb-filter-bar, .qsb-filter-form-item, [data-qsb-bot-col], #qsb-ticket-root, #qsb-changelog-dialog, #qsb-changelog-btn, .qsb-ticket-btn, .qsb-ticket-done-link, .qsb-modal-ticket-btn')) return true;
         if (t.classList?.contains('qsb-highlight')) return true;
         for (const n of m.addedNodes) {
           if (isBotColNode(n)) return true;
@@ -10840,7 +10840,9 @@
     if (document.getElementById(FEEDBACK_BTN_ID)) return;
     const found = findHeaderCluster();
     if (!found) return;
-    found.cluster.insertBefore(buildFeedbackButton(), found.trigger);
+    /* 插到更新说明按钮（若有）或用户头像下拉之前，保持 [信封, 反馈, 更新说明, 头像] 视觉次序 */
+    const ref = document.getElementById(CHANGELOG_BTN_ID) || found.trigger;
+    found.cluster.insertBefore(buildFeedbackButton(), ref);
   }
 
   function mountTicketInboxButton() {
@@ -10850,8 +10852,10 @@
     }
     const found = findHeaderCluster();
     if (!found) return;
-    /* 插到反馈按钮（若有）或用户头像下拉之前，保持 [信封, 反馈, 头像] 视觉次序 */
-    const ref = document.getElementById(FEEDBACK_BTN_ID) || found.trigger;
+    /* 插到反馈按钮 / 更新说明按钮（若有）或用户头像下拉之前，保持 [信封, 反馈, 更新说明, 头像] 视觉次序 */
+    const ref = document.getElementById(FEEDBACK_BTN_ID)
+      || document.getElementById(CHANGELOG_BTN_ID)
+      || found.trigger;
     found.cluster.insertBefore(buildInboxButton(), ref);
     updateTicketInboxBadge();
   }
@@ -10859,6 +10863,7 @@
   function mountHeaderButtons() {
     mountTicketInboxButton();
     mountFeedbackButton();
+    mountChangelogButton();
   }
 
   function onInboxBtnClick(e) {
@@ -11305,6 +11310,528 @@
     }
   }
 
+  // ═══════════════════════════════════════════════════════════════
+  // 功能 7：版本更新弹窗与在线使用手册入口（内置更新日志 + 原生 <dialog>）
+  // 升版首次进入取数宝门户自动弹一次，读后按 VERSION 持久化去重；
+  // 门户头部常驻图标随时可回看更新记录或跳转 GitHub Pages 使用手册。
+  // ═══════════════════════════════════════════════════════════════
+  const DOCS_SITE_URL = 'https://ivy-reverie-vine.github.io/qushubao-userscripts/';
+  const CHANGELOG_BTN_ID = 'qsb-changelog-btn';
+  const CHANGELOG_DIALOG_ID = 'qsb-changelog-dialog';
+  const CHANGELOG_STYLE_ID = 'qsb-changelog-style';
+  const CHANGELOG_SEEN_KEY = 'qsb_changelog_seen_version_v1';
+  const CHANGELOG_AUTO_DELAY_MS = 800;
+
+  const CHANGELOG_TAG_META = {
+    feat: { label: '新功能', cls: 'qsb-cl-tag--feat' },
+    improve: { label: '优化', cls: 'qsb-cl-tag--improve' },
+    fix: { label: '修复', cls: 'qsb-cl-tag--fix' },
+  };
+
+  /* 每次发版在数组首位追加新版本即可，首项 version 与顶部 VERSION 一致时升版自动弹出一次 */
+  const CHANGELOG_RELEASES = [
+    {
+      version: 'v2.2.0',
+      date: '2026-11-30',
+      summary: '新增版本更新公告弹窗与在线使用手册，升级后第一时间了解新能力。',
+      items: [
+        {
+          tag: 'feat',
+          title: '版本更新公告弹窗',
+          desc: '脚本升级后首次进入后台自动弹出一次，展示当前版本亮点与历史版本记录，支持随时从顶栏回看。',
+          anchor: '#feat-portal-tools',
+        },
+        {
+          tag: 'feat',
+          title: '在线使用手册（GitHub Pages）',
+          desc: '涵盖任务运行记录、一键提工单、计划管理、数据中心与店铺账号管理的完整图文指南与一键安装入口。',
+          anchor: '#quickstart',
+        },
+      ],
+    },
+    {
+      version: 'v2.1.0',
+      date: '2026-11-30',
+      summary: '门户顶部新增问题与需求反馈直达入口。',
+      items: [
+        {
+          tag: 'feat',
+          title: '门户头部纸飞机反馈按钮',
+          desc: '点击即打开飞书反馈表，自动预填当前页面模块、脚本版本号、本地提交时间与登录昵称。',
+          anchor: '#feat-portal-tools',
+        },
+      ],
+    },
+    {
+      version: 'v2.0.0',
+      date: '2026-11-28',
+      summary: '上线门户信封工单历史面板，全链路追踪工单状态。',
+      items: [
+        {
+          tag: 'feat',
+          title: '门户信封工单历史面板',
+          desc: '顶部展示未完结工单角标，支持按处理中/已完成筛选、自动同步运维状态、单号一键复制与直达运维详情页。',
+          anchor: '#feat-ticket',
+        },
+        {
+          tag: 'improve',
+          title: '非内网与代理不可达明确提示',
+          desc: '识别外网未连 VPN 或代理拦截运维系统场景，快速给出明确排查指引，避免误判脚本故障。',
+          anchor: '#faq',
+        },
+      ],
+    },
+    {
+      version: 'v1.7.x',
+      date: '2026-11-20',
+      summary: '一键提工单、计划管理「在用连接器导出」、机器人列与店铺ID检索全面成型。',
+      items: [
+        {
+          tag: 'feat',
+          title: '一键提工单分步向导与四档优先级滑块',
+          desc: '行内与结果弹窗均可触发，自动采集失败 Work 报错与连接器上下文，免登录校验直连运维态并支持附件预览。',
+          anchor: '#feat-ticket',
+        },
+        {
+          tag: 'feat',
+          title: '计划管理「在用连接器导出」Excel',
+          desc: '下载按钮弹窗分流，支持全历史累计运行次数统计、自定义导出字段与「仅次数」快速预设。',
+          anchor: '#feat-task-mgmt',
+        },
+        {
+          tag: 'feat',
+          title: '运行记录「机器人」列、数据中心导出与店铺 ID 跨页检索',
+          desc: '覆盖任务运行记录、数据中心与店铺账号管理高频场景，19 位雪花 ID 全程保真不失真。',
+          anchor: '#feat-task-execute',
+        },
+      ],
+    },
+  ];
+
+  let changelogDialog = null;
+  let changelogAutoTimer = 0;
+  let changelogActiveVersion = VERSION;
+
+  const CHANGELOG_CSS = `
+    #${CHANGELOG_BTN_ID} { position:relative; display:inline-flex; align-items:center; }
+    #${CHANGELOG_BTN_ID} svg { width:1em; height:1em; }
+    .qsb-cl-dot {
+      position:absolute; top:-2px; right:-3px; width:7px; height:7px; border-radius:50%;
+      background:#ff4d4f; pointer-events:none; box-shadow:0 0 0 1.5px #fff;
+    }
+    #${CHANGELOG_DIALOG_ID} {
+      padding:0; margin:auto; border:1px solid #e5e7eb; border-radius:12px;
+      width:min(540px, calc(100vw - 28px)); max-height:min(640px, calc(100vh - 48px));
+      background:#fff; color:#1d2129; box-shadow:0 20px 48px rgba(15, 23, 42, .18);
+      font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+      font-size:13.5px; line-height:1.55; overflow:hidden;
+    }
+    #${CHANGELOG_DIALOG_ID}[open] { display:flex; flex-direction:column; }
+    #${CHANGELOG_DIALOG_ID}:modal { overscroll-behavior:contain; }
+    #${CHANGELOG_DIALOG_ID}::backdrop {
+      background:rgba(15, 23, 42, .45); backdrop-filter:blur(2px);
+      overflow:hidden; overscroll-behavior:contain;
+    }
+    .qsb-cl-head {
+      padding:16px 18px 14px; border-bottom:1px solid #f0f1f4;
+      display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex:none;
+    }
+    .qsb-cl-head-main { min-width:0; }
+    .qsb-cl-title-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+    .qsb-cl-title { margin:0; font-size:16px; font-weight:600; color:#14181f; letter-spacing:-0.01em; }
+    .qsb-cl-ver {
+      display:inline-flex; align-items:center; padding:1px 8px; border-radius:999px;
+      background:#e6f4ff; color:#0958d9; font-size:12px; font-weight:600;
+      font-variant-numeric:tabular-nums;
+    }
+    .qsb-cl-date { font-size:12px; color:#86909c; font-variant-numeric:tabular-nums; }
+    .qsb-cl-summary { margin:5px 0 0; font-size:12.5px; color:#5c6573; }
+    .qsb-cl-close {
+      flex:none; width:28px; height:28px; padding:0; border:0; border-radius:6px;
+      background:transparent; color:#6b7280; cursor:pointer;
+      display:inline-flex; align-items:center; justify-content:center;
+      transition:background .15s, color .15s;
+    }
+    .qsb-cl-close:hover { background:#f2f3f5; color:#1d2129; }
+    .qsb-cl-close:focus-visible { outline:2px solid #1677ff; outline-offset:1px; }
+    .qsb-cl-tabs {
+      display:flex; align-items:center; gap:6px; padding:8px 18px;
+      border-bottom:1px solid #f0f1f4; background:#fafbfc; flex:none; overflow-x:auto;
+    }
+    .qsb-cl-tab {
+      flex:none; padding:4px 10px; border:1px solid transparent; border-radius:999px;
+      background:transparent; color:#5c6573; font-size:12px; font-weight:500;
+      cursor:pointer; font-variant-numeric:tabular-nums; transition:all .15s;
+    }
+    .qsb-cl-tab:hover { color:#1d2129; background:#eef1f6; }
+    .qsb-cl-tab[aria-selected="true"] {
+      background:#fff; color:#1677ff; border-color:#bae0ff; font-weight:600;
+      box-shadow:0 1px 2px rgba(22, 119, 255, .08);
+    }
+    .qsb-cl-tab:focus-visible { outline:2px solid #1677ff; outline-offset:1px; }
+    .qsb-cl-body {
+      flex:1; min-height:0; overflow-y:auto; padding:14px 18px 16px;
+      overscroll-behavior:contain;
+    }
+    .qsb-cl-body::-webkit-scrollbar { width:6px; }
+    .qsb-cl-body::-webkit-scrollbar-thumb { background:#d4d8e1; border-radius:4px; }
+    .qsb-cl-list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:10px; }
+    .qsb-cl-item {
+      padding:11px 12px; border:1px solid #eef0f4; border-radius:9px; background:#fcfcfd;
+    }
+    .qsb-cl-item-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+    .qsb-cl-tag {
+      flex:none; padding:1px 7px; border-radius:5px; font-size:11px; font-weight:600; line-height:1.6;
+    }
+    .qsb-cl-tag--feat { background:#e6f4ff; color:#0958d9; }
+    .qsb-cl-tag--improve { background:#e8f8ef; color:#15803d; }
+    .qsb-cl-tag--fix { background:#fff7e6; color:#b45309; }
+    .qsb-cl-item-title { font-size:13.5px; font-weight:600; color:#1d2129; flex:1; min-width:0; }
+    .qsb-cl-item-link {
+      flex:none; border:0; background:none; padding:0; font:inherit; font-size:12px;
+      color:#1677ff; cursor:pointer; text-decoration:none;
+    }
+    .qsb-cl-item-link:hover { text-decoration:underline; }
+    .qsb-cl-item-desc { margin:5px 0 0; font-size:12.5px; color:#4e5969; line-height:1.6; }
+    .qsb-cl-foot {
+      padding:12px 18px; border-top:1px solid #f0f1f4; background:#fafbfc;
+      display:flex; align-items:center; justify-content:space-between; gap:12px; flex:none;
+    }
+    .qsb-cl-docs-btn {
+      display:inline-flex; align-items:center; gap:5px; padding:6px 10px; border-radius:7px;
+      border:1px solid #d9e4f5; background:#fff; color:#0958d9; font-size:12.5px; font-weight:500;
+      cursor:pointer; transition:border-color .15s, background .15s;
+    }
+    .qsb-cl-docs-btn:hover { background:#f0f7ff; border-color:#91caff; }
+    .qsb-cl-docs-btn:focus-visible { outline:2px solid #1677ff; outline-offset:1px; }
+    .qsb-cl-ok-btn {
+      padding:6px 16px; border:0; border-radius:7px; background:#1677ff; color:#fff;
+      font-size:13px; font-weight:500; cursor:pointer; transition:background .15s;
+    }
+    .qsb-cl-ok-btn:hover { background:#0958d9; }
+    .qsb-cl-ok-btn:focus-visible { outline:2px solid #1677ff; outline-offset:2px; }
+  `;
+
+  function ensureChangelogStyle() {
+    if (document.getElementById(CHANGELOG_STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = CHANGELOG_STYLE_ID;
+    style.textContent = CHANGELOG_CSS;
+    document.head.appendChild(style);
+  }
+
+  function getChangelogSeenVersion() {
+    return String(gmGet(CHANGELOG_SEEN_KEY, '') || '').trim();
+  }
+
+  function markChangelogSeen(ver = VERSION) {
+    const v = String(ver || VERSION).trim();
+    if (!v) return;
+    gmSet(CHANGELOG_SEEN_KEY, v);
+    updateChangelogDot();
+  }
+
+  function hasUnreadRelease() {
+    return getChangelogSeenVersion() !== VERSION;
+  }
+
+  function shouldAutoShowChangelog() {
+    if (isOpsHost()) return false;
+    if (!hasUnreadRelease()) return false;
+    return CHANGELOG_RELEASES.some(r => r.version === VERSION);
+  }
+
+  function openDocsPage(anchor = '') {
+    const hash = anchor ? (String(anchor).startsWith('#') ? String(anchor) : `#${anchor}`) : '';
+    const url = `${DOCS_SITE_URL}${hash}`;
+    if (typeof GM_openInTab === 'function') {
+      GM_openInTab(url, { active: true, insert: true });
+      return url;
+    }
+    try { pageWin.open?.(url, '_blank', 'noopener,noreferrer'); } catch (_) { }
+    return url;
+  }
+
+  function updateChangelogDot() {
+    const btn = document.getElementById(CHANGELOG_BTN_ID);
+    if (!btn) return;
+    const unread = hasUnreadRelease();
+    let dot = btn.querySelector('.qsb-cl-dot');
+    if (unread) {
+      if (!dot) {
+        dot = document.createElement('span');
+        dot.className = 'qsb-cl-dot';
+        dot.setAttribute('aria-hidden', 'true');
+        btn.appendChild(dot);
+      }
+      btn.title = `版本更新与使用手册（${VERSION} 有新内容）`;
+    } else {
+      if (dot) dot.remove();
+      btn.title = `版本更新与使用手册（${VERSION}）`;
+    }
+  }
+
+  function buildChangelogButton() {
+    const btn = document.createElement('span');
+    btn.id = CHANGELOG_BTN_ID;
+    btn.className = 'anticon text-[#8B909F] hover:text-main-color text-[20px] cursor-pointer';
+    btn.setAttribute('data-qsbt-ignore', '1');
+    btn.setAttribute('role', 'button');
+    btn.setAttribute('tabindex', '0');
+    btn.setAttribute('aria-label', '版本更新与使用手册');
+    btn.title = `版本更新与使用手册（${VERSION}）`;
+    btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+      + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+      + '<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path>'
+      + '<path d="M8 7h8"></path><path d="M8 11h6"></path></svg>';
+    const onActivate = e => {
+      if (e && typeof e.preventDefault === 'function') e.preventDefault();
+      if (ticketInboxPanel) closeTicketInboxPanel();
+      if (changelogDialog) { closeChangelogDialog(); return; }
+      openChangelogDialog(VERSION);
+    };
+    btn.addEventListener('click', onActivate);
+    btn.addEventListener('keydown', e => {
+      if (e && (e.key === 'Enter' || e.key === ' ')) onActivate(e);
+    });
+    return btn;
+  }
+
+  function mountChangelogButton() {
+    if (document.getElementById(CHANGELOG_BTN_ID)) {
+      updateChangelogDot();
+      return;
+    }
+    const found = findHeaderCluster();
+    if (!found) return;
+    found.cluster.insertBefore(buildChangelogButton(), found.trigger);
+    updateChangelogDot();
+  }
+
+  function findReleaseByVersion(ver) {
+    const hit = CHANGELOG_RELEASES.find(r => r.version === ver);
+    return hit || CHANGELOG_RELEASES[0];
+  }
+
+  function renderChangelogDialogContent(dialog, ver) {
+    const rel = findReleaseByVersion(ver);
+    changelogActiveVersion = rel.version;
+    while (dialog.firstChild) dialog.removeChild(dialog.firstChild);
+
+    const head = document.createElement('div');
+    head.className = 'qsb-cl-head';
+    const headMain = document.createElement('div');
+    headMain.className = 'qsb-cl-head-main';
+    const titleRow = document.createElement('div');
+    titleRow.className = 'qsb-cl-title-row';
+    const h2 = document.createElement('h2');
+    h2.id = 'qsb-cl-title';
+    h2.className = 'qsb-cl-title';
+    h2.textContent = '取数宝后台助手 · 更新说明';
+    const verBadge = document.createElement('span');
+    verBadge.className = 'qsb-cl-ver';
+    verBadge.textContent = rel.version;
+    const dateEl = document.createElement('span');
+    dateEl.className = 'qsb-cl-date';
+    dateEl.textContent = rel.date;
+    titleRow.appendChild(h2);
+    titleRow.appendChild(verBadge);
+    titleRow.appendChild(dateEl);
+    headMain.appendChild(titleRow);
+    if (rel.summary) {
+      const summary = document.createElement('p');
+      summary.className = 'qsb-cl-summary';
+      summary.textContent = rel.summary;
+      headMain.appendChild(summary);
+    }
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'qsb-cl-close';
+    closeBtn.setAttribute('aria-label', '关闭更新说明');
+    closeBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
+    closeBtn.addEventListener('click', () => closeChangelogDialog());
+    head.appendChild(headMain);
+    head.appendChild(closeBtn);
+    dialog.appendChild(head);
+
+    if (CHANGELOG_RELEASES.length > 1) {
+      const tabs = document.createElement('div');
+      tabs.className = 'qsb-cl-tabs';
+      tabs.setAttribute('role', 'tablist');
+      tabs.setAttribute('aria-label', '版本记录');
+      CHANGELOG_RELEASES.forEach(entry => {
+        const tab = document.createElement('button');
+        tab.type = 'button';
+        tab.className = 'qsb-cl-tab';
+        tab.setAttribute('role', 'tab');
+        tab.setAttribute('data-ver', entry.version);
+        tab.setAttribute('aria-selected', entry.version === rel.version ? 'true' : 'false');
+        tab.textContent = entry.version === VERSION ? `${entry.version} 最新` : entry.version;
+        tab.addEventListener('click', () => {
+          if (changelogActiveVersion === entry.version) return;
+          renderChangelogDialogContent(dialog, entry.version);
+        });
+        tabs.appendChild(tab);
+      });
+      dialog.appendChild(tabs);
+    }
+
+    const body = document.createElement('div');
+    body.className = 'qsb-cl-body';
+    const ul = document.createElement('ul');
+    ul.className = 'qsb-cl-list';
+    rel.items.forEach(item => {
+      const li = document.createElement('li');
+      li.className = 'qsb-cl-item';
+      const itemHead = document.createElement('div');
+      itemHead.className = 'qsb-cl-item-head';
+      const meta = CHANGELOG_TAG_META[item.tag] || CHANGELOG_TAG_META.feat;
+      const tag = document.createElement('span');
+      tag.className = `qsb-cl-tag ${meta.cls}`;
+      tag.textContent = meta.label;
+      const title = document.createElement('span');
+      title.className = 'qsb-cl-item-title';
+      title.textContent = item.title;
+      itemHead.appendChild(tag);
+      itemHead.appendChild(title);
+      if (item.anchor) {
+        const link = document.createElement('button');
+        link.type = 'button';
+        link.className = 'qsb-cl-item-link';
+        link.textContent = '查看教程 ↗';
+        link.addEventListener('click', () => openDocsPage(item.anchor));
+        itemHead.appendChild(link);
+      }
+      const desc = document.createElement('p');
+      desc.className = 'qsb-cl-item-desc';
+      desc.textContent = item.desc;
+      li.appendChild(itemHead);
+      li.appendChild(desc);
+      ul.appendChild(li);
+    });
+    body.appendChild(ul);
+    dialog.appendChild(body);
+
+    const foot = document.createElement('div');
+    foot.className = 'qsb-cl-foot';
+    const docsBtn = document.createElement('button');
+    docsBtn.type = 'button';
+    docsBtn.className = 'qsb-cl-docs-btn';
+    docsBtn.textContent = '查看完整使用手册 ↗';
+    docsBtn.addEventListener('click', () => openDocsPage(''));
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'qsb-cl-ok-btn';
+    okBtn.setAttribute('autofocus', '');
+    okBtn.textContent = '我知道了';
+    okBtn.addEventListener('click', () => closeChangelogDialog());
+    foot.appendChild(docsBtn);
+    foot.appendChild(okBtn);
+    dialog.appendChild(foot);
+  }
+
+  function finalizeChangelogClose(dialog) {
+    if (changelogDialog === dialog) changelogDialog = null;
+    markChangelogSeen(VERSION);
+    try { dialog.remove(); } catch (_) { }
+  }
+
+  function closeChangelogDialog() {
+    const dialog = changelogDialog;
+    if (!dialog) return;
+    if (typeof dialog.close === 'function' && dialog.open) {
+      try {
+        dialog.close();
+        return;
+      } catch (_) { }
+    }
+    finalizeChangelogClose(dialog);
+  }
+
+  function openChangelogDialog(ver = VERSION) {
+    if (!document.body) return null;
+    ensureChangelogStyle();
+    if (changelogDialog) {
+      renderChangelogDialogContent(changelogDialog, ver);
+      return changelogDialog;
+    }
+    const dialog = document.createElement('dialog');
+    dialog.id = CHANGELOG_DIALOG_ID;
+    dialog.setAttribute('closedby', 'any');
+    dialog.setAttribute('aria-labelledby', 'qsb-cl-title');
+    dialog.setAttribute('data-qsbt-ignore', '1');
+
+    dialog.addEventListener('close', () => finalizeChangelogClose(dialog));
+
+    /* 降级：缺少原生 dialog[closedby="any"] 时按指针边界检测实现点击遮罩关闭（防拖选文字误关） */
+    if (typeof HTMLDialogElement !== 'undefined' && !('closedBy' in HTMLDialogElement.prototype)) {
+      const isOutside = e => {
+        const r = dialog.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      let pressedOutside = false;
+      dialog.addEventListener('pointerdown', e => { pressedOutside = isOutside(e); });
+      dialog.addEventListener('pointerup', e => { if (pressedOutside && isOutside(e)) closeChangelogDialog(); });
+    }
+
+    renderChangelogDialogContent(dialog, ver);
+    document.body.appendChild(dialog);
+    changelogDialog = dialog;
+    if (typeof dialog.showModal === 'function') {
+      try {
+        dialog.showModal();
+      } catch (_) {
+        dialog.setAttribute('open', '');
+      }
+    } else {
+      dialog.setAttribute('open', '');
+    }
+    return dialog;
+  }
+
+  function isAnyBlockingOverlayOpen() {
+    if (document.getElementById('qsb-ticket-root')) return true;
+    const antModals = document.querySelectorAll('.ant-modal-wrap');
+    for (const m of antModals) {
+      if (m && m.style && m.style.display === 'none') continue;
+      return true;
+    }
+    return false;
+  }
+
+  function scheduleChangelogAutoOpen() {
+    if (changelogAutoTimer) {
+      clearTimeout(changelogAutoTimer);
+      changelogAutoTimer = 0;
+    }
+    if (!shouldAutoShowChangelog()) return;
+    changelogAutoTimer = setTimeout(() => {
+      changelogAutoTimer = 0;
+      if (!shouldAutoShowChangelog()) return;
+      if (changelogDialog || isAnyBlockingOverlayOpen()) return;
+      openChangelogDialog(VERSION);
+    }, CHANGELOG_AUTO_DELAY_MS);
+  }
+
+  function cleanupChangelog() {
+    if (changelogAutoTimer) {
+      clearTimeout(changelogAutoTimer);
+      changelogAutoTimer = 0;
+    }
+    if (changelogDialog) {
+      const d = changelogDialog;
+      changelogDialog = null;
+      try { if (typeof d.close === 'function' && d.open) d.close(); } catch (_) { }
+      try { d.remove(); } catch (_) { }
+    }
+    const existing = document.getElementById(CHANGELOG_DIALOG_ID);
+    if (existing) existing.remove();
+    const btn = document.getElementById(CHANGELOG_BTN_ID);
+    if (btn) btn.remove();
+    const style = document.getElementById(CHANGELOG_STYLE_ID);
+    if (style) style.remove();
+  }
+
   function cleanupTicketInbox() {
     if (ticketInboxRetryInterval) {
       clearInterval(ticketInboxRetryInterval);
@@ -11326,10 +11853,13 @@
   function ensureTicketInbox() {
     if (!document.body) return;
     ensureTicketInboxStyle();
-    const bothMounted = Boolean(
-      document.getElementById(TICKET_INBOX_BTN_ID) && document.getElementById(FEEDBACK_BTN_ID)
+    ensureChangelogStyle();
+    const allMounted = Boolean(
+      document.getElementById(TICKET_INBOX_BTN_ID)
+      && document.getElementById(FEEDBACK_BTN_ID)
+      && document.getElementById(CHANGELOG_BTN_ID)
     );
-    if (bothMounted) {
+    if (allMounted) {
       /* 已挂载：轮询期结束；后续 SPA 重渲染由观察者看守补挂 */
       if (ticketInboxRetryInterval) {
         clearInterval(ticketInboxRetryInterval);
@@ -11343,7 +11873,9 @@
     }
     mountHeaderButtons();
     const mountedNow = Boolean(
-      document.getElementById(TICKET_INBOX_BTN_ID) && document.getElementById(FEEDBACK_BTN_ID)
+      document.getElementById(TICKET_INBOX_BTN_ID)
+      && document.getElementById(FEEDBACK_BTN_ID)
+      && document.getElementById(CHANGELOG_BTN_ID)
     );
     /* 首次挂载前用轮询等 SPA 头部渲染；挂载成功（下一次轮询或本次）后切换为观察者看守 */
     if (!mountedNow && !ticketInboxRetryInterval) {
@@ -11365,6 +11897,24 @@
     open: openFeedbackForm,
     getModule: detectFeedbackModule,
   };
+  pageWin.__QSB_CHANGELOG__ = {
+    open: openChangelogDialog,
+    close: closeChangelogDialog,
+    markSeen: markChangelogSeen,
+    resetSeen: () => { gmDel(CHANGELOG_SEEN_KEY); updateChangelogDot(); },
+    shouldAutoShow: shouldAutoShowChangelog,
+    getReleases: () => CHANGELOG_RELEASES.map(r => ({ ...r, items: r.items.map(i => ({ ...i })) })),
+    openDocs: openDocsPage,
+    docsUrl: DOCS_SITE_URL,
+    getState: () => ({
+      version: VERSION,
+      seenVersion: getChangelogSeenVersion(),
+      unread: hasUnreadRelease(),
+      open: Boolean(changelogDialog),
+      activeVersion: changelogActiveVersion,
+      mounted: Boolean(document.getElementById(CHANGELOG_BTN_ID)),
+    }),
+  };
 
   if (typeof pageWin.__qsbCleanup === 'function') {
     try { pageWin.__qsbCleanup(); } catch (_) { }
@@ -11372,6 +11922,7 @@
   pageWin.__qsbCleanup = () => {
     try { leavePage(); } catch (_) { }
     try { cleanupTicketInbox(); } catch (_) { }
+    try { cleanupChangelog(); } catch (_) { }
   };
 
   if (isOpsHost()) {
@@ -11385,8 +11936,10 @@
 
   // 先装拦截器：SPA 进入目标页时首个列表请求可能早于路由回调
   ensureInterceptor();
-  // 信封（工单历史）：全局常驻按钮，自带幂等挂载与 SPA 重渲染补挂
+  // 信封（工单历史）、反馈与更新说明：全局常驻按钮，自带幂等挂载与 SPA 重渲染补挂
   ensureTicketInbox();
+  // 升版首次进入取数宝后台自动展示一次更新说明弹窗
+  scheduleChangelogAutoOpen();
 
   if (document.readyState === 'complete' || document.readyState === 'interactive') {
     setTimeout(start, 500);

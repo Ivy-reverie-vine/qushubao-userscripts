@@ -5950,10 +5950,104 @@ test('门户反馈按钮：头部顺序挂载、点击/键盘打开预填飞书�
   assert.equal(withUser.searchParams.get('prefill_反馈人'), '临夏');
   assert.equal(withUser.searchParams.get('prefill_提交时间'), '2026-11-30 17:45:09');
 
-  // 清理钩子应移除两个 Header 按钮
+  // 清理钩子应移除全部 Header 按钮与更新弹窗
   env.pageWinObj.__qsbCleanup();
   assert.equal(env.body.querySelector('#qsb-ticket-inbox-btn'), null);
   assert.equal(env.body.querySelector('#qsb-feedback-btn'), null);
+  assert.equal(env.body.querySelector('#qsb-changelog-btn'), null);
+  assert.equal(env.body.querySelector('#qsb-changelog-dialog'), null);
+});
+
+test('版本更新弹窗：升版首次自动弹出一次、顶栏入口与红点联动、版本切换、文档锚点直达与清理', async () => {
+  const env = createInboxEnv({ gmStore: {}, pageResponse: null });
+  const clApi = env.pageWinObj.__QSB_CHANGELOG__;
+  assert.ok(clApi, '应挂载 __QSB_CHANGELOG__ 调试接口');
+
+  const inboxBtn = env.body.querySelector('#qsb-ticket-inbox-btn');
+  const fbBtn = env.body.querySelector('#qsb-feedback-btn');
+  const clBtn = env.body.querySelector('#qsb-changelog-btn');
+  assert.ok(inboxBtn && fbBtn && clBtn, '三个门户顶部按钮都应挂载');
+  assert.ok(
+    env.cluster.children.indexOf(inboxBtn) < env.cluster.children.indexOf(fbBtn)
+    && env.cluster.children.indexOf(fbBtn) < env.cluster.children.indexOf(clBtn)
+    && env.cluster.children.indexOf(clBtn) < env.cluster.children.indexOf(env.trigger),
+    '顶栏顺序应为 [信封, 反馈, 更新说明, 用户头像]'
+  );
+  assert.ok(clBtn.querySelector('.qsb-cl-dot'), '当前版本未读时顶部按钮应展示未读红点');
+
+  // 触发定时任务：首次未读自动弹出更新说明 <dialog>
+  await env.drain();
+  const dialog = env.body.querySelector('#qsb-changelog-dialog');
+  assert.ok(dialog, '升版首次进入门户应自动打开更新说明弹窗');
+  assert.equal(dialog.tagName, 'DIALOG');
+  assert.equal(dialog.getAttribute('closedby'), 'any');
+  assert.equal(dialog.getAttribute('aria-labelledby'), 'qsb-cl-title');
+  assert.equal(clApi.getState().open, true);
+
+  // 点击条目内「查看教程 ↗」与底部「查看完整使用手册 ↗」
+  const itemLink = dialog.querySelector('.qsb-cl-item-link');
+  assert.ok(itemLink, '更新条目应包含教程直达链接');
+  itemLink.dispatch('click');
+  assert.equal(env.syncTabOpens.length, 1);
+  assert.ok(env.syncTabOpens[0].startsWith(clApi.docsUrl + '#'), '应打开带模块锚点的在线手册地址');
+
+  const docsBtn = dialog.querySelector('.qsb-cl-docs-btn');
+  docsBtn.dispatch('click');
+  assert.equal(env.syncTabOpens.length, 2);
+  assert.equal(env.syncTabOpens[1], clApi.docsUrl);
+
+  // 切换到历史版本标签
+  const v210Tab = dialog.querySelector('[data-ver="v2.1.0"]');
+  assert.ok(v210Tab, '应包含 v2.1.0 历史版本标签');
+  v210Tab.dispatch('click');
+  assert.equal(clApi.getState().activeVersion, 'v2.1.0');
+
+  // 点击「我知道了」关闭并记录已读版本，红点消失
+  const okBtn = dialog.querySelector('.qsb-cl-ok-btn');
+  okBtn.dispatch('click');
+  assert.equal(env.body.querySelector('#qsb-changelog-dialog'), null, '点击我知道了后弹窗应移除');
+  assert.equal(env.gmStore.qsb_changelog_seen_version_v1, clApi.getState().version, '应持久化记录已读版本号');
+  assert.equal(clBtn.querySelector('.qsb-cl-dot'), null, '已读后红点应清除');
+  assert.equal(clApi.shouldAutoShow(), false, '已读版本不应再次自动弹出');
+
+  // 手动点击顶部图标可随时回看，再点关闭
+  clBtn.dispatch('click');
+  assert.ok(env.body.querySelector('#qsb-changelog-dialog'), '点击顶栏图标应可随时重新打开更新弹窗');
+  clBtn.dispatch('keydown', { key: 'Enter', preventDefault() { } });
+  assert.equal(env.body.querySelector('#qsb-changelog-dialog'), null, '再次触发应关闭更新弹窗');
+
+  // 清理验证
+  env.pageWinObj.__qsbCleanup();
+  assert.equal(env.body.querySelector('#qsb-changelog-btn'), null);
+  assert.equal(env.head.querySelector('#qsb-changelog-style'), null);
+});
+
+test('版本更新弹窗：已读版本不自动弹出，且文档站 index.html 包含全部弹窗锚点与同步版本号', async () => {
+  const versionMatch = SRC.match(/const VERSION = '(v\d+\.\d+\.\d+)'/);
+  const metaVersionMatch = SRC.match(/\/\/\s*@version\s+(\d+\.\d+\.\d+)/);
+  assert.ok(versionMatch && metaVersionMatch, '脚本应包含 VERSION 常量与 @version 元数据');
+  assert.equal(versionMatch[1], 'v' + metaVersionMatch[1], '@version 与 VERSION 必须一致');
+
+  const env = createInboxEnv({
+    gmStore: { qsb_changelog_seen_version_v1: versionMatch[1] },
+    pageResponse: null
+  });
+  await env.drain();
+  assert.equal(env.body.querySelector('#qsb-changelog-dialog'), null, '已读当前版本不应自动弹窗');
+  assert.equal(env.body.querySelector('#qsb-changelog-btn .qsb-cl-dot'), null, '已读状态不应显示红点');
+
+  // 校验脚本内置更新日志引用的所有锚点在 index.html 中真实存在
+  const docsHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.ok(docsHtml.includes(versionMatch[1]), 'index.html 应同步展示当前脚本版本号');
+  const releases = env.pageWinObj.__QSB_CHANGELOG__.getReleases();
+  assert.equal(releases[0].version, versionMatch[1], 'CHANGELOG_RELEASES 首项版本号应与 VERSION 一致');
+  for (const rel of releases) {
+    for (const item of rel.items) {
+      if (!item.anchor) continue;
+      const id = item.anchor.replace(/^#/, '');
+      assert.ok(docsHtml.includes(`id="${id}"`), `index.html 缺少弹窗引用的锚点 #${id}`);
+    }
+  }
 });
 
 
