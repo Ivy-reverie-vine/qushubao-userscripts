@@ -1019,7 +1019,7 @@
         </span>
         <span>取数宝后台助手</span>
       </a>
-      <a class="ver-pill" href="#changelog" title="查看版本更新日志">v2.3.2</a>
+      <a class="ver-pill" href="#changelog" title="查看版本更新日志">v2.4.0</a>
 
       <div class="search-box">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
@@ -1082,7 +1082,7 @@
         <div class="hero-bar">
           <a class="btn btn-primary" href="./qushubao-userscripts.user.js">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-            一键安装 / 更新（v2.3.2）
+            一键安装 / 更新（v2.4.0）
           </a>
           <button type="button" class="btn btn-ghost" id="copyInstallBtn">复制脚本安装链接</button>
           <span class="copy-feedback" id="copyFeedback" role="status" aria-live="polite"></span>
@@ -1371,16 +1371,16 @@
         <h3>门户「信封」工单历史怎么用</h3>
         <ol class="steps">
           <li>
-            <strong>看角标数量</strong>
-            <p>信封右上角的红色角标是未完结工单数（含处理中等状态），超过 99 显示 <code>99+</code>；没有未完结工单时不显示角标。</p>
+            <strong>看角标数量与标为已读</strong>
+            <p>信封右上角的红色角标仅统计<strong>未读的「人工验证中」</strong>工单数量，超过 99 显示 <code>99+</code>；没有未读的人工验证中工单时不显示角标。每条未读「人工验证中」工单右侧提供「已读」按钮，面板顶部也提供「全部已读」按钮，点击后即不再计入红点。</p>
           </li>
           <li>
             <strong>按状态筛选</strong>
-            <p>面板内分「全部 N / 处理中 N / 已完成 N」三个页签，数字实时反映当前缓存；空列表会分别提示「当前没有处理中的工单」或「暂无已完成的工单」。</p>
+            <p>面板内分「全部 N / 人工验证中 N / 处理中 N / 已完成 N」四个页签，数字实时反映当前缓存；空列表会分别提示「当前没有人工验证中的工单」「当前没有处理中的工单」或「暂无已完成的工单」。</p>
           </li>
           <li>
-            <strong>自动同步与手动刷新</strong>
-            <p>存在未完结工单时，面板会自动向运维系统同步最新状态；也可点「刷新」手动触发。全部已完成时只做轻量连通探针，不再反复分页查询。</p>
+            <strong>自动同步、后台静默更新与手动刷新</strong>
+            <p>存在未完结工单且已缓存运维登录态时，页面在前台会按 5 分钟间隔静默更新状态并刷新红点（跨标签页共享节流，失败或登录过期不弹窗打扰）；打开面板也会立即同步，或点「刷新」手动触发。全部已完成时只做轻量连通探针，不再反复分页查询。</p>
           </li>
           <li>
             <strong>复制单号或直接跳转</strong>
@@ -1595,7 +1595,7 @@
           <tbody>
             <tr>
               <td>信封 · 工单历史</td>
-              <td>查看历史提交的工单、未完结角标（超出 99 显示 <code>99+</code>）、状态自动同步、单号复制与一键直达运维详情页；详细用法见 <a href="#feat-ticket">一键提工单与工单历史</a>。</td>
+              <td>查看历史提交的工单、未读「人工验证中」角标（超出 99 显示 <code>99+</code>）、已读 / 全部已读、5 分钟后台静默同步、单号复制与一键直达运维详情页；详细用法见 <a href="#feat-ticket">一键提工单与工单历史</a>。</td>
             </tr>
             <tr>
               <td>纸飞机 · 问题与需求反馈</td>
@@ -1603,13 +1603,17 @@
             </tr>
             <tr>
               <td>手册 · 更新说明与在线文档</td>
-              <td>当前版本有新内容时图标右上角显示红点；点击打开更新弹窗，顶部可按版本切换，条目里的「查看」可跳转到本手册对应章节，底部「查看完整使用手册 ↗」直达在线文档。</td>
+              <td>当前版本有新内容或检测到远端新版本时图标右上角显示红点；点击打开更新弹窗，有远端新版时顶部展示「立即更新」入口，底部「查看完整使用手册 ↗」直达在线文档。</td>
             </tr>
           </tbody>
         </table>
 
-        <h3>更新弹窗什么时候弹？</h3>
+        <h3>更新弹窗与新版本提醒什么时候弹？</h3>
         <ul class="contrib-list">
+          <li>
+            <strong>脚本加载时检测远端新版本</strong>
+            进入取数宝后台后会在加载阶段静默检查线上 <code>@version</code>，发现比当前更高的新版本时在右上角弹出轻量更新提醒，点「立即更新」即可直达篡改猴安装确认页；若网络不可达则静默跳过，不打扰使用。
+          </li>
           <li>
             <strong>升版后首次进入自动弹一次</strong>
             脚本更新到新版本后，第一次打开取数宝后台会自动展示该版本亮点；关闭后按版本号记账，不会反复打扰。
@@ -1708,7 +1712,7 @@
           <details class="faq-item">
             <summary>信封角标一直有数字，或工单状态没有更新？</summary>
             <div class="faq-body">
-              <p>角标统计的是本地记录的「未完结」工单，只有运维系统把状态同步为已完成/已关闭后才会减少。打开面板会自动同步一次，也可点「刷新」手动触发。</p>
+              <p>角标仅统计处于「人工验证中」且尚未标为已读的工单。点条目旁的「已读」或顶部「全部已读」即可消除对应红点；若运维系统将工单改为已完成，或退回处理中，红点也会随同步自动减少。打开面板会自动同步一次，也可点「刷新」手动触发。</p>
               <p>若面板顶部出现橙色或红色提示，说明当前无法连通运维系统（外网未连 VPN、代理拦截或登录态失效），按提示处理后再点「重试」；此时角标不会变化属于预期行为。</p>
             </div>
           </details>
@@ -1726,7 +1730,7 @@
       <section class="doc-section" id="changelog" data-searchable>
         <div class="sec-head">
           <h2>版本更新日志</h2>
-          <span class="route-chip tabular">最新 v2.3.2</span>
+          <span class="route-chip tabular">最新 v2.4.0</span>
         </div>
         <p class="sec-intro">以下记录与脚本内置更新弹窗保持同步，可按类型筛选查看。</p>
 
@@ -1740,8 +1744,20 @@
         <div class="release-list" id="releaseList">
           <article class="release-entry">
             <div class="release-head">
-              <span class="release-ver">v2.3.2</span>
+              <span class="release-ver">v2.4.0</span>
               <span class="release-latest">当前版本</span>
+              <span class="release-date">2026-12-01</span>
+            </div>
+            <ul class="release-items">
+              <li data-tag="feat"><span class="tag tag--feat">新功能</span><span>工单历史信封红点改为仅统计未读的「人工验证中」工单，新增「人工验证中」筛选页签、单条「已读」按钮与顶部「全部已读」按钮。</span></li>
+              <li data-tag="feat"><span class="tag tag--feat">新功能</span><span>新增工单状态 5 分钟后台静默更新（跨标签页共享节流），未打开面板也能自动刷新红点，失败或未登录静默跳过零打扰。</span></li>
+              <li data-tag="feat"><span class="tag tag--feat">新功能</span><span>新增脚本加载时通过 <code>@connect</code> 检测远端新版本提醒，右上角非阻塞浮窗与手册弹窗内支持一键跳转篡改猴更新。</span></li>
+            </ul>
+          </article>
+
+          <article class="release-entry">
+            <div class="release-head">
+              <span class="release-ver">v2.3.2</span>
               <span class="release-date">2026-12-01</span>
             </div>
             <ul class="release-items">

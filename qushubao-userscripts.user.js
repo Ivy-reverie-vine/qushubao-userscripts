@@ -1,13 +1,14 @@
 // ==UserScript==
 // @name         取数宝后台助手
 // @namespace    https://dep.ai-indeed.com/qushubao-userscripts
-// @version      2.3.2
-// @description  任务运行记录日期 Tab 运行中徽章、店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 运维系统工单号直达 + 门户信封工单历史（状态同步与工单直达） + 门户问题反馈（纸飞机直达飞书表单） + 版本更新公告弹窗与在线使用手册 + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
+// @version      2.4.0
+// @description  任务运行记录日期 Tab 运行中徽章、店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 运维系统工单号直达 + 门户信封工单历史（未读人工验证角标、已读/全部已读、5 分钟静默同步与工单直达） + 门户问题反馈（纸飞机直达飞书表单） + 新版本加载检测提醒、更新公告弹窗与在线使用手册 + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
 // @author       青藤 / 临夏
 // @icon         http://dep-cloud-fe-ops.ii-ai.tech/favicon.png
 // @match        https://dep.ai-indeed.com/*
 // @match        https://dep-cloud-fe-ops.ii-ai.tech/*
 // @connect      dep-cloud-fe-ops.ii-ai.tech
+// @connect      ivy-reverie-vine.github.io
 // @updateURL    https://ivy-reverie-vine.github.io/qushubao-userscripts/qushubao-userscripts.user.js
 // @downloadURL  https://ivy-reverie-vine.github.io/qushubao-userscripts/qushubao-userscripts.user.js
 // @grant        GM_xmlhttpRequest
@@ -29,7 +30,7 @@
   // 常量与配置
   // ═══════════════════════════════════════════════════════════════
   const LOG_TAG = '[qushubao-userscripts.user.js]';  // 控制台统一前缀，与脚本文件名一致
-  const VERSION = 'v2.3.2';            // 与头部 @version 保持一致，发版时同步修改
+  const VERSION = 'v2.4.0';            // 与头部 @version 保持一致，发版时同步修改
   const TASK_EXECUTE_ROUTE = /^\/mallQuan\/taskExecuteManagementV2/;  // 任务执行页路由，按此激活对应页面模块
   const TASK_MANAGEMENT_ROUTE = /^\/mallQuan\/taskManagement(?:\/|$)/; // 计划管理页路由
   const DATA_CENTER_ROUTE = /^\/mallQuan\/dataCenter/;                // 数据中心页路由
@@ -4322,16 +4323,18 @@
       : '自动同步登录态失败：未能打开运维系统页签（可能刚尝试过），请确认运维系统页面已登录后点「重试」。');
   }
 
-  async function opsPost(path, body, retried = false) {
-    const session = await ensureOpsSession(false);
+  async function opsPost(path, body, retried = false, opts = null) {
+    const silent = Boolean(opts && opts.silent);
+    const session = silent ? gmGet(OPS_SESSION_KEY, null) : await ensureOpsSession(false);
+    if (!session || !session.token) throw needLoginError('尚未登录运维系统');
     const r = await gmHttpPost(path, body, session.token);
     const res = r.body || {};
     if (res.success === true) return res.bizData;
     const msg = res.msg || res.message || `工单接口失败（HTTP ${r.status}）`;
     const isAuthErr = r.status === 401 || /token|登录|授权|认证|过期|expire/i.test(String(msg));
-    if (isAuthErr && !retried) {
+    if (isAuthErr && !retried && !silent) {
       await ensureOpsSession(true);
-      return opsPost(path, body, true);
+      return opsPost(path, body, true, opts);
     }
     if (isAuthErr) throw needLoginError(msg);
     throw new Error(msg);
@@ -4433,6 +4436,47 @@
     return Boolean(rec && rec.status === 'COMPLETED');
   }
 
+  function isTicketVerifying(rec) {
+    return Boolean(rec && rec.status === 'VERIFYING');
+  }
+
+  function isTicketUnreadVerifying(rec) {
+    return Boolean(isTicketVerifying(rec) && !rec.verifyingRead);
+  }
+
+  function markTicketVerifyingRead(rec) {
+    if (!rec) return false;
+    const targetOrderNo = String(rec.orderNo || '');
+    const targetId = String(rec.id || '');
+    if (!targetOrderNo && !targetId) return false;
+    let changed = false;
+    const next = loadTicketHistory().map(item => {
+      if (!item) return item;
+      const hit = (targetOrderNo && String(item.orderNo || '') === targetOrderNo)
+        || (targetId && String(item.id || '') === targetId);
+      if (!hit || !isTicketUnreadVerifying(item)) return item;
+      changed = true;
+      return { ...item, verifyingRead: true };
+    });
+    if (!changed) return false;
+    saveTicketHistory(next);
+    if (typeof updateTicketInboxBadge === 'function') updateTicketInboxBadge();
+    return true;
+  }
+
+  function markAllTicketVerifyingRead() {
+    let changed = false;
+    const next = loadTicketHistory().map(item => {
+      if (!isTicketUnreadVerifying(item)) return item;
+      changed = true;
+      return { ...item, verifyingRead: true };
+    });
+    if (!changed) return false;
+    saveTicketHistory(next);
+    if (typeof updateTicketInboxBadge === 'function') updateTicketInboxBadge();
+    return true;
+  }
+
   /* 提交成功后记录一条工单（按 orderNo 去重，新记录置顶） */
   function recordTicketHistory(info) {
     if (!info || (!info.orderNo && !info.id)) return;
@@ -4510,6 +4554,7 @@
       if (ops.id) seenIds.add(String(ops.id));
       const next = { ...local };
       next.status = String(ops.status || '');
+      if (next.status !== 'VERIFYING') delete next.verifyingRead;
       next.statusName = String(ops.statusName || TICKET_STATUS_META[next.status]?.label || '');
       next.syncedAt = nowTs;
       if (!next.id && ops.id) next.id = String(ops.id);
@@ -11008,8 +11053,13 @@
     [ACCOUNT_STORE_ROUTE, '店铺账号管理'],
   ];
   const TICKET_INBOX_STYLE_ID = 'qsb-ticket-inbox-style';
+  const TICKET_INBOX_SILENT_SYNC_MS = 5 * 60 * 1000;
+  const TICKET_INBOX_SILENT_POLL_MS = 60 * 1000;
+  const TICKET_INBOX_LAST_SYNC_KEY = 'qsb_ticket_last_sync_at_v1';
   let ticketInboxObserver = null;
   let ticketInboxRetryInterval = 0;
+  let ticketInboxSilentInterval = 0;
+  let ticketInboxSilentSyncing = false;
   let ticketInboxPanel = null;
   let ticketInboxPanelSync = null;   // 同步状态位引用（头部内层，不便反查）
   let ticketInboxPanelLive = null;   // 复制反馈 live region（按钮外）
@@ -11040,6 +11090,15 @@
       display:flex; align-items:center; gap:10px; flex:none;
     }
     .qsb-ti-title { font-weight:600; font-size:14px; flex:none; }
+    .qsb-ti-read-all {
+      flex:none; padding:2px 8px; border:1px solid #bae0ff; border-radius:4px;
+      background:#f0f7ff; color:#1677ff; font-size:12px; line-height:1.4; cursor:pointer;
+      transition:background .15s, border-color .15s, color .15s;
+    }
+    .qsb-ti-read-all:hover:not(:disabled) { background:#e6f4ff; border-color:#69b1ff; }
+    .qsb-ti-read-all:disabled {
+      color:#bfbfbf; border-color:#f0f0f0; background:#fafafa; cursor:not-allowed;
+    }
     .qsb-ti-sync {
       flex:1; min-width:0; display:flex; align-items:center; justify-content:flex-end; gap:6px;
       font-size:12px; color:#999;
@@ -11074,6 +11133,16 @@
     .qsb-ti-list::-webkit-scrollbar-thumb { background:#d9d9d9; border-radius:4px; }
     .qsb-ti-card { position:relative; border-radius:6px; }
     .qsb-ti-card:hover { background:#f5f7fa; }
+    .qsb-ti-card--unread { background:#f6fffe; }
+    .qsb-ti-card--unread:hover { background:#edfbfa; }
+    .qsb-ti-card--unread .qsb-ti-name { padding-inline-end:52px; }
+    .qsb-ti-read {
+      position:absolute; top:7px; right:92px; height:20px; padding:0 7px;
+      border:1px solid #87e8de; border-radius:4px; background:#e6fffb; color:#08979c;
+      font-size:11.5px; line-height:18px; cursor:pointer; white-space:nowrap;
+      transition:background .15s, border-color .15s, color .15s;
+    }
+    .qsb-ti-read:hover { background:#b5f5ec; border-color:#36cfc9; color:#006d75; }
     .qsb-ti-item { display:block; padding:8px 10px; border-radius:6px; color:inherit; text-decoration:none; }
     .qsb-ti-placeholder { color:#c0c4cc; font-weight:400; }
     .qsb-ti-row1 { display:flex; align-items:center; gap:8px; }
@@ -11158,9 +11227,9 @@
   function updateTicketInboxBadge() {
     const btn = document.getElementById(TICKET_INBOX_BTN_ID);
     if (!btn) return;
-    const activeCount = loadTicketHistory().filter(r => !isTicketTerminal(r)).length;
+    const unreadCount = loadTicketHistory().filter(isTicketUnreadVerifying).length;
     let badge = btn.querySelector('.qsb-ti-badge');
-    if (!activeCount) {
+    if (!unreadCount) {
       if (badge) badge.remove();
       if (btn.title !== '工单历史') btn.title = '工单历史';
       return;
@@ -11172,9 +11241,9 @@
       btn.appendChild(badge);
     }
     /* 仅在文本/标题真正变化时写入：避免相同 textContent 重建文本节点触发 MutationObserver 自激死循环 */
-    const nextText = activeCount > 99 ? '99+' : String(activeCount);
+    const nextText = unreadCount > 99 ? '99+' : String(unreadCount);
     if (badge.textContent !== nextText) badge.textContent = nextText;
-    const nextTitle = `工单历史（${activeCount} 条未完结）`;
+    const nextTitle = `工单历史（${unreadCount} 条人工验证中未读）`;
     if (btn.title !== nextTitle) btn.title = nextTitle;
   }
 
@@ -11384,8 +11453,9 @@
     const meta = TICKET_STATUS_META[rec.status] || null;
     const statusColor = meta ? meta.color : '#bbb';
     const statusLabel = rec.statusName || (meta && meta.label) || (rec.status ? String(rec.status) : '未同步');
+    const unreadVerifying = isTicketUnreadVerifying(rec);
     const card = document.createElement('div');
-    card.className = 'qsb-ti-card';
+    card.className = 'qsb-ti-card' + (unreadVerifying ? ' qsb-ti-card--unread' : '');
     const item = document.createElement('a');
     item.className = 'qsb-ti-item';
     item.href = ticketDetailUrl(rec.id || rec.orderNo);
@@ -11411,6 +11481,21 @@
     item.appendChild(row2);
     if (rec.description) item.appendChild(tiSpan('qsb-ti-desc', rec.description));
     card.appendChild(item);
+    if (unreadVerifying) {
+      const readBtn = document.createElement('button');
+      readBtn.type = 'button';
+      readBtn.className = 'qsb-ti-read';
+      readBtn.textContent = '已读';
+      readBtn.setAttribute('aria-label', `标记工单 ${rec.orderNo || rec.title || ''} 为已读`.trim());
+      readBtn.title = '标为已读（不再计入小红点）';
+      readBtn.addEventListener('click', e => {
+        if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+        if (!markTicketVerifyingRead(rec)) return;
+        if (ticketInboxPanelLive) ticketInboxPanelLive.textContent = `已将工单 ${rec.orderNo || rec.title || ''} 标为已读`.trim();
+        renderTicketInboxPanel();
+      });
+      card.appendChild(readBtn);
+    }
     if (rec.orderNo) {
       const copyBtn = document.createElement('button');
       copyBtn.type = 'button';
@@ -11441,6 +11526,16 @@
     const syncEl = ticketInboxPanelSync;
     if (!listEl) return;
     const records = loadTicketHistory();
+    const verifyingCnt = records.filter(isTicketVerifying).length;
+    const unreadVerifyingCnt = records.filter(isTicketUnreadVerifying).length;
+    const readAllBtn = ticketInboxPanel.querySelector('.qsb-ti-read-all');
+    if (readAllBtn) {
+      readAllBtn.hidden = !records.length;
+      readAllBtn.disabled = !unreadVerifyingCnt;
+      readAllBtn.title = unreadVerifyingCnt
+        ? `将 ${unreadVerifyingCnt} 条未读人工验证中工单标为已读`
+        : '暂无未读的人工验证中工单';
+    }
     tiClearChildren(syncEl);
     const syncText = tiSyncStatusText();
     if (syncText) syncEl.appendChild(tiSpan('qsb-ti-sync-txt', syncText));
@@ -11476,6 +11571,7 @@
       const doneCnt = records.length - activeCnt;
       const defs = [
         { id: 'all', label: `全部 ${records.length}` },
+        { id: 'verifying', label: `人工验证中 ${verifyingCnt}` },
         { id: 'active', label: `处理中 ${activeCnt}` },
         { id: 'done', label: `已完成 ${doneCnt}` }
       ];
@@ -11541,15 +11637,21 @@
       listEl.appendChild(empty);
       return;
     }
-    const filtered = ticketInboxState.filter === 'active'
-      ? records.filter(r => !isTicketTerminal(r))
-      : ticketInboxState.filter === 'done'
-        ? records.filter(isTicketTerminal)
-        : records;
+    const filtered = ticketInboxState.filter === 'verifying'
+      ? records.filter(isTicketVerifying)
+      : ticketInboxState.filter === 'active'
+        ? records.filter(r => !isTicketTerminal(r))
+        : ticketInboxState.filter === 'done'
+          ? records.filter(isTicketTerminal)
+          : records;
     if (!filtered.length) {
       const empty = document.createElement('div');
       empty.className = 'qsb-ti-empty';
-      empty.textContent = ticketInboxState.filter === 'active' ? '当前没有处理中的工单' : '暂无已完成的工单';
+      empty.textContent = ticketInboxState.filter === 'verifying'
+        ? '当前没有人工验证中的工单'
+        : ticketInboxState.filter === 'active'
+          ? '当前没有处理中的工单'
+          : '暂无已完成的工单';
       listEl.appendChild(empty);
       return;
     }
@@ -11570,9 +11672,19 @@
     const title = document.createElement('span');
     title.className = 'qsb-ti-title';
     title.textContent = '工单历史';
+    const readAllBtn = document.createElement('button');
+    readAllBtn.type = 'button';
+    readAllBtn.className = 'qsb-ti-read-all';
+    readAllBtn.textContent = '全部已读';
+    readAllBtn.addEventListener('click', () => {
+      if (!markAllTicketVerifyingRead()) return;
+      if (ticketInboxPanelLive) ticketInboxPanelLive.textContent = '已将全部人工验证中工单标为已读';
+      renderTicketInboxPanel();
+    });
     const sync = document.createElement('span');
     sync.className = 'qsb-ti-sync';
     head.appendChild(title);
+    head.appendChild(readAllBtn);
     head.appendChild(sync);
     const live = document.createElement('span');
     live.className = 'qsb-ti-live';
@@ -11639,7 +11751,9 @@
     ticketInboxState.error = '';
     ticketInboxState.errorCode = '';
     ticketInboxState.needLogin = false;
-    if (merged.length) ticketInboxState.syncedAt = Date.now();
+    const nowTs = Date.now();
+    gmSet(TICKET_INBOX_LAST_SYNC_KEY, nowTs);
+    if (merged.length) ticketInboxState.syncedAt = nowTs;
     updateTicketInboxBadge();
     if (ticketInboxPanel) renderTicketInboxPanel();
     return true;
@@ -11656,6 +11770,70 @@
         ? e.message
         : `同步失败：${(e && e.message) || '未知错误'}`;
     if (ticketInboxPanel) renderTicketInboxPanel();
+  }
+
+  async function fetchTicketOpsRecords(targets, { cachedUserId = '', silent = false } = {}) {
+    const range = ticketHistorySyncRange(targets);
+    const opsRecords = [];
+    const hitOrderNos = new Set();
+    const hitIds = new Set();
+    const ingestOps = page => {
+      page.forEach(o => {
+        if (!o) return;
+        opsRecords.push(o);
+        if (o.orderNo) hitOrderNos.add(String(o.orderNo));
+        if (o.id) hitIds.add(String(o.id));
+      });
+    };
+    const isRecHit = r => Boolean(r && ((r.orderNo && hitOrderNos.has(String(r.orderNo))) || (r.id && hitIds.has(String(r.id)))));
+    const postOpts = silent ? { silent: true } : null;
+    for (let pageNo = 1; pageNo <= 4; pageNo++) {
+      const pagePayload = {
+        pageNo,
+        pageSize: 50,
+        issueTypes: [],
+        statuses: [],
+        createModes: [],
+        sortField: 'createTime',
+        sortOrder: 'descend',
+        createStartDate: range.createStartDate,
+        createEndDate: range.createEndDate
+      };
+      if (cachedUserId) pagePayload.creatorId = cachedUserId;
+      const biz = await opsPost('/1.0.0/work-order/page', pagePayload, false, postOpts);
+      const page = (biz && Array.isArray(biz.records)) ? biz.records : [];
+      ingestOps(page);
+      if (targets.length && targets.every(isRecHit)) break;
+      const pages = Number(biz && biz.pages) || 1;
+      if (pageNo >= pages || pageNo >= 4 || !page.length) break;
+    }
+    /* 兜底补查：被新单挤出前 4 页的未完结老单，按单号日期缩小到单日定向拉取（最多补查 3 个日期） */
+    const missed = targets.filter(r => !isRecHit(r));
+    if (missed.length) {
+      const missedDays = Array.from(new Set(missed.map(r => parseOrderNoDate(r.orderNo)).filter(Boolean))).slice(0, 3);
+      for (const day of missedDays) {
+        for (let pageNo = 1; pageNo <= 2; pageNo++) {
+          const biz = await opsPost('/1.0.0/work-order/page', {
+            pageNo,
+            pageSize: 100,
+            issueTypes: [],
+            statuses: [],
+            createModes: [],
+            sortField: 'createTime',
+            sortOrder: 'descend',
+            createStartDate: day,
+            createEndDate: day
+          }, false, postOpts);
+          const page = (biz && Array.isArray(biz.records)) ? biz.records : [];
+          ingestOps(page);
+          if (missed.every(isRecHit)) break;
+          const pages = Number(biz && biz.pages) || 1;
+          if (pageNo >= pages || !page.length) break;
+        }
+        if (missed.every(isRecHit)) break;
+      }
+    }
+    return opsRecords;
   }
 
   async function syncTicketInboxStatuses(opts) {
@@ -11686,69 +11864,44 @@
     ticketInboxState.needLogin = false;
     if (ticketInboxPanel) renderTicketInboxPanel();
     try {
-      const range = ticketHistorySyncRange(targets);
-      const opsRecords = [];
-      const hitOrderNos = new Set();
-      const hitIds = new Set();
-      const ingestOps = page => {
-        page.forEach(o => {
-          if (!o) return;
-          opsRecords.push(o);
-          if (o.orderNo) hitOrderNos.add(String(o.orderNo));
-          if (o.id) hitIds.add(String(o.id));
-        });
-      };
-      const isRecHit = r => Boolean(r && ((r.orderNo && hitOrderNos.has(String(r.orderNo))) || (r.id && hitIds.has(String(r.id)))));
-      for (let pageNo = 1; pageNo <= 4; pageNo++) {
-        const pagePayload = {
-          pageNo,
-          pageSize: 50,
-          issueTypes: [],
-          statuses: [],
-          createModes: [],
-          sortField: 'createTime',
-          sortOrder: 'descend',
-          createStartDate: range.createStartDate,
-          createEndDate: range.createEndDate
-        };
-        if (cachedUserId) pagePayload.creatorId = cachedUserId;
-        const biz = await opsPost('/1.0.0/work-order/page', pagePayload);
-        const page = (biz && Array.isArray(biz.records)) ? biz.records : [];
-        ingestOps(page);
-        if (targets.length && targets.every(isRecHit)) break;
-        const pages = Number(biz && biz.pages) || 1;
-        if (pageNo >= pages || pageNo >= 4 || !page.length) break;
-      }
-      /* 兜底补查：被新单挤出前 4 页的未完结老单，按单号日期缩小到单日定向拉取（最多补查 3 个日期） */
-      const missed = targets.filter(r => !isRecHit(r));
-      if (missed.length) {
-        const missedDays = Array.from(new Set(missed.map(r => parseOrderNoDate(r.orderNo)).filter(Boolean))).slice(0, 3);
-        for (const day of missedDays) {
-          for (let pageNo = 1; pageNo <= 2; pageNo++) {
-            const biz = await opsPost('/1.0.0/work-order/page', {
-              pageNo,
-              pageSize: 100,
-              issueTypes: [],
-              statuses: [],
-              createModes: [],
-              sortField: 'createTime',
-              sortOrder: 'descend',
-              createStartDate: day,
-              createEndDate: day
-            });
-            const page = (biz && Array.isArray(biz.records)) ? biz.records : [];
-            ingestOps(page);
-            if (missed.every(isRecHit)) break;
-            const pages = Number(biz && biz.pages) || 1;
-            if (pageNo >= pages || !page.length) break;
-          }
-          if (missed.every(isRecHit)) break;
-        }
-      }
+      const opsRecords = await fetchTicketOpsRecords(targets, { cachedUserId, silent: false });
       tiApplySyncResult(opsRecords, token);
     } catch (e) {
       tiApplySyncError(e, token);
     }
+  }
+
+  /* 静默更新：仅在有缓存登录态、有未完结工单且页面可见时触发；不弹登录标签页、失败不报错打扰 */
+  async function silentSyncTicketInboxStatuses() {
+    if (ticketInboxSilentSyncing || ticketInboxState.syncing) return false;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+    const cachedSession = gmGet(OPS_SESSION_KEY, null);
+    if (!cachedSession || !cachedSession.token) return false;
+    const targets = loadTicketHistory().filter(r => !isTicketTerminal(r));
+    if (!targets.length) return false;
+    const cachedUserId = cachedSession.userId ? String(cachedSession.userId) : '';
+    const token = ticketInboxPanelSyncToken;
+    ticketInboxSilentSyncing = true;
+    gmSet(TICKET_INBOX_LAST_SYNC_KEY, Date.now());
+    try {
+      const opsRecords = await fetchTicketOpsRecords(targets, { cachedUserId, silent: true });
+      if (ticketInboxState.syncing || token !== ticketInboxPanelSyncToken) return false;
+      return tiApplySyncResult(opsRecords, token);
+    } catch (_) {
+      return false;
+    } finally {
+      ticketInboxSilentSyncing = false;
+    }
+  }
+
+  function maybeSilentSyncTicketInbox() {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
+    if (!document.getElementById(TICKET_INBOX_BTN_ID)) return false;
+    const lastAt = Number(gmGet(TICKET_INBOX_LAST_SYNC_KEY, 0)) || 0;
+    if (Date.now() - lastAt < TICKET_INBOX_SILENT_SYNC_MS) return false;
+    silentSyncTicketInboxStatuses();
+    return true;
   }
 
   // ═══════════════════════════════════════════════════════════════
@@ -11757,11 +11910,16 @@
   // 门户头部常驻图标随时可回看更新记录或跳转 GitHub Pages 使用手册。
   // ═══════════════════════════════════════════════════════════════
   const DOCS_SITE_URL = 'https://ivy-reverie-vine.github.io/qushubao-userscripts/';
+  const SCRIPT_DOWNLOAD_URL = 'https://ivy-reverie-vine.github.io/qushubao-userscripts/qushubao-userscripts.user.js';
   const CHANGELOG_BTN_ID = 'qsb-changelog-btn';
   const CHANGELOG_DIALOG_ID = 'qsb-changelog-dialog';
   const CHANGELOG_STYLE_ID = 'qsb-changelog-style';
+  const UPDATE_TOAST_ID = 'qsb-update-toast';
   const CHANGELOG_SEEN_KEY = 'qsb_changelog_seen_version_v1';
+  const UPDATE_INFO_KEY = 'qsb_remote_update_info_v1';
+  const UPDATE_DISMISSED_KEY = 'qsb_update_dismissed_version_v1';
   const CHANGELOG_AUTO_DELAY_MS = 800;
+  const UPDATE_CHECK_DELAY_MS = 2500;
 
   const CHANGELOG_TAG_META = {
     feat: { label: '新功能', cls: 'qsb-cl-tag--feat' },
@@ -11771,6 +11929,31 @@
 
   /* 每次发版在数组首位追加新版本即可，首项 version 与顶部 VERSION 一致时升版自动弹出一次 */
   const CHANGELOG_RELEASES = [
+    {
+      version: 'v2.4.0',
+      date: '2026-12-01',
+      summary: '工单历史改为仅提醒未读「人工验证中」工单，新增已读/全部已读、5 分钟静默更新及新版本加载提醒。',
+      items: [
+        {
+          tag: 'feat',
+          title: '工单红点聚焦未读「人工验证中」并新增已读操作',
+          desc: '顶栏信封红点仅统计未读的「人工验证中」工单；新增「人工验证中」筛选页签、单条「已读」与顶部「全部已读」按钮，工单退回处理后再次进入验证会重新计数。',
+          anchor: '#feat-ticket',
+        },
+        {
+          tag: 'feat',
+          title: '工单状态 5 分钟后台静默更新',
+          desc: '页面可见且存在未完结工单与缓存登录态时，按 5 分钟跨标签共享节流静默拉取最新状态并刷新红点；网络异常或登录失效时静默跳过，不弹页签打扰。',
+          anchor: '#feat-ticket',
+        },
+        {
+          tag: 'feat',
+          title: '脚本新版本加载检测与一键升级提醒',
+          desc: '脚本加载时通过 @connect 检查远端版本，发现新版后在书本图标亮红点并在右上角展示非阻塞更新浮窗，支持「立即更新」直达篡改猴安装确认页。',
+          anchor: '#feat-portal-tools',
+        },
+      ],
+    },
     {
       version: 'v2.3.2',
       date: '2026-12-01',
@@ -11890,6 +12073,8 @@
 
   let changelogDialog = null;
   let changelogAutoTimer = 0;
+  let updateCheckTimer = 0;
+  let updateToastEl = null;
   let changelogActiveVersion = VERSION;
 
   const CHANGELOG_CSS = `
@@ -11990,6 +12175,48 @@
     }
     .qsb-cl-ok-btn:hover { background:#0958d9; }
     .qsb-cl-ok-btn:focus-visible { outline:2px solid #1677ff; outline-offset:2px; }
+    .qsb-cl-update-bar {
+      padding:10px 18px; border-bottom:1px solid #bae0ff; background:#f0f7ff;
+      display:flex; align-items:center; justify-content:space-between; gap:12px; flex:none;
+    }
+    .qsb-cl-update-info { min-width:0; font-size:12.5px; color:#0958d9; line-height:1.45; }
+    .qsb-cl-update-info strong { font-weight:600; }
+    .qsb-cl-update-btn {
+      flex:none; padding:5px 12px; border:0; border-radius:6px; background:#1677ff; color:#fff;
+      font-size:12px; font-weight:500; cursor:pointer; transition:background .15s;
+    }
+    .qsb-cl-update-btn:hover { background:#0958d9; }
+    #${UPDATE_TOAST_ID} {
+      position:fixed; top:56px; right:16px; z-index:2147483644; width:340px; max-width:calc(100vw - 24px);
+      padding:12px 14px; border-radius:10px; background:#fff; border:1px solid #bae0ff;
+      box-shadow:0 10px 30px rgba(15, 23, 42, .16); color:#1d2129;
+      font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+      font-size:13px; line-height:1.5; animation:qsb-ti-in .15s ease;
+    }
+    @media (prefers-reduced-motion: reduce) { #${UPDATE_TOAST_ID} { animation:none; } }
+    .qsb-up-head { display:flex; align-items:center; gap:8px; }
+    .qsb-up-badge {
+      flex:none; padding:1px 7px; border-radius:999px; background:#fff2f0; color:#cf1322;
+      border:1px solid #ffccc7; font-size:11px; font-weight:600;
+    }
+    .qsb-up-title { flex:1; min-width:0; font-weight:600; font-size:13.5px; color:#14181f; }
+    .qsb-up-close {
+      flex:none; width:22px; height:22px; padding:0; border:0; border-radius:5px; background:transparent;
+      color:#86909c; cursor:pointer; display:inline-flex; align-items:center; justify-content:center;
+    }
+    .qsb-up-close:hover { background:#f2f3f5; color:#1d2129; }
+    .qsb-up-desc { margin:6px 0 0; font-size:12.5px; color:#4e5969; }
+    .qsb-up-actions { margin-top:10px; display:flex; align-items:center; justify-content:flex-end; gap:8px; }
+    .qsb-up-later {
+      padding:4px 10px; border:1px solid #e5e7eb; border-radius:6px; background:#fff;
+      color:#4e5969; font-size:12px; cursor:pointer;
+    }
+    .qsb-up-later:hover { background:#f5f7fa; color:#1d2129; }
+    .qsb-up-go {
+      padding:4px 12px; border:0; border-radius:6px; background:#1677ff; color:#fff;
+      font-size:12px; font-weight:500; cursor:pointer;
+    }
+    .qsb-up-go:hover { background:#0958d9; }
   `;
 
   function ensureChangelogStyle() {
@@ -12032,10 +12259,58 @@
     return url;
   }
 
+  function compareSemver(a, b) {
+    const parse = v => {
+      const m = String(v || '').trim().match(/^v?(\d+)\.(\d+)\.(\d+)/i);
+      return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+    };
+    const pa = parse(a);
+    const pb = parse(b);
+    if (!pa || !pb) return 0;
+    for (let i = 0; i < 3; i++) {
+      if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1;
+    }
+    return 0;
+  }
+
+  function parseRemoteUpdateMeta(scriptText) {
+    const text = String(scriptText || '');
+    const vm = text.match(/\/\/\s*@version\s+(\d+\.\d+\.\d+)/);
+    if (!vm) return null;
+    const version = `v${vm[1]}`;
+    let date = '';
+    let summary = '';
+    const verEsc = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const blockMatch = text.match(new RegExp(`version:\\s*['"]${verEsc}['"]([\\s\\S]{0,400})`));
+    if (blockMatch) {
+      const dm = blockMatch[1].match(/date:\s*['"]([^'"]+)['"]/);
+      const sm = blockMatch[1].match(/summary:\s*['"]([^'"]+)['"]/);
+      if (dm) date = dm[1];
+      if (sm) summary = sm[1];
+    }
+    return { version, date, summary };
+  }
+
+  function getRemoteUpdateInfo() {
+    const info = gmGet(UPDATE_INFO_KEY, null);
+    if (!info || !info.version || compareSemver(info.version, VERSION) <= 0) return null;
+    return info;
+  }
+
+  function openScriptInstallPage() {
+    if (typeof GM_openInTab === 'function') {
+      GM_openInTab(SCRIPT_DOWNLOAD_URL, { active: true, insert: true });
+      return SCRIPT_DOWNLOAD_URL;
+    }
+    try { pageWin.open?.(SCRIPT_DOWNLOAD_URL, '_blank', 'noopener,noreferrer'); } catch (_) { }
+    return SCRIPT_DOWNLOAD_URL;
+  }
+
   function updateChangelogDot() {
     const btn = document.getElementById(CHANGELOG_BTN_ID);
     if (!btn) return;
-    const unread = hasUnreadRelease();
+    const remote = getRemoteUpdateInfo();
+    const unread = hasUnreadRelease() || Boolean(remote);
     let dot = btn.querySelector('.qsb-cl-dot');
     if (unread) {
       if (!dot) {
@@ -12044,7 +12319,9 @@
         dot.setAttribute('aria-hidden', 'true');
         btn.appendChild(dot);
       }
-      const nextTitle = `版本更新与使用手册（${VERSION} 有新内容）`;
+      const nextTitle = remote
+        ? `版本更新与使用手册（发现新版本 ${remote.version}，点击更新）`
+        : `版本更新与使用手册（${VERSION} 有新内容）`;
       if (btn.title !== nextTitle) btn.title = nextTitle;
     } else {
       if (dot) dot.remove();
@@ -12135,6 +12412,28 @@
     head.appendChild(headMain);
     head.appendChild(closeBtn);
     dialog.appendChild(head);
+
+    const remoteUpdate = getRemoteUpdateInfo();
+    if (remoteUpdate) {
+      const bar = document.createElement('div');
+      bar.className = 'qsb-cl-update-bar';
+      const infoEl = document.createElement('div');
+      infoEl.className = 'qsb-cl-update-info';
+      const strong = document.createElement('strong');
+      strong.textContent = `发现新版本 ${remoteUpdate.version}`;
+      infoEl.appendChild(strong);
+      const rest = document.createElement('span');
+      rest.textContent = `（当前 ${VERSION}）${remoteUpdate.summary ? '：' + remoteUpdate.summary : ''}`;
+      infoEl.appendChild(rest);
+      const upBtn = document.createElement('button');
+      upBtn.type = 'button';
+      upBtn.className = 'qsb-cl-update-btn';
+      upBtn.textContent = '立即更新';
+      upBtn.addEventListener('click', () => openScriptInstallPage());
+      bar.appendChild(infoEl);
+      bar.appendChild(upBtn);
+      dialog.appendChild(bar);
+    }
 
     if (CHANGELOG_RELEASES.length > 1) {
       const tabs = document.createElement('div');
@@ -12295,11 +12594,166 @@
     }, CHANGELOG_AUTO_DELAY_MS);
   }
 
+  function closeRemoteUpdateToast() {
+    if (updateToastEl) {
+      try { updateToastEl.remove(); } catch (_) { }
+      updateToastEl = null;
+    }
+    const existing = document.getElementById(UPDATE_TOAST_ID);
+    if (existing) existing.remove();
+  }
+
+  function dismissRemoteUpdateToast(ver) {
+    const v = String(ver || getRemoteUpdateInfo()?.version || '').trim();
+    if (v) gmSet(UPDATE_DISMISSED_KEY, v);
+    closeRemoteUpdateToast();
+  }
+
+  function showRemoteUpdateToast(info) {
+    if (!info || !info.version || !document.body) return null;
+    if (compareSemver(info.version, VERSION) <= 0) return null;
+    if (String(gmGet(UPDATE_DISMISSED_KEY, '') || '').trim() === info.version) return null;
+    ensureChangelogStyle();
+    closeRemoteUpdateToast();
+
+    const toast = document.createElement('div');
+    toast.id = UPDATE_TOAST_ID;
+    toast.setAttribute('role', 'status');
+    toast.setAttribute('data-qsbt-ignore', '1');
+
+    const head = document.createElement('div');
+    head.className = 'qsb-up-head';
+    const badge = document.createElement('span');
+    badge.className = 'qsb-up-badge';
+    badge.textContent = '发现新版本';
+    const title = document.createElement('span');
+    title.className = 'qsb-up-title';
+    title.textContent = `${info.version}（当前 ${VERSION}）`;
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'qsb-up-close';
+    closeBtn.setAttribute('aria-label', '关闭更新提醒');
+    closeBtn.textContent = '×';
+    closeBtn.addEventListener('click', () => dismissRemoteUpdateToast(info.version));
+    head.appendChild(badge);
+    head.appendChild(title);
+    head.appendChild(closeBtn);
+
+    const desc = document.createElement('p');
+    desc.className = 'qsb-up-desc';
+    desc.textContent = info.summary || '脚本已发布新版本，点击「立即更新」跳转到篡改猴确认升级。';
+
+    const actions = document.createElement('div');
+    actions.className = 'qsb-up-actions';
+    const laterBtn = document.createElement('button');
+    laterBtn.type = 'button';
+    laterBtn.className = 'qsb-up-later';
+    laterBtn.textContent = '暂不更新';
+    laterBtn.addEventListener('click', () => dismissRemoteUpdateToast(info.version));
+
+    const goBtn = document.createElement('button');
+    goBtn.type = 'button';
+    goBtn.className = 'qsb-up-go';
+    goBtn.textContent = '立即更新';
+    let opened = false;
+    goBtn.addEventListener('click', () => {
+      if (opened) {
+        try { location.reload(); } catch (_) { }
+        return;
+      }
+      openScriptInstallPage();
+      opened = true;
+      desc.textContent = '已在篡改猴中打开安装页：点击「更新 / 重新安装」后，刷新本页即可生效。';
+      goBtn.textContent = '刷新本页';
+    });
+
+    actions.appendChild(laterBtn);
+    actions.appendChild(goBtn);
+    toast.appendChild(head);
+    toast.appendChild(desc);
+    toast.appendChild(actions);
+
+    const anchorBtn = document.getElementById(CHANGELOG_BTN_ID);
+    if (anchorBtn && typeof anchorBtn.getBoundingClientRect === 'function') {
+      const r = anchorBtn.getBoundingClientRect();
+      if (r && (r.bottom || r.right)) {
+        toast.style.top = `${Math.max(8, (r.bottom || 0) + 10)}px`;
+        const vw = window.innerWidth || document.documentElement.clientWidth || 1920;
+        const width = r.width || 20;
+        toast.style.right = `${Math.max(8, vw - (r.right || width) - (20 - width) / 2)}px`;
+      }
+    }
+
+    document.body.appendChild(toast);
+    updateToastEl = toast;
+    return toast;
+  }
+
+  function checkRemoteScriptUpdate() {
+    if (isOpsHost()) return Promise.resolve(null);
+    if (typeof GM_xmlhttpRequest !== 'function') return Promise.resolve(null);
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return Promise.resolve(null);
+    return new Promise(resolve => {
+      try {
+        GM_xmlhttpRequest({
+          method: 'GET',
+          url: `${SCRIPT_DOWNLOAD_URL}?_t=${Math.floor(Date.now() / 600000)}`,
+          timeout: 8000,
+          onload: r => {
+            if (!r || r.status < 200 || r.status >= 300) {
+              resolve(null);
+              return;
+            }
+            const meta = parseRemoteUpdateMeta(r.responseText);
+            if (!meta) {
+              resolve(null);
+              return;
+            }
+            if (compareSemver(meta.version, VERSION) > 0) {
+              const info = { ...meta, checkedAt: Date.now() };
+              gmSet(UPDATE_INFO_KEY, info);
+              updateChangelogDot();
+              if (!changelogDialog && !isAnyBlockingOverlayOpen()) {
+                showRemoteUpdateToast(info);
+              }
+              resolve(info);
+              return;
+            }
+            gmDel(UPDATE_INFO_KEY);
+            updateChangelogDot();
+            resolve(null);
+          },
+          onerror: () => resolve(null),
+          ontimeout: () => resolve(null)
+        });
+      } catch (_) {
+        resolve(null);
+      }
+    });
+  }
+
+  function scheduleRemoteUpdateCheck() {
+    if (updateCheckTimer) {
+      clearTimeout(updateCheckTimer);
+      updateCheckTimer = 0;
+    }
+    if (isOpsHost()) return;
+    updateCheckTimer = setTimeout(() => {
+      updateCheckTimer = 0;
+      checkRemoteScriptUpdate();
+    }, UPDATE_CHECK_DELAY_MS);
+  }
+
   function cleanupChangelog() {
     if (changelogAutoTimer) {
       clearTimeout(changelogAutoTimer);
       changelogAutoTimer = 0;
     }
+    if (updateCheckTimer) {
+      clearTimeout(updateCheckTimer);
+      updateCheckTimer = 0;
+    }
+    closeRemoteUpdateToast();
     if (changelogDialog) {
       const d = changelogDialog;
       changelogDialog = null;
@@ -12318,11 +12772,14 @@
 
   function onInboxFocusOrVisible() {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    if (document.getElementById(TICKET_INBOX_BTN_ID)) updateTicketInboxBadge();
+    if (!document.getElementById(TICKET_INBOX_BTN_ID)) return;
+    updateTicketInboxBadge();
+    maybeSilentSyncTicketInbox();
   }
 
   function cleanupTicketInbox() {
     headerButtonsMutating = false;
+    ticketInboxSilentSyncing = false;
     if (inboxFocusBound) {
       inboxFocusBound = false;
       try { window.removeEventListener('focus', onInboxFocusOrVisible); } catch (_) { }
@@ -12331,6 +12788,10 @@
     if (ticketInboxRetryInterval) {
       clearInterval(ticketInboxRetryInterval);
       ticketInboxRetryInterval = 0;
+    }
+    if (ticketInboxSilentInterval) {
+      clearInterval(ticketInboxSilentInterval);
+      ticketInboxSilentInterval = 0;
     }
     closeTicketInboxPanel();
     if (ticketInboxObserver) {
@@ -12350,6 +12811,9 @@
       inboxFocusBound = true;
       try { window.addEventListener('focus', onInboxFocusOrVisible); } catch (_) { }
       try { document.addEventListener('visibilitychange', onInboxFocusOrVisible); } catch (_) { }
+    }
+    if (!ticketInboxSilentInterval) {
+      ticketInboxSilentInterval = setInterval(maybeSilentSyncTicketInbox, TICKET_INBOX_SILENT_POLL_MS);
     }
     if (ticketInboxObserver || !document.body) return;
     ticketInboxObserver = new MutationObserver(() => {
@@ -12386,9 +12850,13 @@
     open: openTicketInboxPanel,
     close: closeTicketInboxPanel,
     sync: syncTicketInboxStatuses,
+    silentSync: silentSyncTicketInboxStatuses,
+    maybeSilentSync: maybeSilentSyncTicketInbox,
     getState: () => ({ ...ticketInboxState, open: Boolean(ticketInboxPanel), mounted: Boolean(document.getElementById(TICKET_INBOX_BTN_ID)) }),
     merge: mergeTicketStatuses,
-    record: recordTicketHistory
+    record: recordTicketHistory,
+    markRead: markTicketVerifyingRead,
+    markAllRead: markAllTicketVerifyingRead
   };
   pageWin.__QSB_FEEDBACK__ = {
     buildUrl: buildFeedbackFormUrl,
@@ -12401,6 +12869,9 @@
     markSeen: markChangelogSeen,
     resetSeen: () => { gmDel(CHANGELOG_SEEN_KEY); updateChangelogDot(); },
     shouldAutoShow: shouldAutoShowChangelog,
+    checkUpdate: checkRemoteScriptUpdate,
+    getRemoteUpdate: getRemoteUpdateInfo,
+    dismissUpdate: dismissRemoteUpdateToast,
     getReleases: () => CHANGELOG_RELEASES.map(r => ({ ...r, items: r.items.map(i => ({ ...i })) })),
     openDocs: openDocsPage,
     docsUrl: DOCS_SITE_URL,
@@ -12408,7 +12879,9 @@
       version: VERSION,
       seenVersion: getChangelogSeenVersion(),
       unread: hasUnreadRelease(),
+      remoteUpdate: getRemoteUpdateInfo(),
       open: Boolean(changelogDialog),
+      updateToastOpen: Boolean(updateToastEl),
       activeVersion: changelogActiveVersion,
       mounted: Boolean(document.getElementById(CHANGELOG_BTN_ID)),
     }),
@@ -12438,6 +12911,8 @@
   ensureTicketInbox();
   // 升版首次进入取数宝后台自动展示一次更新说明弹窗
   scheduleChangelogAutoOpen();
+  // 每次脚本加载时静默检查远端新版本，若有更新则在门户内提醒一键升级
+  scheduleRemoteUpdateCheck();
 
   if (document.readyState === 'complete' || document.readyState === 'interactive') {
     setTimeout(start, 500);

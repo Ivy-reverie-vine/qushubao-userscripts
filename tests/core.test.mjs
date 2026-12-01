@@ -5332,7 +5332,7 @@ test('四档优先级进度条：编辑步挂载同步、点击/拖拽提交分�
 // 门户信封（工单历史面板）：头部挂载、播种、状态同步与失败提示
 // ═══════════════════════════════════════════════════════════════
 
-function createInboxEnv({ gmStore, pageResponse, pageHandler, pageError, headerInDom = true, networkState = { mode: 'ok' } }) {
+function createInboxEnv({ gmStore, pageResponse, pageHandler, pageError, headerInDom = true, networkState = { mode: 'ok' }, remoteScriptText = null }) {
   const { makeNode, setRoot } = createWizardNodeFactory();
   const timers = [];
   const gmRequests = [];
@@ -5429,6 +5429,14 @@ function createInboxEnv({ gmStore, pageResponse, pageHandler, pageError, headerI
       }
       if (networkState.mode === 'proxy_text') {
         opts.onload({ status: 407, responseText: 'Proxy Authentication Required' });
+        return;
+      }
+      if (opts.url.includes('qushubao-userscripts.user.js')) {
+        if (typeof remoteScriptText === 'string') {
+          opts.onload({ status: 200, responseText: remoteScriptText });
+        } else {
+          opts.onload({ status: 404, responseText: '' });
+        }
         return;
       }
       if (opts.url.includes('/work-order/page')) {
@@ -5837,10 +5845,10 @@ test('门户信封优化：跳过已完结单、超4页老单按单号日补查�
   });
   await env.drain();
 
-  // 1. 初始信封角标应显示 2 条未完结（1002, 1003），不包含已完结的 1001
+  // 1. 初始信封角标仅统计「未读的人工验证中」工单（1002 PENDING、1003 PROCESSING 均不计入）
   const btn = env.body.querySelector('#qsb-ticket-inbox-btn');
   const badgeBefore = btn.querySelector('.qsb-ti-badge');
-  assert.ok(badgeBefore && badgeBefore.textContent === '2', '初始未完结角标应为 2');
+  assert.equal(badgeBefore, null, '初始无人工验证中工单时不应显示角标');
 
   // 2. 打开面板：主同步时间范围仅从未完结最早日 2026-11-05 起；4 页未命中 1002 时触发单日补查；1001 已完结不参与命中条件
   btn.dispatch('click');
@@ -5852,13 +5860,29 @@ test('门户信封优化：跳过已完结单、超4页老单按单号日补查�
   assert.equal(hist.find(r => r.id === '1002').status, 'COMPLETED', '老单应经单日补查更新为已完成');
   assert.equal(hist.find(r => r.id === '1002').handlerName, '李四', '应同步处理人');
   assert.equal(hist.find(r => r.id === '1003').status, 'VERIFYING', '新单应同步为人工验证中');
-  assert.equal(btn.querySelector('.qsb-ti-badge').textContent, '1', '同步后仅剩 1 条未完结，角标应更新为 1');
+  assert.equal(btn.querySelector('.qsb-ti-badge').textContent, '1', '同步后有 1 条未读人工验证中工单，角标应更新为 1');
 
-  // 3. 状态筛选 Tab：处理中(1) / 已完成(2) / 全部(3)
+  // 3. 状态筛选 Tab：全部(3) / 人工验证中(1) / 处理中(1) / 已完成(2)
+  const tabVerifying = env.body.querySelector('[data-filter="verifying"]');
   const tabActive = env.body.querySelector('[data-filter="active"]');
   const tabDone = env.body.querySelector('[data-filter="done"]');
   const tabAll = env.body.querySelector('[data-filter="all"]');
   assert.equal(tabAll.getAttribute('aria-selected'), 'true');
+  assert.equal(tabVerifying.textContent, '人工验证中 1');
+  tabVerifying.dispatch('click');
+  assert.equal(tabVerifying.getAttribute('aria-selected'), 'true');
+  assert.equal(env.body.querySelectorAll('.qsb-ti-item').length, 1, '人工验证中筛选应只展示 1 条');
+  // 未读人工验证中条目提供「已读」按钮（与 <a> 同级而非嵌套），点击后标为已读并清零角标
+  const verifyingCard = env.body.querySelector('.qsb-ti-card');
+  const verifyingLink = verifyingCard.querySelector('.qsb-ti-item');
+  const readBtn = verifyingCard.querySelector('.qsb-ti-read');
+  assert.ok(readBtn && !verifyingLink.querySelector('.qsb-ti-read'), '已读按钮应与 <a> 同级而非嵌套');
+  readBtn.dispatch('click');
+  assert.equal(gmStore.qsb_ticket_history_v1.find(r => r.id === '1003').verifyingRead, true, '点击已读应持久化标记');
+  assert.equal(btn.querySelector('.qsb-ti-badge'), null, '标为已读后角标应消失');
+  assert.equal(env.body.querySelector('.qsb-ti-card .qsb-ti-read'), null, '已读后该条目不再显示已读按钮');
+  assert.equal(env.body.querySelector('.qsb-ti-read-all').disabled, true, '无未读项时全部已读按钮应禁用');
+
   tabActive.dispatch('click');
   assert.equal(tabActive.getAttribute('aria-selected'), 'true');
   assert.equal(env.body.querySelectorAll('.qsb-ti-item').length, 1, '处理中筛选应只展示 1 条');
@@ -6020,14 +6044,14 @@ test('门户信封：存在未完结工单时真实 MutationObserver 不得因�
   vm.runInContext(SRC, vm.createContext(sandbox));
   await new Promise(r => setImmediate(r));
 
-  // 1. 首次挂载后应立即挂好观察者，记录一条未完结工单并触发外部 DOM 变动
+  // 1. 首次挂载后应立即挂好观察者，记录一条未读人工验证中工单并触发外部 DOM 变动
   assert.ok(observers.size >= 1, '首次挂载完成后应立即启动头部观察者');
   pageWinObj.__QSB_TICKET_INBOX__.record({
     id: '2126999999999999999',
     orderNo: 'WO202612010900000000001',
     title: '测试卡死回归',
-    status: 'PENDING',
-    statusName: '待处理'
+    status: 'VERIFYING',
+    statusName: '人工验证中'
   });
   const firesBefore = observerFires;
   const pageNode = doc.createElement('div');
@@ -6092,8 +6116,8 @@ test('门户信封：同步时传入 creatorId 并自动补全同期本人创建
             tenantName: '苏州喵居商贸有限公司',
             handlerUserName: 'L2工单组（国内）',
             creatorId: '2094965593290600449',
-            status: 'PENDING',
-            statusName: '待处理',
+            status: 'VERIFYING',
+            statusName: '人工验证中',
             createTime: '2026-12-01T09:41:11'
           },
           {
@@ -6113,7 +6137,7 @@ test('门户信封：同步时传入 creatorId 并自动补全同期本人创建
   await env.drain();
 
   const btn = env.body.querySelector('#qsb-ticket-inbox-btn');
-  assert.equal(btn.querySelector('.qsb-ti-badge').textContent, '1', '同步前本地只有 1 条未完结');
+  assert.equal(btn.querySelector('.qsb-ti-badge'), null, '同步前本地只有 PENDING 工单，不应显示红点');
   btn.dispatch('click');
   await env.settle();
 
@@ -6123,8 +6147,142 @@ test('门户信封：同步时传入 creatorId 并自动补全同期本人创建
   assert.equal(hist[0].connectorName, '京麦-采购退货单查询');
   assert.equal(hist[1].title, '飞龙');
   assert.equal(hist[1].status, 'PROCESSING', '已有工单状态仍正常更新');
-  assert.equal(btn.querySelector('.qsb-ti-badge').textContent, '2', '补全后未完结角标应更新为 2');
+  assert.equal(btn.querySelector('.qsb-ti-badge').textContent, '1', '补全出 1 条未读人工验证中工单，角标应更新为 1');
   assert.equal(env.body.querySelectorAll('.qsb-ti-item').length, 2, '面板应同时展示喵居与飞龙两条工单');
+});
+
+test('门户信封：全部已读、已读持久保持与离开人工验证中后重置未读', async () => {
+  const gmStore = {
+    qsb_ops_session_v1: { token: 'tok-read', userId: '1', account: 'u', name: '青藤', syncedAt: Date.now() },
+    qsb_ticket_history_v1: [
+      {
+        id: '3001', orderNo: 'WO202612011000000000001', title: '验证单A',
+        connectorName: '抖音', description: '待验证A', tenantId: 't1',
+        createdAt: Date.parse('2026-12-01T10:00:00+08:00'), status: 'VERIFYING', statusName: '人工验证中', syncedAt: 1000
+      },
+      {
+        id: '3002', orderNo: 'WO202612011000000000002', title: '验证单B',
+        connectorName: '拼多多', description: '待验证B', tenantId: 't1',
+        createdAt: Date.parse('2026-12-01T10:05:00+08:00'), status: 'VERIFYING', statusName: '人工验证中', syncedAt: 1000
+      },
+      {
+        id: '3003', orderNo: 'WO202612011000000000003', title: '处理单C',
+        connectorName: '淘宝', description: '处理中', tenantId: 't1',
+        createdAt: Date.parse('2026-12-01T10:10:00+08:00'), status: 'PROCESSING', statusName: '处理中', syncedAt: 1000
+      }
+    ]
+  };
+  let phase = 1;
+  const env = createInboxEnv({
+    gmStore,
+    pageHandler: () => ({
+      total: '3', pages: '1', size: 50, current: 1,
+      records: phase === 1
+        ? [
+            { id: '3001', orderNo: 'WO202612011000000000001', status: 'VERIFYING', statusName: '人工验证中' },
+            { id: '3002', orderNo: 'WO202612011000000000002', status: 'VERIFYING', statusName: '人工验证中' },
+            { id: '3003', orderNo: 'WO202612011000000000003', status: 'PROCESSING', statusName: '处理中' }
+          ]
+        : phase === 2
+          ? [
+              { id: '3001', orderNo: 'WO202612011000000000001', status: 'PROCESSING', statusName: '处理中' },
+              { id: '3002', orderNo: 'WO202612011000000000002', status: 'VERIFYING', statusName: '人工验证中' },
+              { id: '3003', orderNo: 'WO202612011000000000003', status: 'PROCESSING', statusName: '处理中' }
+            ]
+          : [
+              { id: '3001', orderNo: 'WO202612011000000000001', status: 'VERIFYING', statusName: '人工验证中' },
+              { id: '3002', orderNo: 'WO202612011000000000002', status: 'VERIFYING', statusName: '人工验证中' },
+              { id: '3003', orderNo: 'WO202612011000000000003', status: 'PROCESSING', statusName: '处理中' }
+            ]
+    })
+  });
+  await env.drain();
+
+  const btn = env.body.querySelector('#qsb-ticket-inbox-btn');
+  assert.equal(btn.querySelector('.qsb-ti-badge').textContent, '2', '初始仅统计 2 条未读人工验证中工单，不含处理中');
+
+  // 打开面板并点击「全部已读」
+  btn.dispatch('click');
+  await env.settle();
+  const readAllBtn = env.body.querySelector('.qsb-ti-read-all');
+  assert.ok(readAllBtn && !readAllBtn.disabled, '存在未读项时全部已读按钮应可点击');
+  assert.equal(env.body.querySelectorAll('.qsb-ti-read').length, 2, '仅 2 条未读人工验证中条目渲染已读按钮');
+  readAllBtn.dispatch('click');
+  assert.equal(btn.querySelector('.qsb-ti-badge'), null, '点击全部已读后红点应清零');
+  assert.equal(readAllBtn.disabled, true, '全部已读后按钮应禁用');
+  assert.equal(env.body.querySelectorAll('.qsb-ti-read').length, 0, '全部已读后条目已读按钮应消失');
+
+  // 仍在 VERIFYING 状态时再次同步，不应重置已读标记
+  await env.pageWinObj.__QSB_TICKET_INBOX__.sync({ force: true });
+  assert.equal(btn.querySelector('.qsb-ti-badge'), null, '保持人工验证中状态同步后不应重复提醒');
+
+  // 若 3001 退回 PROCESSING 后再次进入 VERIFYING，应重新记为未读
+  phase = 2;
+  await env.pageWinObj.__QSB_TICKET_INBOX__.sync({ force: true });
+  assert.equal(gmStore.qsb_ticket_history_v1.find(r => r.id === '3001').verifyingRead, undefined, '离开人工验证中应清除已读标记');
+  phase = 3;
+  await env.pageWinObj.__QSB_TICKET_INBOX__.sync({ force: true });
+  assert.equal(btn.querySelector('.qsb-ti-badge').textContent, '1', '重新进入人工验证中后应重新计数为 1');
+});
+
+test('门户信封：5 分钟后台静默更新红点、5 分钟节流与失败零打扰', async () => {
+  const gmStore = {
+    qsb_ops_session_v1: { token: 'tok-silent', userId: '1', account: 'u', name: '青藤', syncedAt: Date.now() },
+    qsb_ticket_history_v1: [{
+      id: '4001', orderNo: 'WO202612011100000000001', title: '静默更新测试单',
+      connectorName: '淘宝', description: '处理中', tenantId: 't1',
+      createdAt: Date.parse('2026-12-01T11:00:00+08:00'), status: 'PROCESSING', statusName: '处理中', syncedAt: 1000
+    }]
+  };
+  const netState = { mode: 'ok' };
+  let remoteStatus = 'VERIFYING';
+  const env = createInboxEnv({
+    gmStore,
+    networkState: netState,
+    pageHandler: () => ({
+      total: '1', pages: '1', size: 50, current: 1,
+      records: [{ id: '4001', orderNo: 'WO202612011100000000001', status: remoteStatus, statusName: remoteStatus === 'VERIFYING' ? '人工验证中' : '已完成' }]
+    })
+  });
+  await env.drain();
+
+  const btn = env.body.querySelector('#qsb-ticket-inbox-btn');
+  const api = env.pageWinObj.__QSB_TICKET_INBOX__;
+  assert.equal(btn.querySelector('.qsb-ti-badge'), null, '初始为 PROCESSING 不显示红点');
+
+  // 1. 距上次同步不足 5 分钟时跳过静默请求
+  gmStore.qsb_ticket_last_sync_at_v1 = Date.now() - 60 * 1000;
+  assert.equal(api.maybeSilentSync(), false, '距上次同步不足 5 分钟不应触发静默更新');
+  assert.equal(env.gmRequests.filter(r => r.url.includes('/work-order/page')).length, 0);
+
+  // 2. 超过 5 分钟后不打开面板也能静默同步并亮起红点
+  gmStore.qsb_ticket_last_sync_at_v1 = Date.now() - 5 * 60 * 1000 - 1000;
+  assert.equal(api.maybeSilentSync(), true, '超过 5 分钟应触发静默更新');
+  await env.settle();
+  assert.equal(env.gmRequests.filter(r => r.url.includes('/work-order/page')).length, 1, '应静默拉取分页接口');
+  assert.equal(btn.querySelector('.qsb-ti-badge').textContent, '1', '未打开面板也应更新小红点为 1');
+
+  // 3. 静默更新遇到断网或未登录时：不弹运维标签页、不写错误态打扰用户，且记录冷却时间避免高频重试
+  netState.mode = 'error';
+  gmStore.qsb_ticket_last_sync_at_v1 = Date.now() - 6 * 60 * 1000;
+  const reqCountBeforeErr = env.gmRequests.filter(r => r.url.includes('/work-order/page')).length;
+  assert.equal(api.maybeSilentSync(), true);
+  await env.settle();
+  assert.equal(env.syncTabOpens.length, 0, '静默更新失败不得弹出运维登录页签');
+  assert.equal(api.getState().error, '', '静默更新失败不得写入面板错误提示');
+  assert.equal(api.getState().errorCode, '');
+  assert.ok(Date.now() - gmStore.qsb_ticket_last_sync_at_v1 < 5000, '失败后应记录本次尝试时间进入 5 分钟冷却');
+  assert.equal(api.maybeSilentSync(), false, '冷却期内再次检查应跳过');
+  assert.equal(env.gmRequests.filter(r => r.url.includes('/work-order/page')).length, reqCountBeforeErr + 1);
+
+  // 4. 无缓存登录态时静默跳过，不开登录页签也不发网络请求
+  netState.mode = 'ok';
+  delete gmStore.qsb_ops_session_v1;
+  gmStore.qsb_ticket_last_sync_at_v1 = 0;
+  const okNoToken = await api.silentSync();
+  assert.equal(okNoToken, false);
+  assert.equal(env.syncTabOpens.length, 0, '无缓存登录态时静默更新不得打开运维页签');
+  assert.equal(env.gmRequests.filter(r => r.url.includes('/work-order/page')).length, reqCountBeforeErr + 1);
 });
 
 test('门户反馈按钮：头部顺序挂载、点击/键盘打开预填飞书表单、路由识别与清理', async () => {
@@ -6275,6 +6433,61 @@ test('版本更新弹窗：已读版本不自动弹出，且文档站 index.html
       assert.ok(docsHtml.includes(`id="${id}"`), `index.html 缺少弹窗引用的锚点 #${id}`);
     }
   }
+});
+
+test('版本更新检测：脚本加载时经 @connect 检查远端版本、浮窗与弹窗提醒、一键跳转及暂不更新', async () => {
+  assert.match(SRC, /\/\/\s*@connect\s+ivy-reverie-vine\.github\.io/, '脚本头应声明 @connect ivy-reverie-vine.github.io');
+
+  const curVer = SRC.match(/const VERSION = '(v\d+\.\d+\.\d+)'/)[1];
+  const gmStore = { qsb_changelog_seen_version_v1: curVer };
+  const remoteScript = [
+    '// ==UserScript==',
+    '// @version      9.9.0',
+    '// ==/UserScript==',
+    "const CHANGELOG_RELEASES = [{ version: 'v9.9.0', date: '2026-12-02', summary: '远程新版摘要内容' }];"
+  ].join('\n');
+
+  const env = createInboxEnv({ gmStore, remoteScriptText: remoteScript });
+  await env.drain();
+
+  const clApi = env.pageWinObj.__QSB_CHANGELOG__;
+  assert.ok(env.gmRequests.some(r => r.url.includes('https://ivy-reverie-vine.github.io/qushubao-userscripts/qushubao-userscripts.user.js')), '加载时应请求远端脚本版本');
+  assert.equal(clApi.getRemoteUpdate().version, 'v9.9.0');
+  assert.equal(clApi.getRemoteUpdate().summary, '远程新版摘要内容');
+
+  // 书本按钮应点亮红点，且弹出非阻塞更新提示浮窗
+  const clBtn = env.body.querySelector('#qsb-changelog-btn');
+  assert.ok(clBtn.querySelector('.qsb-cl-dot'), '发现新版本时书本图标应显示红点');
+  const toast = env.body.querySelector('#qsb-update-toast');
+  assert.ok(toast, '发现新版本应弹出右上角更新浮窗');
+  assert.equal(toast.querySelector('.qsb-up-desc').textContent, '远程新版摘要内容');
+
+  // 点击「立即更新」打开 .user.js 安装页
+  toast.querySelector('.qsb-up-go').dispatch('click');
+  assert.equal(env.syncTabOpens[0], 'https://ivy-reverie-vine.github.io/qushubao-userscripts/qushubao-userscripts.user.js');
+
+  // 点击「暂不更新」收起浮窗并持久化记录该版本不再自动弹浮窗，但书本弹窗仍保留更新入口
+  toast.querySelector('.qsb-up-later').dispatch('click');
+  assert.equal(env.body.querySelector('#qsb-update-toast'), null, '点击暂不更新应关闭浮窗');
+  assert.equal(gmStore.qsb_update_dismissed_version_v1, 'v9.9.0');
+
+  clApi.open();
+  const bar = env.body.querySelector('.qsb-cl-update-bar');
+  assert.ok(bar, '手动打开更新说明弹窗时顶部应显示立即更新条');
+  bar.querySelector('.qsb-cl-update-btn').dispatch('click');
+  assert.equal(env.syncTabOpens.length, 2);
+
+  // 再次检查且已忽略该版本时不重复弹浮窗；若远端失败则静默不打扰
+  await clApi.checkUpdate();
+  assert.equal(env.body.querySelector('#qsb-update-toast'), null, '已忽略版本不应重复弹出浮窗');
+
+  const envErr = createInboxEnv({
+    gmStore: { qsb_changelog_seen_version_v1: curVer },
+    networkState: { mode: 'error' }
+  });
+  await envErr.drain();
+  assert.equal(envErr.body.querySelector('#qsb-update-toast'), null, '检查更新失败不应弹出报错或打扰');
+  assert.equal(envErr.body.querySelector('#qsb-changelog-btn .qsb-cl-dot'), null);
 });
 
 test('运行记录日期 Tab 运行中徽章：按日分组去重、零噪音挂载、浮层明细、节流与 teardown 清理', async () => {
