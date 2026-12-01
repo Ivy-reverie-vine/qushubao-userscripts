@@ -1019,7 +1019,7 @@
         </span>
         <span>取数宝后台助手</span>
       </a>
-      <a class="ver-pill" href="#changelog" title="查看版本更新日志">v2.4.0</a>
+      <a class="ver-pill" href="#changelog" title="查看版本更新日志">v2.5.0</a>
 
       <div class="search-box">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
@@ -1082,7 +1082,7 @@
         <div class="hero-bar">
           <a class="btn btn-primary" href="./qushubao-userscripts.user.js">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-            一键安装 / 更新（v2.4.0）
+            一键安装 / 更新（v2.5.0）
           </a>
           <button type="button" class="btn btn-ghost" id="copyInstallBtn">复制脚本安装链接</button>
           <span class="copy-feedback" id="copyFeedback" role="status" aria-live="polite"></span>
@@ -1583,7 +1583,7 @@
           <h2>门户顶栏全局工具</h2>
           <span class="route-chip">全站常驻</span>
         </div>
-        <p class="sec-intro">无论停留在取数宝哪个子页面，顶栏右上角始终提供三个高频工具入口，位置固定在用户头像左侧，不干扰原生菜单。</p>
+        <p class="sec-intro">无论停留在取数宝哪个子页面，顶栏右上角始终提供高频工具入口，位置固定在用户头像左侧，不干扰原生菜单；通过齿轮设置可按需控制各页面模块侵入与顶栏图标显隐。</p>
 
         <table class="feat-table">
           <thead>
@@ -1595,7 +1595,7 @@
           <tbody>
             <tr>
               <td>信封 · 工单历史</td>
-              <td>查看历史提交的工单、未读「人工验证中」角标（超出 99 显示 <code>99+</code>）、已读 / 全部已读、5 分钟后台静默同步、单号复制与一键直达运维详情页；详细用法见 <a href="#feat-ticket">一键提工单与工单历史</a>。</td>
+              <td>查看历史提交的工单、未读「人工验证中」角标（超出 99 显示 <code>99+</code>）、已读 / 全部已读、后台静默同步（默认 5 分钟，可在设置中调整）、单号复制与一键直达运维详情页；详细用法见 <a href="#feat-ticket">一键提工单与工单历史</a>。</td>
             </tr>
             <tr>
               <td>纸飞机 · 问题与需求反馈</td>
@@ -1604,6 +1604,10 @@
             <tr>
               <td>手册 · 更新说明与在线文档</td>
               <td>当前版本有新内容或检测到远端新版本时图标右上角显示红点；点击打开更新弹窗，有远端新版时顶部展示「立即更新」入口，底部「查看完整使用手册 ↗」直达在线文档。</td>
+            </tr>
+            <tr>
+              <td>齿轮 · 脚本设置</td>
+              <td>始终常驻，点击打开设置弹窗：<strong>模块侵入控制</strong>提供总开关与 5 个业务模块独立开关，关闭后立即 <code>teardown</code> 恢复页面原生状态（停用部分模块时亮琥珀色小点，总开关暂停时亮灰色小点）；<strong>顶栏与偏好配置</strong>支持隐藏上述三个顶栏图标，以及开关报错自动预加载、工单静默同步及间隔（3–30 分钟）、启动更新检测与升版自动公告，支持一键恢复默认。</td>
             </tr>
           </tbody>
         </table>
@@ -1730,7 +1734,7 @@
       <section class="doc-section" id="changelog" data-searchable>
         <div class="sec-head">
           <h2>版本更新日志</h2>
-          <span class="route-chip tabular">最新 v2.4.0</span>
+          <span class="route-chip tabular">最新 v2.5.0</span>
         </div>
         <p class="sec-intro">以下记录与脚本内置更新弹窗保持同步，可按类型筛选查看。</p>
 
@@ -1744,8 +1748,19 @@
         <div class="release-list" id="releaseList">
           <article class="release-entry">
             <div class="release-head">
-              <span class="release-ver">v2.4.0</span>
+              <span class="release-ver">v2.5.0</span>
               <span class="release-latest">当前版本</span>
+              <span class="release-date">2026-12-01</span>
+            </div>
+            <ul class="release-items">
+              <li data-tag="feat"><span class="tag tag--feat">新功能</span><span>门户顶栏新增「脚本设置」齿轮按钮与配置弹窗，支持一键暂停全部页面增强及 5 个业务模块（任务运行记录、计划管理、数据中心、店铺账号管理、运维工单直达）独立开关，关闭后立即恢复页面原生状态，并在齿轮图标提示部分停用/暂停状态点。</span></li>
+              <li data-tag="feat"><span class="tag tag--feat">新功能</span><span>设置弹窗支持按需显隐顶栏信封/反馈/书本图标，以及配置运行记录报错自动预加载、工单后台静默同步开关与同步间隔（3–30 分钟）、启动更新检测和升版自动弹出公告，并提供「恢复默认」一键还原。</span></li>
+            </ul>
+          </article>
+
+          <article class="release-entry">
+            <div class="release-head">
+              <span class="release-ver">v2.4.0</span>
               <span class="release-date">2026-12-01</span>
             </div>
             <ul class="release-items">

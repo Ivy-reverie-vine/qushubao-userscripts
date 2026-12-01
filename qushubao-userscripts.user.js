@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         取数宝后台助手
 // @namespace    https://dep.ai-indeed.com/qushubao-userscripts
-// @version      2.4.0
-// @description  任务运行记录日期 Tab 运行中徽章、店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 运维系统工单号直达 + 门户信封工单历史（未读人工验证角标、已读/全部已读、5 分钟静默同步与工单直达） + 门户问题反馈（纸飞机直达飞书表单） + 新版本加载检测提醒、更新公告弹窗与在线使用手册 + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
+// @version      2.5.0
+// @description  任务运行记录日期 Tab 运行中徽章、店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 运维系统工单号直达 + 门户顶栏设置中心（按模块实时控制侵入与偏好配置）、信封工单历史（未读人工验证角标、已读/全部已读、后台静默同步）、问题反馈与新版本检测更新公告 + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
 // @author       青藤 / 临夏
 // @icon         http://dep-cloud-fe-ops.ii-ai.tech/favicon.png
 // @match        https://dep.ai-indeed.com/*
@@ -30,7 +30,7 @@
   // 常量与配置
   // ═══════════════════════════════════════════════════════════════
   const LOG_TAG = '[qushubao-userscripts.user.js]';  // 控制台统一前缀，与脚本文件名一致
-  const VERSION = 'v2.4.0';            // 与头部 @version 保持一致，发版时同步修改
+  const VERSION = 'v2.5.0';            // 与头部 @version 保持一致，发版时同步修改
   const TASK_EXECUTE_ROUTE = /^\/mallQuan\/taskExecuteManagementV2/;  // 任务执行页路由，按此激活对应页面模块
   const TASK_MANAGEMENT_ROUTE = /^\/mallQuan\/taskManagement(?:\/|$)/; // 计划管理页路由
   const DATA_CENTER_ROUTE = /^\/mallQuan\/dataCenter/;                // 数据中心页路由
@@ -1416,6 +1416,7 @@
   }
 
   function onListResponseReceived(data, url, reqContext) {
+    if (!isModuleEnabled('taskExecute')) return;
     if (!TASK_EXECUTE_ROUTE.test(location.pathname)) return;
     if (!data || data.code !== '10000') return;
     const biz = data.bizData;
@@ -1452,35 +1453,38 @@
     }
     currentViewDate = dateTime;
 
-    // 提取需预加载的非完成任务（rpaStatus !== 5）
-    const targetJobs = records.filter(r => r.jobUuid && r.rpaStatus !== RPA_STATUS.COMPLETED);
+    // 仅在开启「运行记录报错自动预加载」时加入后台预加载队列；关闭后仍支持悬停按需查询
+    if (getSettingPref('errorPreload')) {
+      // 提取需预加载的非完成任务（rpaStatus !== 5）
+      const targetJobs = records.filter(r => r.jobUuid && r.rpaStatus !== RPA_STATUS.COMPLETED);
 
-    // 加入预加载队列（若已有该日期与运行周期的有效缓存则跳过网络请求）
-    for (const job of targetJobs) {
-      const cached = getJobCache(job.jobUuid, dateTime);
-      const isSameRun = cached && !cached.loading &&
-        (cached.lastStartTime === job.lastStartTime) &&
-        (cached.lastEndTime === job.lastEndTime);
+      // 加入预加载队列（若已有该日期与运行周期的有效缓存则跳过网络请求）
+      for (const job of targetJobs) {
+        const cached = getJobCache(job.jobUuid, dateTime);
+        const isSameRun = cached && !cached.loading &&
+          (cached.lastStartTime === job.lastStartTime) &&
+          (cached.lastEndTime === job.lastEndTime);
 
-      if (isSameRun) continue;
+        if (isSameRun) continue;
 
-      setJobCache(job.jobUuid, dateTime, {
-        loading: true,
-        text: '加载中...',
-        details: [],
-        counts: {},
-        lastStartTime: job.lastStartTime,
-        lastEndTime: job.lastEndTime
-      });
-      preloadQueue.push({
-        jobUuid: job.jobUuid,
-        dateTime,
-        lastStartTime: job.lastStartTime,
-        lastEndTime: job.lastEndTime
-      });
+        setJobCache(job.jobUuid, dateTime, {
+          loading: true,
+          text: '加载中...',
+          details: [],
+          counts: {},
+          lastStartTime: job.lastStartTime,
+          lastEndTime: job.lastEndTime
+        });
+        preloadQueue.push({
+          jobUuid: job.jobUuid,
+          dateTime,
+          lastStartTime: job.lastStartTime,
+          lastEndTime: job.lastEndTime
+        });
+      }
+
+      if (preloadQueue.length) startPreloadWorker();
     }
-
-    if (preloadQueue.length) startPreloadWorker();
 
     // 等 DOM 更新后重新绑定（先同步机器人列，再刷新店铺与状态列索引）
     clearTimeout(postListBindTimer);
@@ -2192,7 +2196,7 @@
       );
       const isOwnChange = mutations.every(m => {
         const t = m.target;
-        if (t.closest?.('.qsb-tooltip, .qsb-status-bar, .qsb-filter-bar, .qsb-filter-form-item, [data-qsb-bot-col], #qsb-ticket-root, #qsb-changelog-dialog, #qsb-changelog-btn, .qsb-ticket-btn, .qsb-ticket-done-link, .qsb-modal-ticket-btn, .qsb-date-run-badge, .qsb-date-run-tip')) return true;
+        if (t.closest?.('.qsb-tooltip, .qsb-status-bar, .qsb-filter-bar, .qsb-filter-form-item, [data-qsb-bot-col], #qsb-ticket-root, #qsb-changelog-dialog, #qsb-changelog-btn, #qsb-settings-dialog, #qsb-settings-btn, .qsb-ticket-btn, .qsb-ticket-done-link, .qsb-modal-ticket-btn, .qsb-date-run-badge, .qsb-date-run-tip')) return true;
         if (t.classList?.contains('qsb-highlight')) return true;
         for (const n of m.addedNodes) {
           if (isBotColNode(n)) return true;
@@ -2645,6 +2649,239 @@
   }
 
   // ═══════════════════════════════════════════════════════════════
+  // 全局配置中心（控制各模块是否侵入修改页面，以及行为偏好配置）
+  // 持久化走 gmGet/gmSet，跨门户与运维双域名共享；修改后即时生效。
+  // ═══════════════════════════════════════════════════════════════
+  const SETTINGS_STORAGE_KEY = 'qsb_settings_v1';
+  const SETTINGS_SYNC_INTERVAL_OPTIONS = [3, 5, 10, 15, 30];
+  const SETTINGS_MODULE_META = [
+    {
+      key: 'taskExecute',
+      label: '任务运行记录',
+      desc: '日期 Tab 运行中徽章、店铺筛选、报错外显、「机器人」列与一键提工单',
+      route: TASK_EXECUTE_ROUTE,
+      scope: 'portal',
+    },
+    {
+      key: 'taskManagement',
+      label: '计划管理',
+      desc: '拦截「下载」按钮弹窗，提供「在用连接器导出」Excel',
+      route: TASK_MANAGEMENT_ROUTE,
+      scope: 'portal',
+    },
+    {
+      key: 'dataCenter',
+      label: '数据中心',
+      desc: '展开行导出表字段 Excel 列与启用表名一键复制按钮',
+      route: DATA_CENTER_ROUTE,
+      scope: 'portal',
+    },
+    {
+      key: 'accountStore',
+      label: '店铺账号管理',
+      desc: '扩展原生搜索下拉（店铺/企业 ID 检索）与表格 ID 列外显',
+      route: ACCOUNT_STORE_ROUTE,
+      scope: 'portal',
+    },
+    {
+      key: 'opsJump',
+      label: '运维系统工单直达',
+      desc: '在运维系统页注入工单号直达框（不影响工单登录态同步）',
+      route: null,
+      scope: 'ops',
+    },
+  ];
+  const SETTINGS_HEADER_META = [
+    {
+      key: 'ticketInbox',
+      label: '工单历史（信封）',
+      desc: '顶栏展示未读「人工验证中」红点与工单历史面板',
+    },
+    {
+      key: 'feedback',
+      label: '问题与需求反馈（纸飞机）',
+      desc: '一键打开飞书反馈表并自动预填当前模块与版本信息',
+    },
+    {
+      key: 'changelog',
+      label: '更新说明与手册（书本）',
+      desc: '随时回看版本更新日志、检查新版与打开在线使用手册',
+    },
+  ];
+
+  function createDefaultSettings() {
+    return {
+      enabled: true,
+      modules: {
+        taskExecute: true,
+        taskManagement: true,
+        dataCenter: true,
+        accountStore: true,
+        opsJump: true,
+      },
+      header: {
+        ticketInbox: true,
+        feedback: true,
+        changelog: true,
+      },
+      prefs: {
+        errorPreload: true,
+        ticketSilentSync: true,
+        ticketSilentSyncMinutes: 5,
+        autoCheckUpdate: true,
+        autoOpenChangelog: true,
+      },
+    };
+  }
+
+  function cloneSettings(cfg) {
+    return {
+      enabled: cfg.enabled !== false,
+      modules: { ...cfg.modules },
+      header: { ...cfg.header },
+      prefs: { ...cfg.prefs },
+    };
+  }
+
+  function normalizeSettings(raw) {
+    const def = createDefaultSettings();
+    if (!raw || typeof raw !== 'object') return def;
+    const out = cloneSettings(def);
+    if (typeof raw.enabled === 'boolean') out.enabled = raw.enabled;
+    if (raw.modules && typeof raw.modules === 'object') {
+      for (const k of Object.keys(def.modules)) {
+        if (typeof raw.modules[k] === 'boolean') out.modules[k] = raw.modules[k];
+      }
+    }
+    if (raw.header && typeof raw.header === 'object') {
+      for (const k of Object.keys(def.header)) {
+        if (typeof raw.header[k] === 'boolean') out.header[k] = raw.header[k];
+      }
+    }
+    if (raw.prefs && typeof raw.prefs === 'object') {
+      for (const k of Object.keys(def.prefs)) {
+        if (k === 'ticketSilentSyncMinutes') {
+          const n = Number(raw.prefs[k]);
+          if (SETTINGS_SYNC_INTERVAL_OPTIONS.includes(n)) out.prefs[k] = n;
+        } else if (typeof raw.prefs[k] === 'boolean') {
+          out.prefs[k] = raw.prefs[k];
+        }
+      }
+    }
+    return out;
+  }
+
+  let cachedSettings = null;
+
+  function loadSettings() {
+    const stored = gmGet(SETTINGS_STORAGE_KEY, null);
+    cachedSettings = normalizeSettings(stored);
+    return cachedSettings;
+  }
+
+  function getSettings() {
+    return cachedSettings || loadSettings();
+  }
+
+  function isModuleEnabled(name) {
+    const s = getSettings();
+    if (!s.enabled) return false;
+    return s.modules[name] !== false;
+  }
+
+  function isHeaderBtnEnabled(name) {
+    const s = getSettings();
+    return s.header[name] !== false;
+  }
+
+  function getSettingPref(key) {
+    return getSettings().prefs[key];
+  }
+
+  function getTicketSilentSyncMs() {
+    const mins = Number(getSettingPref('ticketSilentSyncMinutes')) || 5;
+    return mins * 60 * 1000;
+  }
+
+  function countDisabledModules(s = getSettings()) {
+    return SETTINGS_MODULE_META.filter(m => s.modules[m.key] === false).length;
+  }
+
+  function applySettings(prevSettings) {
+    const next = getSettings();
+    if (!isOpsHost()) {
+      // 1. 立即同步当前页面的模块侵入状态（关闭即 teardown 还原，开启即 setup 注入）
+      try { onRouteMaybeChanged(); } catch (_) { }
+
+      // 2. 若关闭了运行记录报错自动预加载，立即中断进行中的预加载队列
+      if (prevSettings?.prefs?.errorPreload !== false && next.prefs.errorPreload === false) {
+        try { resetPreloadState(); } catch (_) { }
+      }
+
+      // 3. 同步顶栏常驻按钮（关闭时立即移除按钮及对应浮层，开启时补挂）
+      if (!isHeaderBtnEnabled('ticketInbox')) {
+        try { closeTicketInboxPanel(); } catch (_) { }
+        const inboxEl = document.getElementById(TICKET_INBOX_BTN_ID);
+        if (inboxEl) inboxEl.remove();
+      }
+      if (!isHeaderBtnEnabled('feedback')) {
+        const fbEl = document.getElementById(FEEDBACK_BTN_ID);
+        if (fbEl) fbEl.remove();
+      }
+      if (!isHeaderBtnEnabled('changelog')) {
+        const clEl = document.getElementById(CHANGELOG_BTN_ID);
+        if (clEl) clEl.remove();
+      }
+      try { mountHeaderButtons(); } catch (_) { }
+
+      // 4. 同步更新检查与公告自动弹出定时器
+      if (!next.prefs.autoCheckUpdate) {
+        if (updateCheckTimer) {
+          clearTimeout(updateCheckTimer);
+          updateCheckTimer = 0;
+        }
+        try { closeRemoteUpdateToast(); } catch (_) { }
+      }
+      if (!next.prefs.autoOpenChangelog && changelogAutoTimer) {
+        clearTimeout(changelogAutoTimer);
+        changelogAutoTimer = 0;
+      }
+
+      // 5. 刷新设置按钮状态指示点
+      try { updateSettingsBtnIndicator(); } catch (_) { }
+    }
+  }
+
+  function updateSettings(patch) {
+    const prev = cloneSettings(getSettings());
+    const merged = cloneSettings(prev);
+    if (patch && typeof patch === 'object') {
+      if (typeof patch.enabled === 'boolean') merged.enabled = patch.enabled;
+      if (patch.modules && typeof patch.modules === 'object') {
+        Object.assign(merged.modules, patch.modules);
+      }
+      if (patch.header && typeof patch.header === 'object') {
+        Object.assign(merged.header, patch.header);
+      }
+      if (patch.prefs && typeof patch.prefs === 'object') {
+        Object.assign(merged.prefs, patch.prefs);
+      }
+    }
+    cachedSettings = normalizeSettings(merged);
+    gmSet(SETTINGS_STORAGE_KEY, cachedSettings);
+    applySettings(prev);
+    return cloneSettings(cachedSettings);
+  }
+
+  function resetSettings() {
+    const prev = cloneSettings(getSettings());
+    cachedSettings = createDefaultSettings();
+    gmSet(SETTINGS_STORAGE_KEY, cachedSettings);
+    applySettings(prev);
+    return cloneSettings(cachedSettings);
+  }
+
+  // ═══════════════════════════════════════════════════════════════
   // 页面注册表：一个脚本承载多个页面的能力，按 route 激活
   // 约束：同一时刻只有一个页面处于激活状态，因此引擎级状态
   //      （errorCache / 预加载队列 / tooltip 单例）可以共用，
@@ -2661,7 +2898,7 @@
   }
 
   function matchPage() {
-    return PAGES.find(p => p.route.test(location.pathname)) || null;
+    return PAGES.find(p => isModuleEnabled(p.name) && p.route.test(location.pathname)) || null;
   }
 
   function ensureInterceptor() {
@@ -4112,6 +4349,7 @@
     });
 
     if (syncMode) return;
+    if (!isModuleEnabled('opsJump')) return;
     injectOpsJumpStyles();
     mountOpsJumpBar();
     opsToolbarObserver = new MutationObserver(() => mountOpsJumpBar());
@@ -7951,8 +8189,12 @@
   // 注册：任务运行记录页（筛选 + 报错外显 + 机器人列 + 一键提工单 + 日期运行中徽章）
   // ═══════════════════════════════════════════════════════════════
   onResponse('/job/record/new', {
-    onRequest: tryExtractDateFromBody,      // 从请求体取 dateTime
+    onRequest(body, url, reqContext) {
+      if (!isModuleEnabled('taskExecute')) return;
+      tryExtractDateFromBody(body, url, reqContext);
+    },
     onResponse(data, url, reqContext) {
+      if (!isModuleEnabled('taskExecute')) return;
       onListResponseReceived(data, url, reqContext); // 从响应体取记录，排队预加载
       syncDateRunningCounts();
     }
@@ -7960,6 +8202,7 @@
 
   onResponse('/record/date/list', {
     onResponse() {
+      if (!isModuleEnabled('taskExecute')) return;
       syncDateRunningCounts({ fromDateList: true });
     }
   });
@@ -8015,6 +8258,18 @@
       filterInput = null;         // 页码/筛选框句柄随 DOM 一起失效，清空避免跨页残留
       countBadge = null;
       filterAnchorBtn = null;
+
+      // 1.1 热停用模块时同步清理表格行报错外显条、状态格标记与店铺筛选隐藏状态，100% 恢复原生页面
+      document.querySelectorAll('.qsb-status-bar').forEach(el => el.remove());
+      document.querySelectorAll('.qsb-status-cell').forEach(td => {
+        td.classList?.remove('qsb-status-cell');
+        td.removeAttribute?.('data-job-uuid');
+        td.removeAttribute?.('data-date');
+        if (td.style && td.style.cursor === 'pointer') td.style.cursor = '';
+      });
+      document.querySelectorAll('.ant-table-tbody tr.ant-table-row').forEach(tr => {
+        if (tr.style && tr.style.display === 'none') tr.style.display = '';
+      });
 
       // 2. 解除窗口 resize 监听器
       if (alignHooked) {
@@ -9507,7 +9762,7 @@
   }
 
   function isStoreRouteOrActive() {
-    return isAccountStoreActive() || ACCOUNT_STORE_ROUTE.test(location.pathname);
+    return isModuleEnabled('accountStore') && (isAccountStoreActive() || ACCOUNT_STORE_ROUTE.test(location.pathname));
   }
 
   function onStoreAccountRequest(body, url, reqContext) {
@@ -9668,13 +9923,23 @@
         storeResizeBound = false;
       }
 
+      const hadInjectedStoreData = Boolean(injectedStoreBizData && lastNativeStoreBizData);
       if (Array.isArray(capturedStoreOptionsArray)) {
         for (let i = capturedStoreOptionsArray.length - 1; i >= 0; i--) {
           if (capturedStoreOptionsArray[i]?.__qsb) capturedStoreOptionsArray.splice(i, 1);
         }
         const ctrl = findStoreTableStateControl({ allowEmptyRecords: true });
         if (ctrl && ctrl.tableData && typeof ctrl.tableData === 'object') {
-          ctrl.dispatch(Array.isArray(ctrl.tableData) ? [...ctrl.tableData] : { ...ctrl.tableData });
+          if (hadInjectedStoreData) {
+            ctrl.dispatch(Array.isArray(lastNativeStoreBizData) ? [...lastNativeStoreBizData] : { ...lastNativeStoreBizData });
+          } else {
+            ctrl.dispatch(Array.isArray(ctrl.tableData) ? [...ctrl.tableData] : { ...ctrl.tableData });
+          }
+        }
+      } else if (hadInjectedStoreData) {
+        const ctrl = findStoreTableStateControl({ allowEmptyRecords: true });
+        if (ctrl) {
+          ctrl.dispatch(Array.isArray(lastNativeStoreBizData) ? [...lastNativeStoreBizData] : { ...lastNativeStoreBizData });
         }
       }
       capturedStoreOptionsArray = null;
@@ -11321,24 +11586,37 @@
   }
 
   function mountFeedbackButton() {
-    if (document.getElementById(FEEDBACK_BTN_ID)) return;
+    const existing = document.getElementById(FEEDBACK_BTN_ID);
+    if (!isHeaderBtnEnabled('feedback')) {
+      if (existing) existing.remove();
+      return;
+    }
+    if (existing) return;
     const found = findHeaderCluster();
     if (!found) return;
-    /* 插到更新说明按钮（若有）或用户头像下拉之前，保持 [信封, 反馈, 更新说明, 头像] 视觉次序 */
-    const ref = document.getElementById(CHANGELOG_BTN_ID) || found.trigger;
+    /* 插到更新说明 / 设置按钮（若有）或用户头像下拉之前，保持 [信封, 反馈, 更新说明, 设置, 头像] 视觉次序 */
+    const ref = document.getElementById(CHANGELOG_BTN_ID)
+      || document.getElementById(SETTINGS_BTN_ID)
+      || found.trigger;
     found.cluster.insertBefore(buildFeedbackButton(), ref);
   }
 
   function mountTicketInboxButton() {
-    if (document.getElementById(TICKET_INBOX_BTN_ID)) {
+    const existing = document.getElementById(TICKET_INBOX_BTN_ID);
+    if (!isHeaderBtnEnabled('ticketInbox')) {
+      if (existing) existing.remove();
+      return;
+    }
+    if (existing) {
       updateTicketInboxBadge();
       return;
     }
     const found = findHeaderCluster();
     if (!found) return;
-    /* 插到反馈按钮 / 更新说明按钮（若有）或用户头像下拉之前，保持 [信封, 反馈, 更新说明, 头像] 视觉次序 */
+    /* 插到反馈 / 更新说明 / 设置按钮（若有）或用户头像下拉之前，保持 [信封, 反馈, 更新说明, 设置, 头像] 视觉次序 */
     const ref = document.getElementById(FEEDBACK_BTN_ID)
       || document.getElementById(CHANGELOG_BTN_ID)
+      || document.getElementById(SETTINGS_BTN_ID)
       || found.trigger;
     found.cluster.insertBefore(buildInboxButton(), ref);
     updateTicketInboxBadge();
@@ -11347,20 +11625,27 @@
   let headerButtonsMutating = false;
 
   function hasAllHeaderButtons() {
-    return Boolean(
-      document.getElementById(TICKET_INBOX_BTN_ID)
-      && document.getElementById(FEEDBACK_BTN_ID)
-      && document.getElementById(CHANGELOG_BTN_ID)
-    );
+    const wantInbox = isHeaderBtnEnabled('ticketInbox');
+    const wantFb = isHeaderBtnEnabled('feedback');
+    const wantCl = isHeaderBtnEnabled('changelog');
+    const hasInbox = Boolean(document.getElementById(TICKET_INBOX_BTN_ID));
+    const hasFb = Boolean(document.getElementById(FEEDBACK_BTN_ID));
+    const hasCl = Boolean(document.getElementById(CHANGELOG_BTN_ID));
+    const hasSettings = Boolean(document.getElementById(SETTINGS_BTN_ID));
+    return hasSettings
+      && (wantInbox ? hasInbox : !hasInbox)
+      && (wantFb ? hasFb : !hasFb)
+      && (wantCl ? hasCl : !hasCl);
   }
 
   function mountHeaderButtons() {
     if (headerButtonsMutating) return;
     headerButtonsMutating = true;
     try {
-      mountTicketInboxButton();
-      mountFeedbackButton();
+      mountSettingsButton();
       mountChangelogButton();
+      mountFeedbackButton();
+      mountTicketInboxButton();
     } finally {
       /* 丢弃自身挂载/更新期间产生的 childList 变更，防止观察者自激 */
       if (ticketInboxObserver && typeof ticketInboxObserver.takeRecords === 'function') {
@@ -11372,6 +11657,7 @@
 
   function onInboxBtnClick(e) {
     if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    if (settingsDialog) closeSettingsDialog();
     if (ticketInboxPanel) { closeTicketInboxPanel(); return; }
     openTicketInboxPanel();
   }
@@ -11896,10 +12182,11 @@
   }
 
   function maybeSilentSyncTicketInbox() {
+    if (!isHeaderBtnEnabled('ticketInbox') || !getSettingPref('ticketSilentSync')) return false;
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
     if (!document.getElementById(TICKET_INBOX_BTN_ID)) return false;
     const lastAt = Number(gmGet(TICKET_INBOX_LAST_SYNC_KEY, 0)) || 0;
-    if (Date.now() - lastAt < TICKET_INBOX_SILENT_SYNC_MS) return false;
+    if (Date.now() - lastAt < getTicketSilentSyncMs()) return false;
     silentSyncTicketInboxStatuses();
     return true;
   }
@@ -11929,6 +12216,25 @@
 
   /* 每次发版在数组首位追加新版本即可，首项 version 与顶部 VERSION 一致时升版自动弹出一次 */
   const CHANGELOG_RELEASES = [
+    {
+      version: 'v2.5.0',
+      date: '2026-12-01',
+      summary: '门户顶栏新增「脚本设置」齿轮按钮，支持按模块实时启停页面侵入与常用偏好配置。',
+      items: [
+        {
+          tag: 'feat',
+          title: '门户顶栏设置按钮与按模块侵入控制',
+          desc: '用户头像左侧常驻齿轮设置入口，提供页面增强总开关及 5 个业务模块（任务运行记录、计划管理、数据中心、店铺账号管理、运维工单直达）独立开关；关闭即刻卸载清理还原原生页面，部分停用或暂停时在齿轮亮起状态小点。',
+          anchor: '#feat-portal-tools',
+        },
+        {
+          tag: 'feat',
+          title: '顶栏图标显隐与行为偏好配置',
+          desc: '支持按需隐藏信封/反馈/更新说明顶栏图标，并可配置运行记录报错自动预加载开关、工单后台静默同步开关及同步间隔（3–30 分钟）、启动更新检测与升版自动公告，支持一键恢复默认。',
+          anchor: '#feat-portal-tools',
+        },
+      ],
+    },
     {
       version: 'v2.4.0',
       date: '2026-12-01',
@@ -12244,6 +12550,7 @@
 
   function shouldAutoShowChangelog() {
     if (isOpsHost()) return false;
+    if (!getSettingPref('autoOpenChangelog')) return false;
     if (!hasUnreadRelease()) return false;
     return CHANGELOG_RELEASES.some(r => r.version === VERSION);
   }
@@ -12346,6 +12653,7 @@
     const onActivate = e => {
       if (e && typeof e.preventDefault === 'function') e.preventDefault();
       if (ticketInboxPanel) closeTicketInboxPanel();
+      if (settingsDialog) closeSettingsDialog();
       if (changelogDialog) { closeChangelogDialog(); return; }
       openChangelogDialog(VERSION);
     };
@@ -12357,13 +12665,20 @@
   }
 
   function mountChangelogButton() {
-    if (document.getElementById(CHANGELOG_BTN_ID)) {
+    const existing = document.getElementById(CHANGELOG_BTN_ID);
+    if (!isHeaderBtnEnabled('changelog')) {
+      if (existing) existing.remove();
+      return;
+    }
+    if (existing) {
       updateChangelogDot();
       return;
     }
     const found = findHeaderCluster();
     if (!found) return;
-    found.cluster.insertBefore(buildChangelogButton(), found.trigger);
+    /* 插到设置按钮（若有）或用户头像下拉之前，保持 [信封, 反馈, 更新说明, 设置, 头像] 视觉次序 */
+    const ref = document.getElementById(SETTINGS_BTN_ID) || found.trigger;
+    found.cluster.insertBefore(buildChangelogButton(), ref);
     updateChangelogDot();
   }
 
@@ -12571,6 +12886,7 @@
   }
 
   function isAnyBlockingOverlayOpen() {
+    if (settingsDialog) return true;
     if (document.getElementById('qsb-ticket-root')) return true;
     const antModals = document.querySelectorAll('.ant-modal-wrap');
     for (const m of antModals) {
@@ -12738,8 +13054,10 @@
       updateCheckTimer = 0;
     }
     if (isOpsHost()) return;
+    if (!getSettingPref('autoCheckUpdate')) return;
     updateCheckTimer = setTimeout(() => {
       updateCheckTimer = 0;
+      if (!getSettingPref('autoCheckUpdate')) return;
       checkRemoteScriptUpdate();
     }, UPDATE_CHECK_DELAY_MS);
   }
@@ -12765,6 +13083,667 @@
     const btn = document.getElementById(CHANGELOG_BTN_ID);
     if (btn) btn.remove();
     const style = document.getElementById(CHANGELOG_STYLE_ID);
+    if (style) style.remove();
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  // 功能 8：门户顶栏设置按钮与脚本配置弹窗（原生 <dialog>）
+  // 齿轮图标始终常驻门户顶栏，用于实时启停各业务页面模块侵入及调整偏好配置。
+  // ═══════════════════════════════════════════════════════════════
+  const SETTINGS_BTN_ID = 'qsb-settings-btn';
+  const SETTINGS_DIALOG_ID = 'qsb-settings-dialog';
+  const SETTINGS_STYLE_ID = 'qsb-settings-style';
+
+  let settingsDialog = null;
+  let settingsActiveTab = 'modules';
+  let settingsNoticeTimer = 0;
+
+  const SETTINGS_CSS = `
+    #${SETTINGS_BTN_ID} { position:relative; display:inline-flex; align-items:center; }
+    #${SETTINGS_BTN_ID} svg { width:1em; height:1em; }
+    .qsb-st-dot {
+      position:absolute; top:-2px; right:-3px; width:7px; height:7px; border-radius:50%;
+      pointer-events:none; box-shadow:0 0 0 1.5px #fff;
+    }
+    .qsb-st-dot--partial { background:#faad14; }
+    .qsb-st-dot--paused { background:#8c8c8c; }
+    #${SETTINGS_DIALOG_ID} {
+      padding:0; margin:auto; border:1px solid #e5e7eb; border-radius:12px;
+      width:min(560px, calc(100vw - 28px)); max-height:min(660px, calc(100vh - 48px));
+      background:#fff; color:#1d2129; box-shadow:0 20px 48px rgba(15, 23, 42, .18);
+      font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+      font-size:13.5px; line-height:1.55; overflow:hidden;
+    }
+    #${SETTINGS_DIALOG_ID}[open] { display:flex; flex-direction:column; }
+    #${SETTINGS_DIALOG_ID}:modal { overscroll-behavior:contain; }
+    #${SETTINGS_DIALOG_ID}::backdrop {
+      background:rgba(15, 23, 42, .45); backdrop-filter:blur(2px);
+      overflow:hidden; overscroll-behavior:contain;
+    }
+    .qsb-st-head {
+      padding:16px 18px 14px; border-bottom:1px solid #f0f1f4;
+      display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex:none;
+    }
+    .qsb-st-head-main { min-width:0; }
+    .qsb-st-title-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+    .qsb-st-title { margin:0; font-size:16px; font-weight:600; color:#14181f; letter-spacing:-0.01em; }
+    .qsb-st-ver {
+      display:inline-flex; align-items:center; padding:1px 8px; border-radius:999px;
+      background:#f2f3f5; color:#4e5969; font-size:11.5px; font-weight:600;
+      font-variant-numeric:tabular-nums;
+    }
+    .qsb-st-sub { margin:4px 0 0; font-size:12.5px; color:#5c6573; }
+    .qsb-st-close {
+      flex:none; width:28px; height:28px; padding:0; border:0; border-radius:6px;
+      background:transparent; color:#6b7280; cursor:pointer;
+      display:inline-flex; align-items:center; justify-content:center;
+      transition:background .15s, color .15s;
+    }
+    .qsb-st-close:hover { background:#f2f3f5; color:#1d2129; }
+    .qsb-st-close:focus-visible { outline:2px solid #1677ff; outline-offset:1px; }
+    .qsb-st-tabs {
+      display:flex; align-items:center; gap:6px; padding:8px 18px;
+      border-bottom:1px solid #f0f1f4; background:#fafbfc; flex:none;
+    }
+    .qsb-st-tab {
+      flex:none; padding:5px 12px; border:1px solid transparent; border-radius:999px;
+      background:transparent; color:#5c6573; font-size:12.5px; font-weight:500;
+      cursor:pointer; transition:all .15s;
+    }
+    .qsb-st-tab:hover { color:#1d2129; background:#eef1f6; }
+    .qsb-st-tab[aria-selected="true"] {
+      background:#fff; color:#1677ff; border-color:#bae0ff; font-weight:600;
+      box-shadow:0 1px 2px rgba(22, 119, 255, .08);
+    }
+    .qsb-st-tab:focus-visible { outline:2px solid #1677ff; outline-offset:1px; }
+    .qsb-st-body {
+      flex:1; min-height:0; overflow-y:auto; padding:14px 18px 16px;
+      overscroll-behavior:contain; display:flex; flex-direction:column; gap:14px;
+    }
+    .qsb-st-body::-webkit-scrollbar { width:6px; }
+    .qsb-st-body::-webkit-scrollbar-thumb { background:#d4d8e1; border-radius:4px; }
+    .qsb-st-master {
+      padding:12px 14px; border-radius:10px; border:1px solid #d6e4ff; background:#f5f9ff;
+      display:flex; align-items:center; justify-content:space-between; gap:14px;
+    }
+    .qsb-st-master--off {
+      border-color:#e5e7eb; background:#f7f8fa;
+    }
+    .qsb-st-sec-title {
+      margin:0 0 8px; font-size:12px; font-weight:600; color:#86909c;
+      letter-spacing:0.02em; display:flex; align-items:center; justify-content:space-between;
+    }
+    .qsb-st-list {
+      display:flex; flex-direction:column; gap:8px; transition:opacity .15s;
+    }
+    .qsb-st-list--muted { opacity:0.58; }
+    .qsb-st-row {
+      padding:10px 12px; border:1px solid #eef0f4; border-radius:9px; background:#fcfcfd;
+      display:flex; align-items:center; justify-content:space-between; gap:14px;
+    }
+    .qsb-st-row-info { flex:1; min-width:0; }
+    .qsb-st-row-head { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+    .qsb-st-row-label { font-size:13.5px; font-weight:600; color:#1d2129; }
+    .qsb-st-pill {
+      display:inline-flex; align-items:center; padding:0 6px; border-radius:4px;
+      font-size:11px; font-weight:600; line-height:18px;
+    }
+    .qsb-st-pill--cur { background:#e6f4ff; color:#0958d9; }
+    .qsb-st-pill--ops { background:#f3f0ff; color:#531dab; }
+    .qsb-st-row-desc { margin:3px 0 0; font-size:12px; color:#5c6573; line-height:1.5; }
+    .qsb-st-switch {
+      position:relative; flex:none; display:inline-flex; align-items:center; cursor:pointer;
+    }
+    .qsb-st-switch input {
+      position:absolute; opacity:0; width:38px; height:22px; margin:0; cursor:pointer;
+    }
+    .qsb-st-track {
+      width:38px; height:22px; border-radius:999px; background:#cbd2dc;
+      position:relative; transition:background .18s ease;
+    }
+    .qsb-st-track::after {
+      content:""; position:absolute; top:2px; left:2px; width:18px; height:18px;
+      border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(15, 23, 42, .22);
+      transition:transform .18s ease;
+    }
+    .qsb-st-switch input:checked + .qsb-st-track { background:#1677ff; }
+    .qsb-st-switch input:checked + .qsb-st-track::after { transform:translateX(16px); }
+    .qsb-st-switch input:focus-visible + .qsb-st-track { outline:2px solid #1677ff; outline-offset:2px; }
+    .qsb-st-switch input:disabled { cursor:not-allowed; }
+    .qsb-st-switch input:disabled + .qsb-st-track { opacity:0.5; cursor:not-allowed; }
+    @media (prefers-reduced-motion: reduce) {
+      .qsb-st-track, .qsb-st-track::after { transition:none; }
+    }
+    .qsb-st-select {
+      flex:none; height:30px; padding:0 10px; border:1px solid #d9dce3; border-radius:7px;
+      background:#fff; color:#1d2129; font-size:12.5px; cursor:pointer;
+    }
+    .qsb-st-select:focus-visible { outline:2px solid #1677ff; outline-offset:1px; }
+    .qsb-st-select:disabled { background:#f5f6f8; color:#9aa1ad; cursor:not-allowed; }
+    .qsb-st-foot {
+      padding:12px 18px; border-top:1px solid #f0f1f4; background:#fafbfc;
+      display:flex; align-items:center; justify-content:space-between; gap:12px; flex:none;
+    }
+    .qsb-st-reset-btn {
+      padding:6px 11px; border:1px solid #d9dce3; border-radius:7px; background:#fff;
+      color:#4e5969; font-size:12.5px; font-weight:500; cursor:pointer;
+      transition:border-color .15s, color .15s, background .15s;
+    }
+    .qsb-st-reset-btn:hover { color:#cf1322; border-color:#ffa39e; background:#fff1f0; }
+    .qsb-st-reset-btn:focus-visible { outline:2px solid #1677ff; outline-offset:1px; }
+    .qsb-st-foot-right { display:flex; align-items:center; gap:10px; }
+    .qsb-st-status { font-size:12px; color:#86909c; }
+    .qsb-st-ok-btn {
+      padding:6px 16px; border:0; border-radius:7px; background:#1677ff; color:#fff;
+      font-size:13px; font-weight:500; cursor:pointer; transition:background .15s;
+    }
+    .qsb-st-ok-btn:hover { background:#0958d9; }
+    .qsb-st-ok-btn:focus-visible { outline:2px solid #1677ff; outline-offset:2px; }
+  `;
+
+  function ensureSettingsStyle() {
+    if (document.getElementById(SETTINGS_STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = SETTINGS_STYLE_ID;
+    style.textContent = SETTINGS_CSS;
+    document.head.appendChild(style);
+  }
+
+  function updateSettingsBtnIndicator() {
+    const btn = document.getElementById(SETTINGS_BTN_ID);
+    if (!btn) return;
+    const s = getSettings();
+    const disabledCount = countDisabledModules(s);
+    let dot = btn.querySelector('.qsb-st-dot');
+    let nextCls = '';
+    let nextTitle = '脚本设置';
+    if (!s.enabled) {
+      nextCls = 'qsb-st-dot qsb-st-dot--paused';
+      nextTitle = '脚本设置（页面增强已暂停）';
+    } else if (disabledCount > 0) {
+      nextCls = 'qsb-st-dot qsb-st-dot--partial';
+      nextTitle = `脚本设置（已停用 ${disabledCount} 个页面模块）`;
+    }
+    if (nextCls) {
+      if (!dot) {
+        dot = document.createElement('span');
+        dot.setAttribute('aria-hidden', 'true');
+        btn.appendChild(dot);
+      }
+      if (dot.className !== nextCls) dot.className = nextCls;
+    } else if (dot) {
+      dot.remove();
+    }
+    if (btn.title !== nextTitle) btn.title = nextTitle;
+  }
+
+  function buildSettingsButton() {
+    const btn = document.createElement('span');
+    btn.id = SETTINGS_BTN_ID;
+    btn.className = 'anticon text-[#8B909F] hover:text-main-color text-[20px] cursor-pointer';
+    btn.setAttribute('data-qsbt-ignore', '1');
+    btn.setAttribute('role', 'button');
+    btn.setAttribute('tabindex', '0');
+    btn.setAttribute('aria-label', '脚本设置');
+    btn.title = '脚本设置';
+    btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+      + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+      + '<circle cx="12" cy="12" r="3"></circle>'
+      + '<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>';
+    const onActivate = e => {
+      if (e && typeof e.preventDefault === 'function') e.preventDefault();
+      if (ticketInboxPanel) closeTicketInboxPanel();
+      if (changelogDialog) closeChangelogDialog();
+      if (settingsDialog) { closeSettingsDialog(); return; }
+      openSettingsDialog();
+    };
+    btn.addEventListener('click', onActivate);
+    btn.addEventListener('keydown', e => {
+      if (e && (e.key === 'Enter' || e.key === ' ')) onActivate(e);
+    });
+    return btn;
+  }
+
+  function mountSettingsButton() {
+    if (document.getElementById(SETTINGS_BTN_ID)) {
+      updateSettingsBtnIndicator();
+      return;
+    }
+    const found = findHeaderCluster();
+    if (!found) return;
+    found.cluster.insertBefore(buildSettingsButton(), found.trigger);
+    updateSettingsBtnIndicator();
+  }
+
+  function buildSettingsSwitch({ id, checked, label, disabled = false, onChange }) {
+    const wrap = document.createElement('label');
+    wrap.className = 'qsb-st-switch';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.id = id;
+    input.checked = Boolean(checked);
+    input.disabled = Boolean(disabled);
+    input.setAttribute('role', 'switch');
+    input.setAttribute('aria-label', label);
+    input.setAttribute('aria-checked', String(Boolean(checked)));
+    input.addEventListener('change', () => {
+      input.setAttribute('aria-checked', String(Boolean(input.checked)));
+      onChange(Boolean(input.checked));
+    });
+    const track = document.createElement('span');
+    track.className = 'qsb-st-track';
+    track.setAttribute('aria-hidden', 'true');
+    wrap.appendChild(input);
+    wrap.appendChild(track);
+    return wrap;
+  }
+
+  function buildSettingsRow({ label, desc, pills = [], control }) {
+    const row = document.createElement('div');
+    row.className = 'qsb-st-row';
+    const info = document.createElement('div');
+    info.className = 'qsb-st-row-info';
+    const head = document.createElement('div');
+    head.className = 'qsb-st-row-head';
+    const title = document.createElement('span');
+    title.className = 'qsb-st-row-label';
+    title.textContent = label;
+    head.appendChild(title);
+    for (const p of pills) {
+      const tag = document.createElement('span');
+      tag.className = `qsb-st-pill ${p.cls}`;
+      tag.textContent = p.text;
+      head.appendChild(tag);
+    }
+    info.appendChild(head);
+    if (desc) {
+      const p = document.createElement('p');
+      p.className = 'qsb-st-row-desc';
+      p.textContent = desc;
+      info.appendChild(p);
+    }
+    row.appendChild(info);
+    if (control) row.appendChild(control);
+    return row;
+  }
+
+  function setSettingsStatusMsg(dialog, text) {
+    const el = dialog?.querySelector?.('.qsb-st-status');
+    if (!el) return;
+    el.textContent = text;
+    if (settingsNoticeTimer) {
+      clearTimeout(settingsNoticeTimer);
+      settingsNoticeTimer = 0;
+    }
+    if (text && text !== '修改已自动保存并即时生效') {
+      settingsNoticeTimer = setTimeout(() => {
+        settingsNoticeTimer = 0;
+        if (el.isConnected) el.textContent = '修改已自动保存并即时生效';
+      }, 2200);
+    }
+  }
+
+  function renderSettingsDialogContent(dialog, tab = settingsActiveTab, statusMsg = '') {
+    settingsActiveTab = tab === 'general' ? 'general' : 'modules';
+    const s = getSettings();
+    const curPath = typeof location !== 'undefined' ? String(location.pathname || '') : '';
+    while (dialog.firstChild) dialog.removeChild(dialog.firstChild);
+
+    // 1. 头部
+    const head = document.createElement('div');
+    head.className = 'qsb-st-head';
+    const headMain = document.createElement('div');
+    headMain.className = 'qsb-st-head-main';
+    const titleRow = document.createElement('div');
+    titleRow.className = 'qsb-st-title-row';
+    const h2 = document.createElement('h2');
+    h2.id = 'qsb-st-title';
+    h2.className = 'qsb-st-title';
+    h2.textContent = '取数宝后台助手 · 设置';
+    const ver = document.createElement('span');
+    ver.className = 'qsb-st-ver';
+    ver.textContent = VERSION;
+    titleRow.appendChild(h2);
+    titleRow.appendChild(ver);
+    const sub = document.createElement('p');
+    sub.className = 'qsb-st-sub';
+    sub.textContent = '按需控制脚本对各页面模块的侵入与运行偏好，关闭模块后立即恢复页面原生状态。';
+    headMain.appendChild(titleRow);
+    headMain.appendChild(sub);
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'qsb-st-close';
+    closeBtn.setAttribute('aria-label', '关闭设置');
+    closeBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
+    closeBtn.addEventListener('click', () => closeSettingsDialog());
+    head.appendChild(headMain);
+    head.appendChild(closeBtn);
+    dialog.appendChild(head);
+
+    // 2. 分组 Tab
+    const tabs = document.createElement('div');
+    tabs.className = 'qsb-st-tabs';
+    tabs.setAttribute('role', 'tablist');
+    const tabDefs = [
+      { key: 'modules', label: '模块侵入控制' },
+      { key: 'general', label: '顶栏与偏好配置' },
+    ];
+    for (const td of tabDefs) {
+      const tb = document.createElement('button');
+      tb.type = 'button';
+      tb.className = 'qsb-st-tab';
+      tb.setAttribute('role', 'tab');
+      tb.setAttribute('data-tab', td.key);
+      tb.setAttribute('aria-selected', td.key === settingsActiveTab ? 'true' : 'false');
+      tb.textContent = td.label;
+      tb.addEventListener('click', () => renderSettingsDialogContent(dialog, td.key));
+      tabs.appendChild(tb);
+    }
+    dialog.appendChild(tabs);
+
+    // 3. 主内容区
+    const body = document.createElement('div');
+    body.className = 'qsb-st-body';
+
+    if (settingsActiveTab === 'modules') {
+      // 总开关卡片
+      const master = document.createElement('div');
+      master.className = s.enabled ? 'qsb-st-master' : 'qsb-st-master qsb-st-master--off';
+      const masterInfo = document.createElement('div');
+      masterInfo.className = 'qsb-st-row-info';
+      const masterTitle = document.createElement('div');
+      masterTitle.className = 'qsb-st-row-label';
+      masterTitle.textContent = '启用页面模块增强（总开关）';
+      const masterDesc = document.createElement('p');
+      masterDesc.className = 'qsb-st-row-desc';
+      masterDesc.textContent = s.enabled
+        ? '已开启，按下方各模块开关对业务页面进行增强；关闭可一键暂停全部页面侵入。'
+        : '已暂停全部页面模块侵入，当前页面已恢复原生状态；重新开启将还原下方配置。';
+      masterInfo.appendChild(masterTitle);
+      masterInfo.appendChild(masterDesc);
+      master.appendChild(masterInfo);
+      master.appendChild(buildSettingsSwitch({
+        id: 'qsb-st-master-enabled',
+        checked: s.enabled,
+        label: '启用页面模块增强（总开关）',
+        onChange: checked => {
+          updateSettings({ enabled: checked });
+          renderSettingsDialogContent(dialog, 'modules', checked ? '已恢复页面模块增强' : '已暂停全部页面模块侵入');
+        },
+      }));
+      body.appendChild(master);
+
+      // 分模块列表
+      const sec = document.createElement('div');
+      const secTitle = document.createElement('div');
+      secTitle.className = 'qsb-st-sec-title';
+      const activeCount = SETTINGS_MODULE_META.filter(m => s.modules[m.key] !== false).length;
+      const stLeft = document.createElement('span');
+      stLeft.textContent = '按业务模块控制';
+      const stRight = document.createElement('span');
+      stRight.textContent = s.enabled ? `已启用 ${activeCount}/${SETTINGS_MODULE_META.length}` : '总开关已暂停';
+      secTitle.appendChild(stLeft);
+      secTitle.appendChild(stRight);
+      sec.appendChild(secTitle);
+
+      const list = document.createElement('div');
+      list.className = s.enabled ? 'qsb-st-list' : 'qsb-st-list qsb-st-list--muted';
+      for (const meta of SETTINGS_MODULE_META) {
+        const pills = [];
+        if (meta.route && meta.route.test(curPath)) {
+          pills.push({ text: '当前页', cls: 'qsb-st-pill--cur' });
+        }
+        if (meta.scope === 'ops') {
+          pills.push({ text: '运维页', cls: 'qsb-st-pill--ops' });
+        }
+        list.appendChild(buildSettingsRow({
+          label: meta.label,
+          desc: meta.desc,
+          pills,
+          control: buildSettingsSwitch({
+            id: `qsb-st-mod-${meta.key}`,
+            checked: s.modules[meta.key] !== false,
+            label: `启用${meta.label}模块`,
+            onChange: checked => {
+              updateSettings({ modules: { [meta.key]: checked } });
+              renderSettingsDialogContent(dialog, 'modules', `${meta.label}已${checked ? '启用' : '停用'}`);
+            },
+          }),
+        }));
+      }
+      sec.appendChild(list);
+      body.appendChild(sec);
+    } else {
+      // Tab 2: 顶栏图标显示
+      const hdrSec = document.createElement('div');
+      const hdrTitle = document.createElement('div');
+      hdrTitle.className = 'qsb-st-sec-title';
+      const hdrSpan = document.createElement('span');
+      hdrSpan.textContent = '门户顶栏图标显示（设置按钮始终保留）';
+      hdrTitle.appendChild(hdrSpan);
+      hdrSec.appendChild(hdrTitle);
+
+      const hdrList = document.createElement('div');
+      hdrList.className = 'qsb-st-list';
+      for (const hm of SETTINGS_HEADER_META) {
+        hdrList.appendChild(buildSettingsRow({
+          label: hm.label,
+          desc: hm.desc,
+          control: buildSettingsSwitch({
+            id: `qsb-st-hdr-${hm.key}`,
+            checked: s.header[hm.key] !== false,
+            label: `显示${hm.label}`,
+            onChange: checked => {
+              updateSettings({ header: { [hm.key]: checked } });
+              renderSettingsDialogContent(dialog, 'general', `${hm.label}已${checked ? '显示' : '隐藏'}`);
+            },
+          }),
+        }));
+      }
+      hdrSec.appendChild(hdrList);
+      body.appendChild(hdrSec);
+
+      // 行为与偏好配置
+      const prefSec = document.createElement('div');
+      const prefTitle = document.createElement('div');
+      prefTitle.className = 'qsb-st-sec-title';
+      const prefSpan = document.createElement('span');
+      prefSpan.textContent = '行为与偏好';
+      prefTitle.appendChild(prefSpan);
+      prefSec.appendChild(prefTitle);
+
+      const prefList = document.createElement('div');
+      prefList.className = 'qsb-st-list';
+
+      prefList.appendChild(buildSettingsRow({
+        label: '运行记录报错自动预加载',
+        desc: '进入任务运行记录页时低并发预加载异常报错详情；关闭后改为仅悬停时按需查询，减少后台请求。',
+        control: buildSettingsSwitch({
+          id: 'qsb-st-pref-errorPreload',
+          checked: s.prefs.errorPreload !== false,
+          label: '运行记录报错自动预加载',
+          onChange: checked => {
+            updateSettings({ prefs: { errorPreload: checked } });
+            renderSettingsDialogContent(dialog, 'general', `报错自动预加载已${checked ? '开启' : '关闭'}`);
+          },
+        }),
+      }));
+
+      prefList.appendChild(buildSettingsRow({
+        label: '工单状态后台静默同步',
+        desc: '页面可见且存在未完结工单与缓存登录态时，定时拉取运维状态并刷新顶栏红点。',
+        control: buildSettingsSwitch({
+          id: 'qsb-st-pref-ticketSilentSync',
+          checked: s.prefs.ticketSilentSync !== false,
+          label: '工单状态后台静默同步',
+          onChange: checked => {
+            updateSettings({ prefs: { ticketSilentSync: checked } });
+            renderSettingsDialogContent(dialog, 'general', `工单静默同步已${checked ? '开启' : '关闭'}`);
+          },
+        }),
+      }));
+
+      const syncSelect = document.createElement('select');
+      syncSelect.id = 'qsb-st-pref-ticketSilentSyncMinutes';
+      syncSelect.className = 'qsb-st-select';
+      syncSelect.setAttribute('aria-label', '工单静默同步间隔');
+      syncSelect.disabled = s.prefs.ticketSilentSync === false || s.header.ticketInbox === false;
+      for (const mins of SETTINGS_SYNC_INTERVAL_OPTIONS) {
+        const opt = document.createElement('option');
+        opt.value = String(mins);
+        opt.textContent = `每 ${mins} 分钟`;
+        if (Number(s.prefs.ticketSilentSyncMinutes) === mins) opt.selected = true;
+        syncSelect.appendChild(opt);
+      }
+      syncSelect.value = String(s.prefs.ticketSilentSyncMinutes || 5);
+      syncSelect.addEventListener('change', () => {
+        const mins = Number(syncSelect.value) || 5;
+        updateSettings({ prefs: { ticketSilentSyncMinutes: mins } });
+        setSettingsStatusMsg(dialog, `工单静默同步间隔已设为 ${mins} 分钟`);
+      });
+      prefList.appendChild(buildSettingsRow({
+        label: '工单静默同步间隔',
+        desc: '跨标签页共享节流周期，仅在开启「工单历史」与「后台静默同步」时生效。',
+        control: syncSelect,
+      }));
+
+      prefList.appendChild(buildSettingsRow({
+        label: '启动时检测脚本更新',
+        desc: '脚本加载时静默检查远端新版本，发现更新后在顶栏书本标红点并弹出升级提示。',
+        control: buildSettingsSwitch({
+          id: 'qsb-st-pref-autoCheckUpdate',
+          checked: s.prefs.autoCheckUpdate !== false,
+          label: '启动时检测脚本更新',
+          onChange: checked => {
+            updateSettings({ prefs: { autoCheckUpdate: checked } });
+            renderSettingsDialogContent(dialog, 'general', `启动更新检测已${checked ? '开启' : '关闭'}`);
+          },
+        }),
+      }));
+
+      prefList.appendChild(buildSettingsRow({
+        label: '升版自动弹出更新公告',
+        desc: '脚本升级后首次进入取数宝后台自动展示一次新版本亮点弹窗。',
+        control: buildSettingsSwitch({
+          id: 'qsb-st-pref-autoOpenChangelog',
+          checked: s.prefs.autoOpenChangelog !== false,
+          label: '升版自动弹出更新公告',
+          onChange: checked => {
+            updateSettings({ prefs: { autoOpenChangelog: checked } });
+            renderSettingsDialogContent(dialog, 'general', `升版自动弹窗已${checked ? '开启' : '关闭'}`);
+          },
+        }),
+      }));
+
+      prefSec.appendChild(prefList);
+      body.appendChild(prefSec);
+    }
+    dialog.appendChild(body);
+
+    // 4. 底部操作栏
+    const foot = document.createElement('div');
+    foot.className = 'qsb-st-foot';
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'qsb-st-reset-btn';
+    resetBtn.textContent = '恢复默认';
+    resetBtn.addEventListener('click', () => {
+      resetSettings();
+      renderSettingsDialogContent(dialog, settingsActiveTab, '已恢复默认设置');
+    });
+
+    const footRight = document.createElement('div');
+    footRight.className = 'qsb-st-foot-right';
+    const status = document.createElement('span');
+    status.className = 'qsb-st-status';
+    status.textContent = statusMsg || '修改已自动保存并即时生效';
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'qsb-st-ok-btn';
+    okBtn.textContent = '完成';
+    okBtn.addEventListener('click', () => closeSettingsDialog());
+    footRight.appendChild(status);
+    footRight.appendChild(okBtn);
+
+    foot.appendChild(resetBtn);
+    foot.appendChild(footRight);
+    dialog.appendChild(foot);
+
+    if (statusMsg) setSettingsStatusMsg(dialog, statusMsg);
+  }
+
+  function finalizeSettingsClose(dialog) {
+    if (settingsNoticeTimer) {
+      clearTimeout(settingsNoticeTimer);
+      settingsNoticeTimer = 0;
+    }
+    if (settingsDialog === dialog) settingsDialog = null;
+    if (dialog && dialog.isConnected) {
+      try { dialog.remove(); } catch (_) { }
+    }
+  }
+
+  function closeSettingsDialog() {
+    const dialog = settingsDialog || document.getElementById(SETTINGS_DIALOG_ID);
+    if (!dialog) return;
+    if (typeof dialog.close === 'function' && dialog.open) {
+      try { dialog.close(); } catch (_) { }
+    }
+    finalizeSettingsClose(dialog);
+  }
+
+  function openSettingsDialog(tab = 'modules') {
+    if (!document.body) return null;
+    ensureSettingsStyle();
+    if (ticketInboxPanel) closeTicketInboxPanel();
+    if (changelogDialog) closeChangelogDialog();
+    if (settingsDialog) {
+      renderSettingsDialogContent(settingsDialog, tab);
+      return settingsDialog;
+    }
+
+    const dialog = document.createElement('dialog');
+    dialog.id = SETTINGS_DIALOG_ID;
+    dialog.setAttribute('closedby', 'any');
+    dialog.setAttribute('aria-labelledby', 'qsb-st-title');
+    dialog.setAttribute('data-qsbt-ignore', '1');
+
+    dialog.addEventListener('close', () => finalizeSettingsClose(dialog));
+
+    /* 降级：缺少原生 dialog[closedby="any"] 时按指针边界检测实现点击遮罩关闭 */
+    if (typeof HTMLDialogElement !== 'undefined' && !('closedBy' in HTMLDialogElement.prototype)) {
+      const isOutside = e => {
+        const r = dialog.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      let pressedOutside = false;
+      dialog.addEventListener('pointerdown', e => { pressedOutside = isOutside(e); });
+      dialog.addEventListener('pointerup', e => { if (pressedOutside && isOutside(e)) closeSettingsDialog(); });
+    }
+
+    renderSettingsDialogContent(dialog, tab);
+    document.body.appendChild(dialog);
+    settingsDialog = dialog;
+    if (typeof dialog.showModal === 'function') {
+      try {
+        dialog.showModal();
+      } catch (_) {
+        dialog.setAttribute('open', '');
+      }
+    } else {
+      dialog.setAttribute('open', '');
+    }
+    return dialog;
+  }
+
+  function cleanupSettings() {
+    closeSettingsDialog();
+    const existing = document.getElementById(SETTINGS_DIALOG_ID);
+    if (existing) existing.remove();
+    const btn = document.getElementById(SETTINGS_BTN_ID);
+    if (btn) btn.remove();
+    const style = document.getElementById(SETTINGS_STYLE_ID);
     if (style) style.remove();
   }
 
@@ -12827,6 +13806,7 @@
     if (!document.body) return;
     ensureTicketInboxStyle();
     ensureChangelogStyle();
+    ensureSettingsStyle();
     if (!hasAllHeaderButtons()) {
       mountHeaderButtons();
     }
@@ -12887,6 +13867,25 @@
     }),
   };
 
+  pageWin.__QSB_SETTINGS__ = {
+    get: () => cloneSettings(getSettings()),
+    update: updateSettings,
+    reset: resetSettings,
+    defaults: createDefaultSettings,
+    isModuleEnabled,
+    isHeaderBtnEnabled,
+    getPref: getSettingPref,
+    open: openSettingsDialog,
+    close: closeSettingsDialog,
+    getState: () => ({
+      open: Boolean(settingsDialog),
+      activeTab: settingsActiveTab,
+      mounted: Boolean(document.getElementById(SETTINGS_BTN_ID)),
+      activePage: activePage?.def?.name || null,
+      settings: cloneSettings(getSettings()),
+    }),
+  };
+
   if (typeof pageWin.__qsbCleanup === 'function') {
     try { pageWin.__qsbCleanup(); } catch (_) { }
   }
@@ -12894,6 +13893,7 @@
     try { leavePage(); } catch (_) { }
     try { cleanupTicketInbox(); } catch (_) { }
     try { cleanupChangelog(); } catch (_) { }
+    try { cleanupSettings(); } catch (_) { }
   };
 
   if (isOpsHost()) {

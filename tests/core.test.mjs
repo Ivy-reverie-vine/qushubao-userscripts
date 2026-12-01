@@ -6671,5 +6671,255 @@ test('运行记录日期 Tab 运行中徽章：按日分组去重、零噪音挂
   assert.equal(tabByDate['2026-11-30'].querySelector('.qsb-date-run-num').textContent, '1');
 });
 
+test('顶栏设置按钮与弹窗：顺序挂载、状态点联动、顶栏按钮隐藏恢复、偏好切换、互斥关闭与清理', async () => {
+  const gmStore = {
+    qsb_changelog_seen_version_v1: SRC.match(/const VERSION = '(v\d+\.\d+\.\d+)'/)[1],
+  };
+  const env = createInboxEnv({ gmStore, pageResponse: null });
+  await env.drain();
+
+  const stApi = env.pageWinObj.__QSB_SETTINGS__;
+  assert.ok(stApi, '应挂载 __QSB_SETTINGS__ 调试接口');
+
+  const inboxBtn = env.body.querySelector('#qsb-ticket-inbox-btn');
+  const fbBtn = env.body.querySelector('#qsb-feedback-btn');
+  const clBtn = env.body.querySelector('#qsb-changelog-btn');
+  const stBtn = env.body.querySelector('#qsb-settings-btn');
+  assert.ok(inboxBtn && fbBtn && clBtn && stBtn, '四个顶栏按钮均应默认挂载');
+  const idx = el => env.cluster.children.indexOf(el);
+  assert.ok(
+    idx(inboxBtn) < idx(fbBtn) && idx(fbBtn) < idx(clBtn) && idx(clBtn) < idx(stBtn) && idx(stBtn) < idx(env.trigger),
+    '顶栏顺序应为 [信封, 反馈, 更新说明, 设置, 用户头像]'
+  );
+  assert.equal(stBtn.querySelector('.qsb-st-dot'), null, '全开状态不应显示状态指示点');
+
+  // 先打开工单信封，点击设置按钮应互斥关闭信封并打开设置 <dialog>
+  inboxBtn.dispatch('click');
+  assert.equal(env.pageWinObj.__QSB_TICKET_INBOX__.getState().open, true);
+  stBtn.dispatch('click');
+  assert.equal(env.pageWinObj.__QSB_TICKET_INBOX__.getState().open, false, '打开设置应互斥关闭工单历史面板');
+
+  const dialog = env.body.querySelector('#qsb-settings-dialog');
+  assert.ok(dialog, '点击设置按钮应打开设置弹窗');
+  assert.equal(dialog.tagName, 'DIALOG');
+  assert.equal(dialog.getAttribute('closedby'), 'any');
+  assert.equal(dialog.getAttribute('aria-labelledby'), 'qsb-st-title');
+  assert.equal(stApi.getState().open, true);
+
+  // 关闭单个页面模块：应持久化并点亮琥珀色状态点
+  const modSwitch = dialog.querySelector('#qsb-st-mod-dataCenter');
+  assert.ok(modSwitch, '模块 Tab 应包含数据中心开关');
+  modSwitch.checked = false;
+  modSwitch.dispatch('change');
+  assert.equal(stApi.isModuleEnabled('dataCenter'), false);
+  assert.equal(gmStore.qsb_settings_v1.modules.dataCenter, false);
+  const partialDot = stBtn.querySelector('.qsb-st-dot');
+  assert.ok(partialDot && partialDot.className.includes('qsb-st-dot--partial'), '停用部分模块应显示琥珀色状态点');
+  assert.ok(stBtn.title.includes('已停用 1 个页面模块'));
+
+  // 关闭总开关：应点亮灰色状态点并使全部模块查询返回 false
+  const masterSwitch = dialog.querySelector('#qsb-st-master-enabled');
+  masterSwitch.checked = false;
+  masterSwitch.dispatch('change');
+  assert.equal(stApi.isModuleEnabled('taskExecute'), false);
+  assert.equal(stApi.isModuleEnabled('taskManagement'), false);
+  const pausedDot = stBtn.querySelector('.qsb-st-dot');
+  assert.ok(pausedDot && pausedDot.className.includes('qsb-st-dot--paused'), '总开关暂停应显示灰色状态点');
+  assert.ok(stBtn.title.includes('页面增强已暂停'));
+
+  // 切到「顶栏与偏好配置」Tab：隐藏反馈按钮与书本按钮，设置按钮必须保留
+  const generalTab = dialog.querySelector('[data-tab="general"]');
+  assert.ok(generalTab, '应包含顶栏与偏好配置 Tab');
+  generalTab.dispatch('click');
+  const fbSwitch = dialog.querySelector('#qsb-st-hdr-feedback');
+  const clSwitch = dialog.querySelector('#qsb-st-hdr-changelog');
+  assert.ok(fbSwitch && clSwitch, '应包含顶栏图标显隐开关');
+  fbSwitch.checked = false;
+  fbSwitch.dispatch('change');
+  dialog.querySelector('#qsb-st-hdr-changelog').checked = false;
+  dialog.querySelector('#qsb-st-hdr-changelog').dispatch('change');
+  assert.equal(env.body.querySelector('#qsb-feedback-btn'), null, '关闭后应立即移除反馈按钮');
+  assert.equal(env.body.querySelector('#qsb-changelog-btn'), null, '关闭后应立即移除书本按钮');
+  assert.ok(env.body.querySelector('#qsb-settings-btn'), '设置按钮必须始终常驻');
+
+  // 调整静默同步间隔并关闭自动静默同步
+  const syncMinSel = dialog.querySelector('#qsb-st-pref-ticketSilentSyncMinutes');
+  assert.ok(syncMinSel, '应包含工单静默同步间隔下拉');
+  syncMinSel.value = '15';
+  syncMinSel.dispatch('change');
+  assert.equal(stApi.get().prefs.ticketSilentSyncMinutes, 15);
+
+  const silentSwitch = dialog.querySelector('#qsb-st-pref-ticketSilentSync');
+  silentSwitch.checked = false;
+  silentSwitch.dispatch('change');
+  assert.equal(stApi.get().prefs.ticketSilentSync, false);
+
+  // 点击「恢复默认」：全部还原、隐藏按钮重新按次序挂回、状态点消失
+  dialog.querySelector('.qsb-st-reset-btn').dispatch('click');
+  assert.equal(stApi.get().enabled, true);
+  assert.equal(stApi.isModuleEnabled('dataCenter'), true);
+  assert.equal(stApi.get().prefs.ticketSilentSyncMinutes, 5);
+  assert.ok(env.body.querySelector('#qsb-feedback-btn'), '恢复默认后应重新挂载反馈按钮');
+  assert.ok(env.body.querySelector('#qsb-changelog-btn'), '恢复默认后应重新挂载书本按钮');
+  assert.equal(stBtn.querySelector('.qsb-st-dot'), null, '恢复默认后状态点应清除');
+
+  // 键盘 Enter 再次激活按钮应关闭弹窗；__qsbCleanup 彻底清理
+  stBtn.dispatch('keydown', { key: 'Enter', preventDefault() { } });
+  assert.equal(stApi.getState().open, false);
+  env.pageWinObj.__qsbCleanup();
+  assert.equal(env.body.querySelector('#qsb-settings-btn'), null);
+  assert.equal(env.body.querySelector('#qsb-settings-dialog'), null);
+});
+
+test('模块侵入开关与行为偏好：热关闭立即 teardown 还原页面、关闭报错预加载与自动更新/公告', async () => {
+  const tableData = {
+    headers: ['计划名称', '店铺', '取数执行'],
+    rows: [{ key: 'job-101', cells: ['计划A', '旗舰店', '失败'] }],
+  };
+  const env = createEnv({
+    pathname: TARGET,
+    withForm: true,
+    table: tableData,
+    onFetch(url) {
+      if (url.includes('/exeOrder/record/new')) {
+        return { code: '10000', bizData: { total: '0', pages: '1', records: [] } };
+      }
+      return { code: '10000', bizData: { records: [] } };
+    },
+  });
+  env.boot();
+  await env.flushAsync();
+
+  const stApi = env.ctx.__QSB_SETTINGS__;
+  assert.ok(stApi, 'taskExecute 环境应暴露 __QSB_SETTINGS__');
+  assert.ok(env.bar.value, '默认启用时筛选栏应已注入');
+  assert.equal(stApi.getState().activePage, 'taskExecute');
+
+  // 热关闭 taskExecute 模块：立即执行 teardown 移除筛选栏并清空 activePage
+  stApi.update({ modules: { taskExecute: false } });
+  assert.equal(env.bar.value, null, '关闭 taskExecute 模块后应立即物理移除筛选栏');
+  assert.equal(stApi.getState().activePage, null, '关闭当前模块后 activePage 应置空');
+
+  // 关闭状态下到达的 /job/record/new 列表响应不得触发任何后台预加载请求
+  const fetchBefore = env.fetchCalls.length;
+  const xhrOff = new env.FakeXHR();
+  xhrOff.open('POST', '/frameWorkPortal/opt/qymall/1.0.0/job/record/new');
+  xhrOff.responseText = JSON.stringify({
+    code: '10000',
+    bizData: { records: [{ jobUuid: 'job-101', rpaStatus: 3, lastStartTime: '2026-12-01 09:00:00' }] },
+  });
+  xhrOff.send(JSON.stringify({ dateTime: '2026-12-01' }));
+  xhrOff.fire('load');
+  await env.flushAsync();
+  assert.equal(env.fetchCalls.length, fetchBefore, '模块关闭时列表响应不得发起预加载或运行中查询');
+
+  // 重新开启 taskExecute 但关闭 prefs.errorPreload：筛选栏恢复注入，但列表响应不启动后台报错预加载
+  stApi.update({ modules: { taskExecute: true }, prefs: { errorPreload: false } });
+  await env.flushAsync();
+  assert.ok(env.bar.value, '重新开启 taskExecute 后应立即重新注入筛选栏');
+
+  const workCallsBefore = env.fetchCalls.filter(c => c.url.includes('/work/')).length;
+  const xhrNoPreload = new env.FakeXHR();
+  xhrNoPreload.open('POST', '/frameWorkPortal/opt/qymall/1.0.0/job/record/new');
+  xhrNoPreload.responseText = JSON.stringify({
+    code: '10000',
+    bizData: { records: [{ jobUuid: 'job-202', rpaStatus: 3, lastStartTime: '2026-12-01 10:00:00' }] },
+  });
+  xhrNoPreload.send(JSON.stringify({ dateTime: '2026-12-01' }));
+  xhrNoPreload.fire('load');
+  await env.flushAsync();
+  const workCallsAfter = env.fetchCalls.filter(c => c.url.includes('/work/')).length;
+  assert.equal(workCallsAfter, workCallsBefore, '关闭报错自动预加载后不得自动拉取异常明细');
+
+  // 启动偏好测试：关闭自动更新检测、自动弹公告与后台静默同步
+  const gmStorePrefs = {
+    qsb_settings_v1: {
+      enabled: true,
+      prefs: { autoCheckUpdate: false, autoOpenChangelog: false, ticketSilentSync: false },
+    },
+    qsb_ops_session_v1: { token: 'tok-1', userId: '1001', account: 'u1', name: '测试' },
+    qsb_ticket_history_v1: [{ id: '1', orderNo: 'WO1', status: 'PENDING', createdAt: Date.now() }],
+  };
+  const envMuted = createInboxEnv({
+    gmStore: gmStorePrefs,
+    pageResponse: { list: [] },
+    remoteScriptText: '// @version      9.9.9\n',
+  });
+  await envMuted.drain();
+  assert.equal(envMuted.body.querySelector('#qsb-changelog-dialog'), null, '关闭升版自动弹窗后不得自动打开公告');
+  assert.equal(envMuted.body.querySelector('#qsb-update-toast'), null, '关闭自动更新检测后不得弹更新提示');
+  assert.equal(
+    envMuted.gmRequests.filter(r => r.url.includes('qushubao-userscripts.user.js')).length,
+    0,
+    '关闭自动更新检测后不得请求远端脚本'
+  );
+  assert.equal(envMuted.pageWinObj.__QSB_TICKET_INBOX__.maybeSilentSync(), false, '关闭后台静默同步后 maybeSilentSync 应返回 false');
+});
+
+test('运维系统工单直达开关：关闭 opsJump 时保留登录态同步但不注入直达栏', async () => {
+  const { makeNode, setRoot } = createWizardNodeFactory();
+  const body = makeNode('body');
+  setRoot(body);
+  const head = makeNode('head');
+  const tail = makeNode('div');
+  tail.className = 'ticket-query-tail';
+  body.appendChild(tail);
+
+  const gmStore = {
+    qsb_settings_v1: { enabled: true, modules: { opsJump: false } },
+  };
+  const timers = [];
+  const doc = {
+    readyState: 'complete',
+    body,
+    head,
+    documentElement: makeNode('html'),
+    getElementById: id => body.querySelector('#' + id) || head.querySelector('#' + id),
+    createElement: tag => makeNode(tag),
+    querySelector: sel => body.querySelector(sel),
+    querySelectorAll: sel => body.querySelectorAll(sel),
+    addEventListener() { },
+    removeEventListener() { },
+  };
+  const pageWinObj = {
+    XMLHttpRequest: class { open() { } setRequestHeader() { } send() { } addEventListener() { } },
+    fetch: async () => ({ ok: true, json: async () => ({}), clone: () => ({ json: async () => ({}) }) }),
+    history: { pushState() { }, replaceState() { } },
+    addEventListener() { },
+    removeEventListener() { },
+  };
+  const sandbox = {
+    console: { log() { }, warn() { }, error() { }, info() { } },
+    location: { hostname: 'dep-cloud-fe-ops.ii-ai.tech', pathname: '/tickets', search: '', href: 'https://dep-cloud-fe-ops.ii-ai.tech/tickets' },
+    document: doc,
+    unsafeWindow: pageWinObj,
+    XMLHttpRequest: pageWinObj.XMLHttpRequest,
+    fetch: pageWinObj.fetch,
+    history: pageWinObj.history,
+    navigator: {},
+    sessionStorage: { getItem: () => null, setItem() { }, removeItem() { } },
+    localStorage: {
+      getItem: k => ({ ops_token: 'ops-tok-123', ops_userId: '2094977308468211714', ops_account: 'qa', ops_name: 'QA' }[k] || null),
+      setItem() { },
+      removeItem() { },
+    },
+    GM_getValue: (k, fb) => (k in gmStore ? gmStore[k] : fb),
+    GM_setValue: (k, v) => { gmStore[k] = v; },
+    GM_deleteValue: k => { delete gmStore[k]; },
+    MutationObserver: class { observe() { } disconnect() { } },
+    URLSearchParams, URL,
+    setTimeout: fn => { timers.push(fn); return timers.length; },
+    clearTimeout() { }, setInterval() { return 1; }, clearInterval() { },
+    addEventListener() { }, removeEventListener() { },
+  };
+  sandbox.window = sandbox;
+  vm.runInNewContext(SRC, sandbox);
+  while (timers.length) timers.shift()();
+
+  assert.equal(gmStore.qsb_ops_session_v1?.token, 'ops-tok-123', '关闭 opsJump 时登录态同步仍应正常工作');
+  assert.equal(body.querySelector('.qsb-ops-jump'), null, '关闭 opsJump 时不得注入工单号直达框');
+});
+
+
 
 
