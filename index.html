@@ -1019,7 +1019,7 @@
         </span>
         <span>取数宝后台助手</span>
       </a>
-      <a class="ver-pill" href="#changelog" title="查看版本更新日志">v2.3.1</a>
+      <a class="ver-pill" href="#changelog" title="查看版本更新日志">v2.3.2</a>
 
       <div class="search-box">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
@@ -1082,7 +1082,7 @@
         <div class="hero-bar">
           <a class="btn btn-primary" href="./qushubao-userscripts.user.js">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-            一键安装 / 更新（v2.3.1）
+            一键安装 / 更新（v2.3.2）
           </a>
           <button type="button" class="btn btn-ghost" id="copyInstallBtn">复制脚本安装链接</button>
           <span class="copy-feedback" id="copyFeedback" role="status" aria-live="polite"></span>
@@ -1726,7 +1726,7 @@
       <section class="doc-section" id="changelog" data-searchable>
         <div class="sec-head">
           <h2>版本更新日志</h2>
-          <span class="route-chip tabular">最新 v2.3.1</span>
+          <span class="route-chip tabular">最新 v2.3.2</span>
         </div>
         <p class="sec-intro">以下记录与脚本内置更新弹窗保持同步，可按类型筛选查看。</p>
 
@@ -1740,8 +1740,18 @@
         <div class="release-list" id="releaseList">
           <article class="release-entry">
             <div class="release-head">
-              <span class="release-ver">v2.3.1</span>
+              <span class="release-ver">v2.3.2</span>
               <span class="release-latest">当前版本</span>
+              <span class="release-date">2026-12-01</span>
+            </div>
+            <ul class="release-items">
+              <li data-tag="improve"><span class="tag tag--improve">优化</span><span>工单历史同步支持传入当前运维用户 <code>creatorId</code> 精准拉取本人近况，并自动补全同步区间内跨标签或直接创建的本人漏记工单，切回页面自动刷新顶栏角标。</span></li>
+            </ul>
+          </article>
+
+          <article class="release-entry">
+            <div class="release-head">
+              <span class="release-ver">v2.3.1</span>
               <span class="release-date">2026-12-01</span>
             </div>
             <ul class="release-items">

@@ -6048,6 +6048,85 @@ test('门户信封：存在未完结工单时真实 MutationObserver 不得因�
   assert.ok(remountedBadge && remountedBadge.textContent === '1', '补挂后信封按钮与角标应恢复');
 });
 
+test('门户信封：同步时传入 creatorId 并自动补全同期本人创建但本地缺失的工单', async () => {
+  const gmStore = {
+    qsb_ops_session_v1: { token: 'tok-mine', userId: '2094965593290600449', account: '青藤', name: '青藤', syncedAt: Date.now() },
+    qsb_ticket_history_v1: [{
+      id: '2127574107661873153',
+      orderNo: 'WO202612010922503396821',
+      title: '飞龙',
+      connectorName: '精选联盟-看数据财务数据联盟订单',
+      description: '旧记录',
+      tenantId: '2096924605487824898',
+      tenantName: '浙江飞龙制冷科技股份有限公司',
+      handlerName: 'L2工单组（国内）',
+      createdAt: Date.parse('2026-12-01T09:22:50'),
+      status: 'PENDING',
+      statusName: '待处理',
+      syncedAt: 1000
+    }]
+  };
+  const env = createInboxEnv({
+    gmStore,
+    pageHandler: payload => {
+      assert.equal(payload.creatorId, '2094965593290600449', '同步分页请求应携带当前运维用户 creatorId');
+      return {
+        total: '3', pages: '1', size: 50, current: 1,
+        records: [
+          {
+            id: '9999999999999999999',
+            orderNo: 'WO202612010944438274221',
+            title: '他人或系统工单',
+            creatorId: '999',
+            status: 'PENDING',
+            statusName: '待处理',
+            createTime: '2026-12-01T09:44:44'
+          },
+          {
+            id: '2127578723136909314',
+            orderNo: 'WO202612010941107546306',
+            title: '喵居',
+            connectorName: '京麦-采购退货单查询',
+            description: '3301#失败',
+            tenantId: '1946153261592666113',
+            tenantName: '苏州喵居商贸有限公司',
+            handlerUserName: 'L2工单组（国内）',
+            creatorId: '2094965593290600449',
+            status: 'PENDING',
+            statusName: '待处理',
+            createTime: '2026-12-01T09:41:11'
+          },
+          {
+            id: '2127574107661873153',
+            orderNo: 'WO202612010922503396821',
+            title: '飞龙',
+            creatorId: '2094965593290600449',
+            status: 'PROCESSING',
+            statusName: '处理中',
+            handlerUserName: '张三',
+            createTime: '2026-12-01T09:22:50'
+          }
+        ]
+      };
+    }
+  });
+  await env.drain();
+
+  const btn = env.body.querySelector('#qsb-ticket-inbox-btn');
+  assert.equal(btn.querySelector('.qsb-ti-badge').textContent, '1', '同步前本地只有 1 条未完结');
+  btn.dispatch('click');
+  await env.settle();
+
+  const hist = gmStore.qsb_ticket_history_v1;
+  assert.equal(hist.length, 2, '应自动补全同日缺失的本人工单（喵居），且过滤他人/系统工单');
+  assert.equal(hist[0].title, '喵居', '新建工单应按创建时间降序排在最前');
+  assert.equal(hist[0].connectorName, '京麦-采购退货单查询');
+  assert.equal(hist[1].title, '飞龙');
+  assert.equal(hist[1].status, 'PROCESSING', '已有工单状态仍正常更新');
+  assert.equal(btn.querySelector('.qsb-ti-badge').textContent, '2', '补全后未完结角标应更新为 2');
+  assert.equal(env.body.querySelectorAll('.qsb-ti-item').length, 2, '面板应同时展示喵居与飞龙两条工单');
+});
+
 test('门户反馈按钮：头部顺序挂载、点击/键盘打开预填飞书表单、路由识别与清理', async () => {
   const env = createInboxEnv({ gmStore: {}, pageResponse: null });
   await env.drain();

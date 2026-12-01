@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         取数宝后台助手
 // @namespace    https://dep.ai-indeed.com/qushubao-userscripts
-// @version      2.3.1
+// @version      2.3.2
 // @description  任务运行记录日期 Tab 运行中徽章、店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 运维系统工单号直达 + 门户信封工单历史（状态同步与工单直达） + 门户问题反馈（纸飞机直达飞书表单） + 版本更新公告弹窗与在线使用手册 + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
 // @author       青藤 / 临夏
 // @icon         http://dep-cloud-fe-ops.ii-ai.tech/favicon.png
@@ -29,7 +29,7 @@
   // 常量与配置
   // ═══════════════════════════════════════════════════════════════
   const LOG_TAG = '[qushubao-userscripts.user.js]';  // 控制台统一前缀，与脚本文件名一致
-  const VERSION = 'v2.3.1';            // 与头部 @version 保持一致，发版时同步修改
+  const VERSION = 'v2.3.2';            // 与头部 @version 保持一致，发版时同步修改
   const TASK_EXECUTE_ROUTE = /^\/mallQuan\/taskExecuteManagementV2/;  // 任务执行页路由，按此激活对应页面模块
   const TASK_MANAGEMENT_ROUTE = /^\/mallQuan\/taskManagement(?:\/|$)/; // 计划管理页路由
   const DATA_CENTER_ROUTE = /^\/mallQuan\/dataCenter/;                // 数据中心页路由
@@ -4462,25 +4462,56 @@
     saveTicketHistory(seeded);
   }
 
+  function buildHistoryRecordFromOps(ops, nowTs) {
+    const status = String(ops.status || '');
+    const handler = ops.handlerUserName || ops.handlerName || ops.assigneeName || '';
+    const createdAt = ops.createTime ? (Date.parse(ops.createTime) || 0) : 0;
+    const updatedAt = ops.updateTime ? (Date.parse(ops.updateTime) || 0) : 0;
+    return {
+      id: String(ops.id || ''),
+      orderNo: String(ops.orderNo || ops.id || ''),
+      title: String(ops.title || ''),
+      connectorName: String(ops.connectorName || ''),
+      description: String(ops.description || ''),
+      tenantId: String(ops.tenantId || ''),
+      tenantName: String(ops.tenantName || ''),
+      handlerName: String(handler),
+      createdAt,
+      updatedAt,
+      status,
+      statusName: String(ops.statusName || TICKET_STATUS_META[status]?.label || ''),
+      syncedAt: nowTs
+    };
+  }
+
   /* 与运维 work-order/page 记录合并：优先按 orderNo、其次按内部 id 匹配，
-     更新状态/处理人/标题并回填播种记录缺失字段。纯函数，便于测试。 */
-  function mergeTicketStatuses(localList, opsRecords) {
+     更新状态/处理人/标题并回填播种记录缺失字段；当传入 currentUserId 时，
+     同步补全同日/同步区间内由本人创建但尚未写入本地缓存的工单（如跨端/跨标签提单）。 */
+  function mergeTicketStatuses(localList, opsRecords, opts) {
     const byOrderNo = new Map();
     const byId = new Map();
-    (Array.isArray(opsRecords) ? opsRecords : []).forEach(r => {
+    const opsList = Array.isArray(opsRecords) ? opsRecords : [];
+    opsList.forEach(r => {
       if (!r) return;
       if (r.orderNo) byOrderNo.set(String(r.orderNo), r);
       if (r.id) byId.set(String(r.id), r);
     });
+    const nowTs = Date.now();
+    const seenOrderNos = new Set();
+    const seenIds = new Set();
     let matched = 0;
     const list = (Array.isArray(localList) ? localList : []).map(local => {
+      if (local && local.orderNo) seenOrderNos.add(String(local.orderNo));
+      if (local && local.id) seenIds.add(String(local.id));
       const ops = byOrderNo.get(String(local.orderNo || '')) || byId.get(String(local.id || ''));
       if (!ops) return local;
       matched++;
+      if (ops.orderNo) seenOrderNos.add(String(ops.orderNo));
+      if (ops.id) seenIds.add(String(ops.id));
       const next = { ...local };
       next.status = String(ops.status || '');
       next.statusName = String(ops.statusName || TICKET_STATUS_META[next.status]?.label || '');
-      next.syncedAt = Date.now();
+      next.syncedAt = nowTs;
       if (!next.id && ops.id) next.id = String(ops.id);
       if (ops.title) next.title = String(ops.title);
       if (!next.connectorName && ops.connectorName) next.connectorName = String(ops.connectorName);
@@ -4492,7 +4523,24 @@
       if (ops.updateTime) next.updatedAt = Date.parse(ops.updateTime) || next.updatedAt || 0;
       return next;
     });
-    return { list, matched };
+    const currentUserId = opts && opts.currentUserId ? String(opts.currentUserId) : '';
+    const discovered = [];
+    if (currentUserId) {
+      opsList.forEach(ops => {
+        if (!ops || (!ops.orderNo && !ops.id)) return;
+        if (!ops.creatorId || String(ops.creatorId) !== currentUserId) return;
+        const ono = ops.orderNo ? String(ops.orderNo) : '';
+        const oid = ops.id ? String(ops.id) : '';
+        if ((ono && seenOrderNos.has(ono)) || (oid && seenIds.has(oid))) return;
+        if (ono) seenOrderNos.add(ono);
+        if (oid) seenIds.add(oid);
+        discovered.push(buildHistoryRecordFromOps(ops, nowTs));
+      });
+    }
+    const mergedList = discovered.length
+      ? list.concat(discovered).sort((a, b) => (Number(b && b.createdAt) || 0) - (Number(a && a.createdAt) || 0))
+      : list;
+    return { list: mergedList, matched, added: discovered.length };
   }
 
   /* 同步查询区间：优先取未完结记录的最早创建日 → 今天（若全已完结则覆盖全部记录） */
@@ -7516,11 +7564,11 @@
         saveCreatedTicket(S.sourceKey, { id: createdId, orderNo });
         updateTicketRowBtn(S.sourceOpTd, { id: createdId, orderNo });
       }
-      if (createdId) {
+      if (createdId || (data && data.orderNo)) {
         const assignee = S.assignees.find(a => a.userId === f.handlerUserId);
         recordTicketHistory({
           id: createdId,
-          orderNo: String(data && data.orderNo || createdId),
+          orderNo: String((data && data.orderNo) || createdId),
           title: String(f.title || ''),
           connectorName: String(f.connectorName || ''),
           description: String(f.description || ''),
@@ -11583,13 +11631,15 @@
   function tiApplySyncResult(opsRecords, token) {
     if (token !== ticketInboxPanelSyncToken) return false;   // 面板已关闭/重开，丢弃过期同步
     const list = loadTicketHistory();
-    const { list: merged } = mergeTicketStatuses(list, opsRecords);
+    const session = gmGet(OPS_SESSION_KEY, null);
+    const currentUserId = session && session.userId ? String(session.userId) : '';
+    const { list: merged } = mergeTicketStatuses(list, opsRecords, { currentUserId });
     saveTicketHistory(merged);
     ticketInboxState.syncing = false;
     ticketInboxState.error = '';
     ticketInboxState.errorCode = '';
     ticketInboxState.needLogin = false;
-    ticketInboxState.syncedAt = Date.now();
+    if (merged.length) ticketInboxState.syncedAt = Date.now();
     updateTicketInboxBadge();
     if (ticketInboxPanel) renderTicketInboxPanel();
     return true;
@@ -11612,8 +11662,10 @@
     const records = loadTicketHistory();
     const force = Boolean(opts && opts.force);
     const targets = force ? records : records.filter(r => !isTicketTerminal(r));
+    const cachedSession = gmGet(OPS_SESSION_KEY, null);
+    const cachedUserId = cachedSession && cachedSession.userId ? String(cachedSession.userId) : '';
     const token = ++ticketInboxPanelSyncToken;
-    if (!targets.length) {
+    if (!targets.length && !(force && cachedUserId)) {
       /* 无待追踪工单（空态或全部已完结且非手动刷新）：只做轻量连通探针，不浪费分页查询 */
       try {
         await probeOpsReachable(4000);
@@ -11648,7 +11700,7 @@
       };
       const isRecHit = r => Boolean(r && ((r.orderNo && hitOrderNos.has(String(r.orderNo))) || (r.id && hitIds.has(String(r.id)))));
       for (let pageNo = 1; pageNo <= 4; pageNo++) {
-        const biz = await opsPost('/1.0.0/work-order/page', {
+        const pagePayload = {
           pageNo,
           pageSize: 50,
           issueTypes: [],
@@ -11658,10 +11710,12 @@
           sortOrder: 'descend',
           createStartDate: range.createStartDate,
           createEndDate: range.createEndDate
-        });
+        };
+        if (cachedUserId) pagePayload.creatorId = cachedUserId;
+        const biz = await opsPost('/1.0.0/work-order/page', pagePayload);
         const page = (biz && Array.isArray(biz.records)) ? biz.records : [];
         ingestOps(page);
-        if (targets.every(isRecHit)) break;
+        if (targets.length && targets.every(isRecHit)) break;
         const pages = Number(biz && biz.pages) || 1;
         if (pageNo >= pages || pageNo >= 4 || !page.length) break;
       }
@@ -11717,6 +11771,19 @@
 
   /* 每次发版在数组首位追加新版本即可，首项 version 与顶部 VERSION 一致时升版自动弹出一次 */
   const CHANGELOG_RELEASES = [
+    {
+      version: 'v2.3.2',
+      date: '2026-12-01',
+      summary: '工单历史同步支持按本人创建者过滤并自动补全缺失工单，切页自动刷新角标。',
+      items: [
+        {
+          tag: 'improve',
+          title: '工单历史同步自动补全本人漏记工单',
+          desc: '同步接口支持传入当前运维用户 creatorId 精准拉取本人近况，避免被系统工单挤出分页；自动合并同步区间内跨页签/直接创建的本人漏记工单，切回标签页自动刷新未完结角标。',
+          anchor: '#feat-ticket',
+        },
+      ],
+    },
     {
       version: 'v2.3.1',
       date: '2026-12-01',
@@ -12247,8 +12314,20 @@
     if (style) style.remove();
   }
 
+  let inboxFocusBound = false;
+
+  function onInboxFocusOrVisible() {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (document.getElementById(TICKET_INBOX_BTN_ID)) updateTicketInboxBadge();
+  }
+
   function cleanupTicketInbox() {
     headerButtonsMutating = false;
+    if (inboxFocusBound) {
+      inboxFocusBound = false;
+      try { window.removeEventListener('focus', onInboxFocusOrVisible); } catch (_) { }
+      try { document.removeEventListener('visibilitychange', onInboxFocusOrVisible); } catch (_) { }
+    }
     if (ticketInboxRetryInterval) {
       clearInterval(ticketInboxRetryInterval);
       ticketInboxRetryInterval = 0;
@@ -12267,6 +12346,11 @@
   }
 
   function attachTicketInboxObserver() {
+    if (!inboxFocusBound) {
+      inboxFocusBound = true;
+      try { window.addEventListener('focus', onInboxFocusOrVisible); } catch (_) { }
+      try { document.addEventListener('visibilitychange', onInboxFocusOrVisible); } catch (_) { }
+    }
     if (ticketInboxObserver || !document.body) return;
     ticketInboxObserver = new MutationObserver(() => {
       if (headerButtonsMutating || hasAllHeaderButtons()) return;
