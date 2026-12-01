@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         取数宝后台助手
 // @namespace    https://dep.ai-indeed.com/qushubao-userscripts
-// @version      2.3.0
+// @version      2.3.1
 // @description  任务运行记录日期 Tab 运行中徽章、店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 运维系统工单号直达 + 门户信封工单历史（状态同步与工单直达） + 门户问题反馈（纸飞机直达飞书表单） + 版本更新公告弹窗与在线使用手册 + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
 // @author       青藤 / 临夏
 // @icon         http://dep-cloud-fe-ops.ii-ai.tech/favicon.png
@@ -29,7 +29,7 @@
   // 常量与配置
   // ═══════════════════════════════════════════════════════════════
   const LOG_TAG = '[qushubao-userscripts.user.js]';  // 控制台统一前缀，与脚本文件名一致
-  const VERSION = 'v2.3.0';            // 与头部 @version 保持一致，发版时同步修改
+  const VERSION = 'v2.3.1';            // 与头部 @version 保持一致，发版时同步修改
   const TASK_EXECUTE_ROUTE = /^\/mallQuan\/taskExecuteManagementV2/;  // 任务执行页路由，按此激活对应页面模块
   const TASK_MANAGEMENT_ROUTE = /^\/mallQuan\/taskManagement(?:\/|$)/; // 计划管理页路由
   const DATA_CENTER_ROUTE = /^\/mallQuan\/dataCenter/;                // 数据中心页路由
@@ -11114,7 +11114,7 @@
     let badge = btn.querySelector('.qsb-ti-badge');
     if (!activeCount) {
       if (badge) badge.remove();
-      btn.title = '工单历史';
+      if (btn.title !== '工单历史') btn.title = '工单历史';
       return;
     }
     if (!badge) {
@@ -11123,8 +11123,11 @@
       badge.setAttribute('aria-hidden', 'true');
       btn.appendChild(badge);
     }
-    badge.textContent = activeCount > 99 ? '99+' : String(activeCount);
-    btn.title = `工单历史（${activeCount} 条未完结）`;
+    /* 仅在文本/标题真正变化时写入：避免相同 textContent 重建文本节点触发 MutationObserver 自激死循环 */
+    const nextText = activeCount > 99 ? '99+' : String(activeCount);
+    if (badge.textContent !== nextText) badge.textContent = nextText;
+    const nextTitle = `工单历史（${activeCount} 条未完结）`;
+    if (btn.title !== nextTitle) btn.title = nextTitle;
   }
 
   function detectFeedbackModule(pathname = (typeof location !== 'undefined' ? location.pathname : '')) {
@@ -11224,10 +11227,30 @@
     updateTicketInboxBadge();
   }
 
+  let headerButtonsMutating = false;
+
+  function hasAllHeaderButtons() {
+    return Boolean(
+      document.getElementById(TICKET_INBOX_BTN_ID)
+      && document.getElementById(FEEDBACK_BTN_ID)
+      && document.getElementById(CHANGELOG_BTN_ID)
+    );
+  }
+
   function mountHeaderButtons() {
-    mountTicketInboxButton();
-    mountFeedbackButton();
-    mountChangelogButton();
+    if (headerButtonsMutating) return;
+    headerButtonsMutating = true;
+    try {
+      mountTicketInboxButton();
+      mountFeedbackButton();
+      mountChangelogButton();
+    } finally {
+      /* 丢弃自身挂载/更新期间产生的 childList 变更，防止观察者自激 */
+      if (ticketInboxObserver && typeof ticketInboxObserver.takeRecords === 'function') {
+        try { ticketInboxObserver.takeRecords(); } catch (_) { }
+      }
+      headerButtonsMutating = false;
+    }
   }
 
   function onInboxBtnClick(e) {
@@ -11695,6 +11718,19 @@
   /* 每次发版在数组首位追加新版本即可，首项 version 与顶部 VERSION 一致时升版自动弹出一次 */
   const CHANGELOG_RELEASES = [
     {
+      version: 'v2.3.1',
+      date: '2026-12-01',
+      summary: '修复提交工单后门户顶部角标与 DOM 观察者互相触发导致页面卡死的问题。',
+      items: [
+        {
+          tag: 'fix',
+          title: '修复提工单后页面卡死',
+          desc: '修复存在未完结工单时，门户顶栏信封角标重复写入 textContent 触发 MutationObserver 死循环的问题，同时增加重入与已挂载短路保护。',
+          anchor: '#feat-ticket',
+        },
+      ],
+    },
+    {
       version: 'v2.3.0',
       date: '2026-11-30',
       summary: '运行记录日期 Tab 新增「运行中任务」行内蓝胶囊徽章，悬停可查计划明细。',
@@ -11941,10 +11977,12 @@
         dot.setAttribute('aria-hidden', 'true');
         btn.appendChild(dot);
       }
-      btn.title = `版本更新与使用手册（${VERSION} 有新内容）`;
+      const nextTitle = `版本更新与使用手册（${VERSION} 有新内容）`;
+      if (btn.title !== nextTitle) btn.title = nextTitle;
     } else {
       if (dot) dot.remove();
-      btn.title = `版本更新与使用手册（${VERSION}）`;
+      const nextTitle = `版本更新与使用手册（${VERSION}）`;
+      if (btn.title !== nextTitle) btn.title = nextTitle;
     }
   }
 
@@ -12210,6 +12248,7 @@
   }
 
   function cleanupTicketInbox() {
+    headerButtonsMutating = false;
     if (ticketInboxRetryInterval) {
       clearInterval(ticketInboxRetryInterval);
       ticketInboxRetryInterval = 0;
@@ -12227,35 +12266,33 @@
     if (style) style.remove();
   }
 
+  function attachTicketInboxObserver() {
+    if (ticketInboxObserver || !document.body) return;
+    ticketInboxObserver = new MutationObserver(() => {
+      if (headerButtonsMutating || hasAllHeaderButtons()) return;
+      mountHeaderButtons();
+    });
+    ticketInboxObserver.observe(document.body, { childList: true, subtree: true });
+  }
+
   function ensureTicketInbox() {
     if (!document.body) return;
     ensureTicketInboxStyle();
     ensureChangelogStyle();
-    const allMounted = Boolean(
-      document.getElementById(TICKET_INBOX_BTN_ID)
-      && document.getElementById(FEEDBACK_BTN_ID)
-      && document.getElementById(CHANGELOG_BTN_ID)
-    );
-    if (allMounted) {
+    if (!hasAllHeaderButtons()) {
+      mountHeaderButtons();
+    }
+    if (hasAllHeaderButtons()) {
       /* 已挂载：轮询期结束；后续 SPA 重渲染由观察者看守补挂 */
       if (ticketInboxRetryInterval) {
         clearInterval(ticketInboxRetryInterval);
         ticketInboxRetryInterval = 0;
       }
-      if (!ticketInboxObserver) {
-        ticketInboxObserver = new MutationObserver(() => mountHeaderButtons());
-        ticketInboxObserver.observe(document.body, { childList: true, subtree: true });
-      }
+      attachTicketInboxObserver();
       return;
     }
-    mountHeaderButtons();
-    const mountedNow = Boolean(
-      document.getElementById(TICKET_INBOX_BTN_ID)
-      && document.getElementById(FEEDBACK_BTN_ID)
-      && document.getElementById(CHANGELOG_BTN_ID)
-    );
-    /* 首次挂载前用轮询等 SPA 头部渲染；挂载成功（下一次轮询或本次）后切换为观察者看守 */
-    if (!mountedNow && !ticketInboxRetryInterval) {
+    /* 首次挂载前用轮询等 SPA 头部渲染；挂载成功后切换为观察者看守 */
+    if (!ticketInboxRetryInterval) {
       ticketInboxRetryInterval = setInterval(ensureTicketInbox, 1000);
     }
   }

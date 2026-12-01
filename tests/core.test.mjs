@@ -5900,6 +5900,154 @@ test('门户信封优化：跳过已完结单、超4页老单按单号日补查�
   assert.equal(btn.querySelector('.qsb-ti-badge'), null, '全部已完结时角标应消失');
 });
 
+test('门户信封：存在未完结工单时真实 MutationObserver 不得因角标 textContent 写入自激死循环', async () => {
+  const { makeNode, setRoot } = createWizardNodeFactory();
+  const body = makeNode('body');
+  setRoot(body);
+  const head = makeNode('head');
+  const trigger = makeNode('div');
+  trigger.className = 'ant-space ant-dropdown-trigger';
+  const cluster = makeNode('div');
+  cluster.className = 'flex items-center gap-[24px]';
+  cluster.appendChild(trigger);
+  const header = makeNode('div');
+  header.className = 'headerMenu___BgCAx';
+  header.appendChild(cluster);
+  header.querySelector = sel => (String(sel).includes('ant-dropdown-trigger') ? trigger : null);
+  body.appendChild(header);
+
+  const observers = new Set();
+  let observerFires = 0;
+  let flushScheduled = false;
+  const emitMutation = target => {
+    if (!target?.isConnected) return;
+    for (const obs of observers) {
+      if (!obs.active) continue;
+      obs.records.push({ type: 'childList', target });
+      if (!flushScheduled) {
+        flushScheduled = true;
+        queueMicrotask(() => {
+          flushScheduled = false;
+          for (const o of Array.from(observers)) {
+            if (!o.active || !o.records.length) continue;
+            if (observerFires >= 50) return; // 死循环熔断保护
+            observerFires++;
+            const batch = o.records.splice(0);
+            o.cb(batch, o);
+          }
+        });
+      }
+    }
+  };
+  /* 为节点树挂接近似 Chromium 的 childList 变更通知：即使赋值相同 textContent 也会重建文本节点 */
+  const instrument = node => {
+    let txt = node.textContent || '';
+    Object.defineProperty(node, 'textContent', {
+      configurable: true,
+      get: () => txt,
+      set: v => { txt = String(v ?? ''); emitMutation(node); }
+    });
+    const origAppend = node.appendChild.bind(node);
+    node.appendChild = c => { const r = origAppend(c); emitMutation(node); return r; };
+    const origInsert = node.insertBefore.bind(node);
+    node.insertBefore = (c, ref) => { const r = origInsert(c, ref); emitMutation(node); return r; };
+    const origRemove = node.remove.bind(node);
+    node.remove = () => { const p = node.parentElement; origRemove(); if (p) emitMutation(p); };
+    return node;
+  };
+  [body, head, trigger, cluster, header].forEach(instrument);
+
+  const gmStore = { qsb_changelog_seen_version_v1: SRC.match(/const VERSION = '(v\d+\.\d+\.\d+)'/)[1] };
+  const doc = {
+    readyState: 'complete',
+    title: '浙江飞龙制冷科技股份有限公司',
+    body,
+    head,
+    documentElement: instrument(makeNode('html')),
+    getElementById: id => body.querySelector('#' + id) || head.querySelector('#' + id),
+    createElement: tag => instrument(makeNode(tag)),
+    querySelector: sel => (sel === 'div[class*="headerMenu"]' ? header : body.querySelector(sel)),
+    querySelectorAll: sel => body.querySelectorAll(sel),
+    addEventListener() { },
+    removeEventListener() { }
+  };
+  const pageWinObj = {
+    XMLHttpRequest: class { open() { } setRequestHeader() { } send() { } addEventListener() { } },
+    fetch: async () => ({ ok: true, json: async () => ({ code: '10000', bizData: {} }), clone: () => ({ json: async () => ({ code: '10000', bizData: {} }) }) }),
+    history: { pushState() { }, replaceState() { } },
+    addEventListener() { },
+    removeEventListener() { }
+  };
+  class RealishMutationObserver {
+    constructor(cb) { this.cb = cb; this.records = []; this.active = false; }
+    observe() { this.active = true; observers.add(this); }
+    disconnect() { this.active = false; this.records.length = 0; observers.delete(this); }
+    takeRecords() { return this.records.splice(0); }
+  }
+  const sandbox = {
+    console: { log() { }, warn() { }, error() { }, info() { } },
+    location: { hostname: 'dep.ai-indeed.com', pathname: '/mallQuan/market', search: '' },
+    document: doc,
+    unsafeWindow: pageWinObj,
+    XMLHttpRequest: pageWinObj.XMLHttpRequest,
+    fetch: pageWinObj.fetch,
+    history: pageWinObj.history,
+    navigator: { clipboard: { writeText: async () => { } } },
+    sessionStorage: { getItem: () => null, setItem() { }, removeItem() { } },
+    localStorage: { getItem: () => null, setItem() { }, removeItem() { } },
+    GM_getValue: (k, fb) => (k in gmStore ? gmStore[k] : fb),
+    GM_setValue: (k, v) => { gmStore[k] = v; },
+    GM_deleteValue: k => { delete gmStore[k]; },
+    GM_openInTab: () => ({}),
+    GM_xmlhttpRequest: opts => opts.onload?.({ status: 200, responseText: JSON.stringify({ success: true, bizData: {} }) }),
+    MutationObserver: RealishMutationObserver,
+    Headers: class { get() { return null; } },
+    FormData: class { },
+    AbortController: class { constructor() { this.signal = { aborted: false }; } abort() { } },
+    NodeFilter: { SHOW_TEXT: 4 },
+    URLSearchParams,
+    URL,
+    TextEncoder,
+    setTimeout: fn => { fn(); return 1; },
+    clearTimeout() { },
+    setInterval: () => 1,
+    clearInterval() { },
+    addEventListener() { },
+    removeEventListener() { },
+    alert() { }
+  };
+  sandbox.window = { open: () => { }, addEventListener() { }, removeEventListener() { } };
+  vm.runInContext(SRC, vm.createContext(sandbox));
+  await new Promise(r => setImmediate(r));
+
+  // 1. 首次挂载后应立即挂好观察者，记录一条未完结工单并触发外部 DOM 变动
+  assert.ok(observers.size >= 1, '首次挂载完成后应立即启动头部观察者');
+  pageWinObj.__QSB_TICKET_INBOX__.record({
+    id: '2126999999999999999',
+    orderNo: 'WO202612010900000000001',
+    title: '测试卡死回归',
+    status: 'PENDING',
+    statusName: '待处理'
+  });
+  const firesBefore = observerFires;
+  const pageNode = doc.createElement('div');
+  body.appendChild(pageNode);
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.ok(observerFires < 50, `不得发生 MutationObserver 死循环（当前触发 ${observerFires} 次）`);
+  assert.ok(observerFires - firesBefore <= 2, '外部 DOM 变动不应连续自激触发头部挂载');
+  const badge = body.querySelector('#qsb-ticket-inbox-btn .qsb-ti-badge');
+  assert.ok(badge && badge.textContent === '1', '角标应正常保持为 1');
+
+  // 2. 若 SPA 重渲染清掉了信封按钮，观察者应能自动补挂且同样不死循环
+  body.querySelector('#qsb-ticket-inbox-btn').remove();
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.ok(observerFires < 50, `补挂按钮也不得发生死循环（当前触发 ${observerFires} 次）`);
+  const remountedBadge = body.querySelector('#qsb-ticket-inbox-btn .qsb-ti-badge');
+  assert.ok(remountedBadge && remountedBadge.textContent === '1', '补挂后信封按钮与角标应恢复');
+});
+
 test('门户反馈按钮：头部顺序挂载、点击/键盘打开预填飞书表单、路由识别与清理', async () => {
   const env = createInboxEnv({ gmStore: {}, pageResponse: null });
   await env.drain();
