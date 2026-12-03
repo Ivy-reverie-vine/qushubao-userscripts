@@ -6920,6 +6920,417 @@ test('运维系统工单直达开关：关闭 opsJump 时保留登录态同步�
   assert.equal(body.querySelector('.qsb-ops-jump'), null, '关闭 opsJump 时不得注入工单号直达框');
 });
 
+test('一键提工单：计划视图当天记录待运行(startTime=null)时不回退昨天且仅请求当日与当次 Work', async () => {
+  const gmStore = {
+    qsb_ops_session_v1: { token: 'ops-tok-plan', userId: '2094965593290600449', account: '青藤', name: '青藤', syncedAt: Date.now() }
+  };
+  const { makeNode, setRoot } = createWizardNodeFactory();
+  const timers = [];
+  const drain = async (limit = 400) => {
+    for (let i = 0; i < limit && timers.length; i++) {
+      timers.shift()();
+      await new Promise(r => setImmediate(r));
+    }
+    for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
+  };
+  const today = localYmd();
+  const d = new Date();
+  d.setDate(d.getDate() - 1);
+  const pad = n => (n < 10 ? '0' : '') + n;
+  const yesterday = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  d.setDate(d.getDate() - 1);
+  const twoDaysAgo = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+  const body = makeNode('body');
+  setRoot(body);
+  const head = makeNode('head');
+  const dateSpan = makeNode('span');
+  dateSpan.className = 'group-hover/date:text-[#FE7039] text-[#FE7039]';
+  dateSpan.textContent = today;
+  body.appendChild(dateSpan);
+
+  const table = makeNode('div'); table.className = 'ant-table';
+  const thead = makeNode('div'); thead.className = 'ant-table-thead';
+  ['计划名称', '店铺', '取数执行', '最近运行开始时间', '操作'].forEach(h => {
+    const th = makeNode('th'); th.textContent = h; thead.appendChild(th);
+  });
+  const tbody = makeNode('div'); tbody.className = 'ant-table-tbody';
+  const row = makeNode('tr'); row.className = 'ant-table-row';
+  row.setAttribute('data-row-key', '5c278e3a31ef6063d4d340de0f725d81');
+  ['振德医疗002-淘系-天猫超市天机', '115005508-振德医疗', '待运行1', '--', ''].forEach((txt, idx) => {
+    const td = makeNode('td');
+    if (idx === 4) {
+      const a = makeNode('a'); a.textContent = '运行详情';
+      td.appendChild(a);
+      td.textContent = '运行详情';
+    } else {
+      td.textContent = txt;
+    }
+    row.appendChild(td);
+  });
+  tbody.appendChild(row);
+  table.appendChild(thead);
+  table.appendChild(tbody);
+  body.appendChild(table);
+
+  const doc = {
+    readyState: 'complete',
+    title: '振德医疗用品股份有限公司',
+    cookie: 'SHIZAI_DIGITAL_EMPLOYEE_PORTAL_USER_TOKEN=portal-tok',
+    body, head,
+    documentElement: (() => { const html = makeNode('html'); html.appendChild = c => { body.appendChild(c); return c; }; return html; })(),
+    getElementById: id => body.querySelector('#' + id) || head.querySelector('#' + id),
+    createElement: tag => makeNode(tag),
+    querySelector: sel => (sel === '.ant-table' ? table : body.querySelector(sel)),
+    querySelectorAll: sel => body.querySelectorAll(sel),
+    addEventListener() { }, removeEventListener() { }
+  };
+
+  const detailCalls = [];
+  const workListCalls = [];
+  const pageWinObj = {
+    XMLHttpRequest: class { open() { } setRequestHeader() { } send() { } addEventListener() { } },
+    fetch: async (url, opts) => {
+      let json = { code: '10000', bizData: {} };
+      let reqBody = {};
+      try { reqBody = JSON.parse((opts && opts.body) || '{}'); } catch (_) { }
+      if (String(url).includes('/job/record/detail/new')) {
+        detailCalls.push(reqBody.dateTime);
+        if (reqBody.dateTime === today) {
+          json = {
+            code: '10000',
+            bizData: {
+              records: [{
+                exeOrderUuid: 'exe-today', workUuid: 'work-today-pending',
+                planName: '振德医疗002-淘系-天猫超市天机', storeName: '115005508-振德医疗',
+                startTime: null, endTime: null, bizStartTime: yesterday, bizEndTime: yesterday, rpaStatus: 2
+              }]
+            }
+          };
+        } else {
+          json = {
+            code: '10000',
+            bizData: {
+              records: [{
+                exeOrderUuid: 'exe-yest', workUuid: 'work-yest-1',
+                planName: '振德医疗002-淘系-天猫超市天机', storeName: '115005508-振德医疗',
+                startTime: `${yesterday} 14:07:57`, bizStartTime: twoDaysAgo, bizEndTime: twoDaysAgo, rpaStatus: 5
+              }]
+            }
+          };
+        }
+      } else if (String(url).includes('/job/record/work/list')) {
+        workListCalls.push(reqBody.exeOrderUuid);
+        if (reqBody.exeOrderUuid === 'exe-today') {
+          json = {
+            code: '10000',
+            bizData: [
+              { workUuid: 'work-today-pending', executeOrderUuid: 'exe-today', shopName: '115005508-振德医疗', startTime: null, rpaStatus: 2 },
+              { workUuid: 'work-today-failed', executeOrderUuid: 'exe-today', shopName: '115005508-振德医疗', startTime: `${today} 07:30:03`, rpaStatus: 3 }
+            ]
+          };
+        } else {
+          json = {
+            code: '10000',
+            bizData: [
+              { workUuid: 'work-yest-1', executeOrderUuid: 'exe-yest', shopName: '115005508-振德医疗', startTime: `${yesterday} 14:07:57`, rpaStatus: 5 },
+              { workUuid: 'work-yest-fail', executeOrderUuid: 'exe-yest', shopName: '115005508-振德医疗', startTime: `${yesterday} 13:38:42`, rpaStatus: 3 }
+            ]
+          };
+        }
+      } else if (String(url).includes('/work/result/new')) {
+        const byWork = {
+          'work-today-failed': { appName: '天猫超市-商品分析明细查询', shopName: '115005508-振德医疗', errCode: '3001', errMessage: '今日报错', description: '3001#今日详情', dbStatus: '3', workUuid: 'work-today-failed', executeOrderUuid: 'exe-today', startTime: `${today} 07:30:03` },
+          'work-yest-fail': { appName: '天猫超市-商品分析明细查询', shopName: '115005508-振德医疗', errCode: '3001', errMessage: '昨日报错', description: '3001#昨日详情', dbStatus: '3', workUuid: 'work-yest-fail', executeOrderUuid: 'exe-yest', startTime: `${yesterday} 13:38:42` }
+        };
+        json = { code: '10000', bizData: { output: { result: [byWork[reqBody.workUuid]].filter(Boolean) } } };
+      }
+      return { ok: true, json: async () => json, clone: () => ({ json: async () => json }) };
+    },
+    history: { pushState() { }, replaceState() { } },
+    addEventListener() { }
+  };
+
+  const sandbox = {
+    console: { log() { }, warn() { }, error() { }, info() { } },
+    location: { hostname: 'dep.ai-indeed.com', pathname: '/mallQuan/taskExecuteManagementV2', search: '?tenantId=1968260425308483586' },
+    document: doc, unsafeWindow: pageWinObj, XMLHttpRequest: pageWinObj.XMLHttpRequest, fetch: pageWinObj.fetch, history: pageWinObj.history,
+    navigator: { clipboard: { writeText: async () => { } } },
+    sessionStorage: { getItem: () => null, setItem() { }, removeItem() { } },
+    localStorage: { getItem: () => null, setItem() { }, removeItem() { } },
+    GM_getValue: (k, fb) => (k in gmStore ? gmStore[k] : fb),
+    GM_setValue: (k, v) => { gmStore[k] = v; },
+    GM_deleteValue: k => delete gmStore[k],
+    GM_openInTab: () => { },
+    GM_xmlhttpRequest: opts => {
+      let res = { success: true, bizData: {} };
+      if (opts.url.includes('/work-order/meta')) {
+        res = { success: true, bizData: { issueTypes: [{ value: 'DATA_EXECUTION_EXCEPTION', label: '取数执行异常' }], priorities: [{ value: 'MEDIUM', label: '中' }] } };
+      } else if (opts.url.includes('/create/assignees')) {
+        res = { success: true, bizData: [{ type: 'USER', userId: '2094977308468211714', deptId: '3', label: 'L2工单组（国内）' }] };
+      } else if (opts.url.includes('/create/tenants')) {
+        res = { success: true, bizData: [{ tenantId: '1968260425308483586', label: '振德医疗用品股份有限公司' }] };
+      } else if (opts.url.includes('/create/connectors')) {
+        res = { success: true, bizData: [{ connectorId: '1809856343543721986', label: '天猫超市-商品分析明细查询' }] };
+      } else if (opts.url.includes('/create/stores')) {
+        res = { success: true, bizData: [{ storeId: '101', storeName: '115005508-振德医疗' }] };
+      } else if (opts.url.includes('/create/works')) {
+        res = { success: true, bizData: [{ workUuid: 'work-today-pending', executeOrderUuid: 'exe-today' }, { workUuid: 'work-today-failed', executeOrderUuid: 'exe-today' }] };
+      }
+      opts.onload({ status: 200, responseText: JSON.stringify(res) });
+    },
+    MutationObserver: class { observe() { } disconnect() { } },
+    Headers: class { get() { return null; } },
+    FormData: class { },
+    AbortController: class { constructor() { this.signal = { aborted: false }; } abort() { } },
+    NodeFilter: { SHOW_TEXT: 4 }, URLSearchParams, URL, TextEncoder,
+    setTimeout: (fn, ms = 0) => { timers.push(fn); return timers.length; },
+    clearTimeout() { }, setInterval() { return 1; }, clearInterval() { },
+    addEventListener() { }, removeEventListener() { }, alert() { }
+  };
+  sandbox.window = { open() { }, addEventListener() { }, removeEventListener() { } };
+
+  vm.runInContext(SRC, vm.createContext(sandbox));
+  await drain();
+
+  row.querySelector('.qsb-ticket-btn').click();
+  await drain();
+
+  assert.deepEqual(detailCalls, [today], '当日已有运行记录时应仅请求当日 detail/new，不再发 ±1 天请求');
+  assert.deepEqual(workListCalls, ['exe-today'], '应仅请求当日执行订单的 work/list');
+
+  const shadowEl = body.querySelector('#qsb-ticket-root').shadowRoot;
+  const workValues = shadowEl.querySelectorAll('input[name="qsbtWorkItem"]').map(el => el.getAttribute('value'));
+  assert.deepEqual(workValues.slice().sort(), ['work-today-failed', 'work-today-pending'], 'Work 下拉应仅包含今天的 2 个 Work');
+  assert.deepEqual(
+    shadowEl.querySelectorAll('input[name="qsbtWorkItem"]:checked').map(el => el.getAttribute('value')),
+    ['work-today-failed'],
+    '应默认勾选今天的失败 Work，而非昨天的'
+  );
+  assert.equal(shadowEl.querySelector('#qsbtDescription').value, '3001#今日详情');
+});
+
+test('一键提工单：运行记录视图(parent-/child- 行键)直连 work/list 与 /job/detail 加载连接器和对应 Work', async () => {
+  const gmStore = {
+    qsb_ops_session_v1: { token: 'ops-tok-rec', userId: '2094965593290600449', account: '青藤', name: '青藤', syncedAt: Date.now() }
+  };
+  const { makeNode, setRoot } = createWizardNodeFactory();
+  const timers = [];
+  const drain = async (limit = 400) => {
+    for (let i = 0; i < limit && timers.length; i++) {
+      timers.shift()();
+      await new Promise(r => setImmediate(r));
+    }
+    for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
+  };
+  const today = localYmd();
+
+  const body = makeNode('body');
+  setRoot(body);
+  const head = makeNode('head');
+
+  const table = makeNode('div'); table.className = 'ant-table';
+  const thead = makeNode('div'); thead.className = 'ant-table-thead';
+  ['计划名称', '运行记录ID', '店铺名称', '取数执行', '最近运行开始时间', '操作'].forEach(h => {
+    const th = makeNode('th'); th.textContent = h; thead.appendChild(th);
+  });
+  const tbody = makeNode('div'); tbody.className = 'ant-table-tbody';
+
+  const parentRow = makeNode('tr'); parentRow.className = 'ant-table-row';
+  parentRow.setAttribute('data-row-key', 'parent-exeRun1-workRunPending');
+  parentRow.__reactFiber$test = {
+    memoizedProps: {
+      record: {
+        exeOrderUuid: 'exeRun1',
+        workUuid: 'workRunPending',
+        planId: '1986320716189446145',
+        planName: '振德医疗002-淘系',
+        storeName: '115005508-振德医疗',
+        startTime: null
+      }
+    }
+  };
+  ['振德医疗002-淘系', 'exeRun1', '115005508-振德医疗', '待运行', '--', ''].forEach((txt, idx) => {
+    const td = makeNode('td');
+    if (idx === 5) {
+      const a = makeNode('a'); a.textContent = '运行详情';
+      td.appendChild(a);
+      td.textContent = '运行详情';
+    } else {
+      td.textContent = txt;
+    }
+    parentRow.appendChild(td);
+  });
+
+  const childRow = makeNode('tr'); childRow.className = 'ant-table-row task-execute-child-row';
+  childRow.setAttribute('data-row-key', 'parent-exeRun1-workRunPending-child-workRunPending');
+  childRow.__reactFiber$test = parentRow.__reactFiber$test;
+  ['振德医疗002-淘系', 'workRunPending', '115005508-振德医疗', '待运行', '--', ''].forEach((txt, idx) => {
+    const td = makeNode('td');
+    if (idx === 5) {
+      const a = makeNode('a'); a.textContent = '运行详情';
+      td.appendChild(a);
+      td.textContent = '运行详情';
+    } else {
+      td.textContent = txt;
+    }
+    childRow.appendChild(td);
+  });
+
+  tbody.appendChild(parentRow);
+  tbody.appendChild(childRow);
+  table.appendChild(thead);
+  table.appendChild(tbody);
+  body.appendChild(table);
+
+  const doc = {
+    readyState: 'complete',
+    title: '振德医疗用品股份有限公司',
+    cookie: 'SHIZAI_DIGITAL_EMPLOYEE_PORTAL_USER_TOKEN=portal-tok',
+    body, head,
+    documentElement: (() => { const html = makeNode('html'); html.appendChild = c => { body.appendChild(c); return c; }; return html; })(),
+    getElementById: id => body.querySelector('#' + id) || head.querySelector('#' + id),
+    createElement: tag => makeNode(tag),
+    querySelector: sel => (sel === '.ant-table' ? table : body.querySelector(sel)),
+    querySelectorAll: sel => body.querySelectorAll(sel),
+    addEventListener() { }, removeEventListener() { }
+  };
+
+  const portalCalls = [];
+  const opsCalls = [];
+  const pageWinObj = {
+    XMLHttpRequest: class { open() { } setRequestHeader() { } send() { } addEventListener() { } },
+    fetch: async (url, opts) => {
+      let json = { code: '10000', bizData: {} };
+      let reqBody = {};
+      try { reqBody = JSON.parse((opts && opts.body) || '{}'); } catch (_) { }
+      portalCalls.push({ url: String(url), reqBody });
+      if (String(url).includes('/job/detail')) {
+        json = { code: '10000', bizData: { id: '1986320716189446145', jobUuid: '5c278e3a31ef6063d4d340de0f725d81' } };
+      } else if (String(url).includes('/job/record/work/list')) {
+        json = {
+          code: '10000',
+          bizData: [
+            { workUuid: 'workRunPending', executeOrderUuid: 'exeRun1', shopName: '115005508-振德医疗', startTime: null, rpaStatus: 2 },
+            { workUuid: 'workRunFailed', executeOrderUuid: 'exeRun1', shopName: '115005508-振德医疗', startTime: `${today} 07:30:03`, rpaStatus: 3 }
+          ]
+        };
+      } else if (String(url).includes('/work/result/new')) {
+        const byWork = {
+          workRunFailed: { appName: '天猫超市-商品分析明细查询', shopName: '115005508-振德医疗', errCode: '3001', errMessage: '元素失败', description: '3001#运行记录视图详情', dbStatus: '3', workUuid: 'workRunFailed', executeOrderUuid: 'exeRun1', startTime: `${today} 07:30:03` }
+        };
+        json = { code: '10000', bizData: { output: { result: [byWork[reqBody.workUuid]].filter(Boolean) } } };
+      }
+      return { ok: true, json: async () => json, clone: () => ({ json: async () => json }) };
+    },
+    history: { pushState() { }, replaceState() { } },
+    addEventListener() { }
+  };
+
+  const sandbox = {
+    console: { log() { }, warn() { }, error() { }, info() { } },
+    location: { hostname: 'dep.ai-indeed.com', pathname: '/mallQuan/taskExecuteManagementV2', search: '?tenantId=1968260425308483586' },
+    document: doc, unsafeWindow: pageWinObj, XMLHttpRequest: pageWinObj.XMLHttpRequest, fetch: pageWinObj.fetch, history: pageWinObj.history,
+    navigator: { clipboard: { writeText: async () => { } } },
+    sessionStorage: { getItem: () => null, setItem() { }, removeItem() { } },
+    localStorage: { getItem: () => null, setItem() { }, removeItem() { } },
+    GM_getValue: (k, fb) => (k in gmStore ? gmStore[k] : fb),
+    GM_setValue: (k, v) => { gmStore[k] = v; },
+    GM_deleteValue: k => delete gmStore[k],
+    GM_openInTab: () => { },
+    GM_xmlhttpRequest: opts => {
+      const payload = JSON.parse(opts.data || '{}');
+      opsCalls.push({ url: opts.url, payload });
+      let res = { success: true, bizData: {} };
+      if (opts.url.includes('/work-order/meta')) {
+        res = { success: true, bizData: { issueTypes: [{ value: 'DATA_EXECUTION_EXCEPTION', label: '取数执行异常' }], priorities: [{ value: 'MEDIUM', label: '中' }] } };
+      } else if (opts.url.includes('/create/assignees')) {
+        res = { success: true, bizData: [{ type: 'USER', userId: '2094977308468211714', deptId: '3', label: 'L2工单组（国内）' }] };
+      } else if (opts.url.includes('/create/tenants')) {
+        res = { success: true, bizData: [{ tenantId: '1968260425308483586', label: '振德医疗用品股份有限公司' }] };
+      } else if (opts.url.includes('/create/connectors')) {
+        res = payload.jobUuid === '5c278e3a31ef6063d4d340de0f725d81'
+          ? { success: true, bizData: [{ connectorId: '1809856343543721986', label: '天猫超市-商品分析明细查询' }] }
+          : { success: true, bizData: [] };
+      } else if (opts.url.includes('/create/stores')) {
+        res = { success: true, bizData: [{ storeId: '101', storeName: '115005508-振德医疗' }] };
+      } else if (opts.url.includes('/create/works')) {
+        res = payload.jobUuid === '5c278e3a31ef6063d4d340de0f725d81'
+          ? {
+            success: true,
+            bizData: [
+              { workUuid: 'workRunPending', executeOrderUuid: 'exeRun1' },
+              { workUuid: 'workRunFailed', executeOrderUuid: 'exeRun1' },
+              { workUuid: 'workOtherOrderSameDay', executeOrderUuid: 'exeOtherRun' }
+            ]
+          }
+          : { success: true, bizData: [] };
+      }
+      opts.onload({ status: 200, responseText: JSON.stringify(res) });
+    },
+    MutationObserver: class { observe() { } disconnect() { } },
+    Headers: class { get() { return null; } },
+    FormData: class { },
+    AbortController: class { constructor() { this.signal = { aborted: false }; } abort() { } },
+    NodeFilter: { SHOW_TEXT: 4 }, URLSearchParams, URL, TextEncoder,
+    setTimeout: (fn, ms = 0) => { timers.push(fn); return timers.length; },
+    clearTimeout() { }, setInterval() { return 1; }, clearInterval() { },
+    addEventListener() { }, removeEventListener() { }, alert() { }
+  };
+  sandbox.window = { open() { }, addEventListener() { }, removeEventListener() { } };
+
+  vm.runInContext(SRC, vm.createContext(sandbox));
+  await drain();
+
+  // 1. 点击父行工单按钮
+  parentRow.querySelector('.qsb-ticket-btn').click();
+  await drain();
+
+  assert.equal(portalCalls.some(c => c.url.includes('/job/record/detail/new')), false, '运行记录视图不应请求 /job/record/detail/new');
+  assert.ok(portalCalls.some(c => c.url.includes('/job/record/work/list') && c.reqBody.exeOrderUuid === 'exeRun1'), '应直接用 exeOrderUuid 查 work/list');
+  assert.ok(portalCalls.some(c => c.url.includes('/job/detail') && c.reqBody.id === '1986320716189446145'), '应通过 planId 补查真实 jobUuid');
+
+  const connCall = opsCalls.find(c => c.url.includes('/create/connectors'));
+  assert.equal(connCall.payload.jobUuid, '5c278e3a31ef6063d4d340de0f725d81', '运维连接器接口应收到真实 jobUuid');
+
+  let shadowEl = body.querySelector('#qsb-ticket-root').shadowRoot;
+  assert.equal(
+    shadowEl.querySelector('#qsbtConnector').value,
+    '天猫超市-商品分析明细查询',
+    '应成功加载并选中内部连接器'
+  );
+  assert.deepEqual(
+    shadowEl.querySelectorAll('input[name="qsbtWorkItem"]').map(el => el.getAttribute('value')).sort(),
+    ['workRunFailed', 'workRunPending'],
+    'Work 列表应只保留当前执行订单 exeRun1 下的 Work，过滤同日其他订单'
+  );
+  assert.deepEqual(
+    shadowEl.querySelectorAll('input[name="qsbtWorkItem"]:checked').map(el => el.getAttribute('value')),
+    ['workRunFailed'],
+    '父行默认应选中失败 Work'
+  );
+  shadowEl.fire('click', shadowEl.querySelector('[data-a="close"]'));
+  await drain();
+
+  // 2. 点击展开子行工单按钮：应缓存跳过 /job/detail，且默认锁定该子行 Work
+  const detailCountBeforeChild = portalCalls.filter(c => c.url.includes('/job/detail')).length;
+  childRow.querySelector('.qsb-ticket-btn').click();
+  await drain();
+
+  assert.equal(
+    portalCalls.filter(c => c.url.includes('/job/detail')).length,
+    detailCountBeforeChild,
+    '同计划再次点击应命中 planId->jobUuid 缓存，不再重复请求 /job/detail'
+  );
+  shadowEl = body.querySelector('#qsb-ticket-root').shadowRoot;
+  assert.deepEqual(
+    shadowEl.querySelectorAll('input[name="qsbtWorkItem"]:checked').map(el => el.getAttribute('value')),
+    ['workRunPending'],
+    '点击特定子行工单按钮时应默认锁定该子行对应 Work'
+  );
+});
+
+
 
 
 

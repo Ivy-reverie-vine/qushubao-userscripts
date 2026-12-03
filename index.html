@@ -1044,7 +1044,7 @@
         </span>
         <span>取数宝后台助手</span>
       </a>
-      <a class="ver-pill" href="#changelog" title="查看版本更新日志">v2.5.0</a>
+      <a class="ver-pill" href="#changelog" title="查看版本更新日志">v2.5.1</a>
 
       <div class="search-box">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
@@ -1110,7 +1110,7 @@
         <div class="hero-bar">
           <a class="btn btn-primary" href="./qushubao-userscripts.user.js">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-            一键安装 / 更新（v2.5.0）
+            一键安装 / 更新（v2.5.1）
           </a>
           <button type="button" class="btn btn-ghost" id="copyInstallBtn">复制脚本安装链接</button>
           <span class="copy-feedback" id="copyFeedback" role="status" aria-live="polite"></span>
@@ -1965,7 +1965,7 @@
             <rect x="16" y="36" width="360" height="252" rx="10" fill="#FFFFFF" stroke="#DCE2EC"/>
             <text x="30" y="58" fill="#14181F" font-size="11.4" font-weight="700" font-family="sans-serif">取数宝后台助手 · 设置</text>
             <rect x="252" y="46" width="40" height="15" rx="7.5" fill="#EDF5FF" stroke="#BAE0FF"/>
-            <text x="272" y="57" text-anchor="middle" fill="#0958D9" font-size="8.4" font-family="sans-serif">v2.5.0</text>
+            <text x="272" y="57" text-anchor="middle" fill="#0958D9" font-size="8.4" font-family="sans-serif">v2.5.1</text>
             <rect x="24" y="66" width="104" height="24" rx="6" fill="#EDF5FF"/>
             <text x="76" y="82" text-anchor="middle" fill="#0958D9" font-size="9.4" font-weight="600" font-family="sans-serif">模块侵入控制</text>
             <text x="140" y="82" fill="#5C6676" font-size="9.4" font-family="sans-serif">顶栏与偏好配置</text>
@@ -2181,7 +2181,7 @@
       <section class="doc-section" id="changelog" data-searchable>
         <div class="sec-head">
           <h2>版本更新日志</h2>
-          <span class="route-chip tabular">最新 v2.5.0</span>
+          <span class="route-chip tabular">最新 v2.5.1</span>
         </div>
         <p class="sec-intro">以下记录与脚本内置更新弹窗保持同步，可按类型筛选查看。</p>
 
@@ -2195,8 +2195,19 @@
         <div class="release-list" id="releaseList">
           <article class="release-entry">
             <div class="release-head">
-              <span class="release-ver">v2.5.0</span>
+              <span class="release-ver">v2.5.1</span>
               <span class="release-latest">当前版本</span>
+              <span class="release-date">2026-12-03</span>
+            </div>
+            <ul class="release-items">
+              <li data-tag="fix"><span class="tag tag--fix">修复</span><span>修复计划视图当天任务处于「待运行」（<code>startTime</code> 为空）时误回退到昨天执行订单、带入昨天 Work ID 与报错的问题，并优先按当日查询减少无效请求。</span></li>
+              <li data-tag="fix"><span class="tag tag--fix">修复</span><span>修复切换到运行记录视图后无法加载内部连接器与 Work ID 的问题，支持直接按当次 <code>exeOrderUuid</code> 精准获取 Work 列表，并在展开子行点「工单」时自动锁定对应 Work。</span></li>
+            </ul>
+          </article>
+
+          <article class="release-entry">
+            <div class="release-head">
+              <span class="release-ver">v2.5.0</span>
               <span class="release-date">2026-12-01</span>
             </div>
             <ul class="release-items">

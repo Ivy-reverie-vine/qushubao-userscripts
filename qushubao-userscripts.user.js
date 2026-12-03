@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         取数宝后台助手
 // @namespace    https://dep.ai-indeed.com/qushubao-userscripts
-// @version      2.5.0
+// @version      2.5.1
 // @description  任务运行记录日期 Tab 运行中徽章、店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 运维系统工单号直达 + 门户顶栏设置中心（按模块实时控制侵入与偏好配置）、信封工单历史（未读人工验证角标、已读/全部已读、后台静默同步）、问题反馈与新版本检测更新公告 + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
 // @author       青藤 / 临夏
 // @icon         http://dep-cloud-fe-ops.ii-ai.tech/favicon.png
@@ -30,7 +30,7 @@
   // 常量与配置
   // ═══════════════════════════════════════════════════════════════
   const LOG_TAG = '[qushubao-userscripts.user.js]';  // 控制台统一前缀，与脚本文件名一致
-  const VERSION = 'v2.5.0';            // 与头部 @version 保持一致，发版时同步修改
+  const VERSION = 'v2.5.1';            // 与头部 @version 保持一致，发版时同步修改
   const TASK_EXECUTE_ROUTE = /^\/mallQuan\/taskExecuteManagementV2/;  // 任务执行页路由，按此激活对应页面模块
   const TASK_MANAGEMENT_ROUTE = /^\/mallQuan\/taskManagement(?:\/|$)/; // 计划管理页路由
   const DATA_CENTER_ROUTE = /^\/mallQuan\/dataCenter/;                // 数据中心页路由
@@ -4969,121 +4969,248 @@
     };
   }
 
+  const planJobUuidCache = new Map();
+
+  function extractRowRecord(row) {
+    if (!row) return null;
+    try {
+      const fiberKey = Object.keys(row).find(k =>
+        k.startsWith('__reactInternalInstance') || k.startsWith('__reactFiber'));
+      if (fiberKey) {
+        let fiber = row[fiberKey];
+        for (let depth = 0; fiber && depth < 25; depth++) {
+          const props = fiber.memoizedProps || fiber.pendingProps;
+          if (props && props.record) return props.record;
+          fiber = fiber.return;
+        }
+      }
+    } catch (_) { /* ignore */ }
+    try {
+      const vueKey = Object.keys(row).find(k => k.startsWith('__vue'));
+      if (vueKey) {
+        const vm = row[vueKey];
+        const rec = vm?.record || vm?.$props?.record || vm?.ctx?.record;
+        if (rec) return rec;
+      }
+    } catch (_) { /* ignore */ }
+    return null;
+  }
+
+  function parseRunRecordKey(key) {
+    const m = String(key || '').match(/^parent-([^-]+)-([^-]+)(?:-child-([^-]+))?$/);
+    if (!m) return null;
+    return { exeOrderUuid: m[1], workUuid: m[2], childWorkUuid: m[3] || '' };
+  }
+
+  async function resolveJobUuidByPlanId(planId) {
+    const id = tkClean(planId);
+    if (!id) return '';
+    if (planJobUuidCache.has(id)) return planJobUuidCache.get(id);
+    try {
+      const res = await apiPost('/job/detail', { id });
+      const jobUuid = res && res.code === '10000' && res.bizData && res.bizData.jobUuid
+        ? String(res.bizData.jobUuid) : '';
+      if (jobUuid) planJobUuidCache.set(id, jobUuid);
+      return jobUuid;
+    } catch (_) {
+      return '';
+    }
+  }
+
   function parseTaskRow(row) {
     const m = rowCellMapByHeader(row);
+    const rowKey = row.getAttribute('data-row-key') || '';
+    const rec = extractRowRecord(row);
+    const parsedKey = parseRunRecordKey(rowKey);
+    const isRunRecordRow = Boolean(parsedKey || (rec && rec.exeOrderUuid && !rec.jobUuid));
+    const rpaText = m['取数执行'] || '';
+    const dbText = m['数据入库'] || '';
+    const fileText = m['采集文件校验'] || '';
     return {
       tenantId: getPortalTenantId(),
       tenantName: getPortalTenantName(),
-      jobUuid: row.getAttribute('data-row-key') || '',
-      planName: m['计划名称'] || '',
-      storeName: m['店铺'] || '',
-      startTime: m['最近运行开始时间'] || '',
-      endTime: m['最近运行结束时间'] || '',
-      rpaStatusText: m['取数执行'] || '',
-      dbStatusText: m['数据入库'] || '',
-      fileStatusText: m['采集文件校验'] || '',
+      jobUuid: isRunRecordRow ? String(rec?.jobUuid || '') : (rowKey || extractJobUuid(row) || ''),
+      exeOrderUuid: isRunRecordRow ? String(rec?.exeOrderUuid || parsedKey?.exeOrderUuid || '') : '',
+      rowWorkUuid: isRunRecordRow ? String(parsedKey?.childWorkUuid || rec?.workUuid || parsedKey?.workUuid || '') : '',
+      isChildRow: Boolean(parsedKey?.childWorkUuid || row.classList?.contains('task-execute-child-row')),
+      planId: rec && rec.planId != null ? String(rec.planId) : '',
+      isRunRecordRow,
+      planName: m['计划名称'] || tkClean(rec?.planName || ''),
+      storeName: m['店铺'] || m['店铺名称'] || tkClean(rec?.storeName || ''),
+      startTime: m['最近运行开始时间'] || tkClean(rec?.startTime || ''),
+      endTime: m['最近运行结束时间'] || tkClean(rec?.endTime || ''),
+      bizStartTime: tkClean(rec?.bizStartTime || ''),
+      bizEndTime: tkClean(rec?.bizEndTime || ''),
+      rpaStatusText: rpaText,
+      dbStatusText: dbText,
+      fileStatusText: fileText,
       taskStatusText: [
-        m['取数执行'] ? `取数执行：${m['取数执行']}` : '',
-        m['数据入库'] ? `数据入库：${m['数据入库']}` : '',
-        m['采集文件校验'] ? `采集文件：${m['采集文件校验']}` : ''
+        rpaText ? `取数执行：${rpaText}` : '',
+        dbText ? `数据入库：${dbText}` : '',
+        fileText ? `采集文件：${fileText}` : ''
       ].filter(Boolean).join('；')
     };
   }
 
+  function recordWorkMeta(workList, fallbackOrderUuid, workMeta) {
+    const workUuids = [];
+    (Array.isArray(workList) ? workList : []).forEach(w => {
+      if (!w || !w.workUuid) return;
+      const wu = String(w.workUuid);
+      if (!workMeta.has(wu)) {
+        workMeta.set(wu, {
+          storeName: tkClean(w.shopName || w.storeName || ''),
+          executeOrderUuid: String(w.executeOrderUuid || w.exeOrderUuid || fallbackOrderUuid || ''),
+          startTime: tkClean(w.startTime || ''),
+          endTime: tkClean(w.endTime || ''),
+          rpaStatus: Number(w.rpaStatus)
+        });
+      }
+      if (!workUuids.includes(wu)) workUuids.push(wu);
+    });
+    return workUuids;
+  }
+
+  async function fetchWorkResults(workUuids, primaryWorkUuid, rec, base, workMeta, workSeen) {
+    const rpaFailed = workUuids.filter(wu => Number((workMeta.get(wu) || {}).rpaStatus) === 3);
+    const queryUuids = uniqueValues([
+      ...(primaryWorkUuid ? [primaryWorkUuid] : []),
+      ...rpaFailed
+    ]);
+    const lists = await mapLimit(queryUuids, 3, async wu => {
+      if (!wu || workSeen.has(wu)) return [];
+      workSeen.add(wu);
+      try {
+        const res = await apiPost('/work/result/new', { isProcess: 'N', status: 0, workUuid: wu });
+        const list = res && res.code === '10000' && res.bizData && res.bizData.output &&
+          Array.isArray(res.bizData.output.result) ? res.bizData.output.result : [];
+        return list.map(item => convertApiResult(item, rec, base));
+      } catch (_) {
+        /* 单个 work 查询失败不影响其余 */
+        return [];
+      }
+    });
+    return lists.flat();
+  }
+
   async function collectTaskContextFromApi(row) {
     const base = parseTaskRow(row);
-    if (!base.jobUuid) throw new Error('未读取到任务的 jobUuid，请刷新页面后重试');
-    /* 运行日取页面选中的日期页签；重试跨到第二天也不改，仍按原日抓记录 */
-    const runDate = activeRunDate() || formatDateOnly(base.startTime) || getCurrentDate() || todayYmd();
-    base.runDate = runDate;
-    const dateTime = runDate;
-    /* 运行日与业务日期不是一回事：同一业务日可能连续跑两天，前一天也可能属于另一业务日 */
-    const dates = uniqueValues([shiftYmd(dateTime, -1), dateTime, shiftYmd(dateTime, 1)]);
-    const detailList = await Promise.all(dates.map(dt =>
-      apiPost('/job/record/detail/new', { pageNo: 1, pageSize: 50, jobUuid: base.jobUuid, dateTime: dt }).catch(() => null)
-    ));
-    const recordMap = new Map();
-    detailList.forEach(detail => {
-      const records = detail && detail.code === '10000' ? ((detail.bizData && detail.bizData.records) || []) : [];
-      records.forEach(r => {
-        const key = r.workUuid || r.exeOrderUuid || r.id || [r.planName, r.startTime].join('|');
-        if (key && !recordMap.has(key)) recordMap.set(key, r);
-      });
-    });
-    const allRecords = Array.from(recordMap.values());
-    if (!allRecords.length) return Object.assign(base, { detailError: '未读取到运行记录' });
-    const currentDayRecords = allRecords
-      .filter(r => formatDateOnly(r.startTime) === dateTime)
-      .sort((a, b) => String(b.startTime || '').localeCompare(String(a.startTime || '')));
-    const anchor = currentDayRecords[0] ||
-      allRecords.slice().sort((a, b) => String(b.startTime || '').localeCompare(String(a.startTime || '')))[0];
-    const targetBizDate = formatDateOnly(anchor.bizStartTime) || formatDateOnly(anchor.bizEndTime);
-    let records = allRecords.filter(r => {
-      if (!targetBizDate) return true;
-      const biz = formatDateOnly(r.bizStartTime) || formatDateOnly(r.bizEndTime);
-      return !biz || biz === targetBizDate;
-    });
-    if (!records.length) records = allRecords;
-    records = records.filter(r => !base.planName || tkClean(r.planName) === tkClean(base.planName));
-    if (!records.length) records = allRecords;
-    /* 最新运行记录排在最前，用于默认 Work / 店铺 / 问题描述 */
-    records.sort((a, b) => String(b.startTime || '').localeCompare(String(a.startTime || '')));
-
-    /* 一次执行订单下有多个工作项（每店铺/子任务一个 work），record 级 workUuid 只是主记录；
-       真正 RPA 失败的 work 必须经 /job/record/work/list 展开，否则「运行失败N」对应的
-       报错与 Work 候选都会缺失（行级异常外显的 preloadJobErrors 同样依赖这一层）。 */
-    const workSeen = new Set();
-    const orderSeen = new Set();
+    let records = [];
     const workMeta = new Map();       // workUuid -> work/list 条目元数据（补充 runRecords 供 Work 目录使用）
-    const resultLists = await mapLimit(records.slice(0, 30), 3, async rec => {
-      let workUuids = [];
-      const orderUuid = rec.exeOrderUuid || '';
-      if (orderUuid && !orderSeen.has(orderUuid)) {
-        orderSeen.add(orderUuid);
-        try {
-          const l3 = await apiPost('/job/record/work/list', { exeOrderUuid: orderUuid });
-          if (l3 && l3.code === '10000' && Array.isArray(l3.bizData)) {
-            l3.bizData.forEach(w => {
-              if (!w.workUuid) return;
-              if (!workMeta.has(w.workUuid)) {
-                workMeta.set(w.workUuid, {
-                  storeName: tkClean(w.shopName || w.storeName || ''),
-                  executeOrderUuid: String(w.executeOrderUuid || orderUuid),
-                  startTime: tkClean(w.startTime || ''),
-                  rpaStatus: Number(w.rpaStatus)
-                });
-              }
-              if (!workUuids.includes(w.workUuid)) workUuids.push(w.workUuid);
-            });
-          }
-        } catch (_) { /* work/list 失败时回退到记录级 workUuid */ }
+    const workSeen = new Set();
+    let resultLists = [];
+
+    if (base.isRunRecordRow && base.exeOrderUuid) {
+      /* 运行记录视图：行已自带 exeOrderUuid 与 planId，直接查 work/list 拿当次执行全部 Work，
+         并用 /job/detail 补齐运维接口所需的真实 jobUuid。 */
+      const [l3, resolvedJobUuid] = await Promise.all([
+        apiPost('/job/record/work/list', { exeOrderUuid: base.exeOrderUuid }).catch(() => null),
+        (!base.jobUuid && base.planId) ? resolveJobUuidByPlanId(base.planId) : Promise.resolve(base.jobUuid)
+      ]);
+      if (resolvedJobUuid) base.jobUuid = resolvedJobUuid;
+
+      const workList = l3 && l3.code === '10000' && Array.isArray(l3.bizData) ? l3.bizData : [];
+      const workUuids = recordWorkMeta(workList, base.exeOrderUuid, workMeta);
+      if (base.rowWorkUuid && !workUuids.includes(base.rowWorkUuid)) workUuids.unshift(base.rowWorkUuid);
+
+      const latestWorkStart = workList
+        .map(w => tkClean(w && w.startTime))
+        .filter(Boolean)
+        .sort((a, b) => b.localeCompare(a))[0] || '';
+      base.runDate = formatDateOnly(base.startTime) ||
+        formatDateOnly(latestWorkStart) ||
+        activeRunDate() ||
+        getCurrentDate() ||
+        todayYmd();
+
+      records = [{
+        exeOrderUuid: base.exeOrderUuid,
+        workUuid: base.rowWorkUuid || workUuids[0] || '',
+        planName: base.planName,
+        storeName: base.storeName,
+        startTime: base.startTime || latestWorkStart,
+        endTime: base.endTime,
+        bizStartTime: base.bizStartTime || (workList[0] && workList[0].bizStartTime) || '',
+        bizEndTime: base.bizEndTime || (workList[0] && workList[0].bizEndTime) || ''
+      }];
+      resultLists = [await fetchWorkResults(workUuids, base.rowWorkUuid, records[0], base, workMeta, workSeen)];
+    } else {
+      if (!base.jobUuid) throw new Error('未读取到任务的 jobUuid，请刷新页面后重试');
+      /* 运行日取页面选中的日期页签；重试跨到第二天也不改，仍按原日抓记录 */
+      const runDate = activeRunDate() || formatDateOnly(base.startTime) || getCurrentDate() || todayYmd();
+      base.runDate = runDate;
+      const dateTime = runDate;
+      /* 优先只查当前运行日；仅当当日无记录（如跨零点调度）时才回查 ±1 天 */
+      const primaryDetail = await apiPost('/job/record/detail/new',
+        { pageNo: 1, pageSize: 50, jobUuid: base.jobUuid, dateTime }).catch(() => null);
+      const primaryList = primaryDetail && primaryDetail.code === '10000'
+        ? ((primaryDetail.bizData && primaryDetail.bizData.records) || []) : [];
+      const taggedDetails = [{ dt: dateTime, detail: primaryDetail }];
+      if (!primaryList.length) {
+        const extraDates = uniqueValues([shiftYmd(dateTime, -1), shiftYmd(dateTime, 1)])
+          .filter(dt => dt !== dateTime);
+        const extraDetails = await Promise.all(extraDates.map(dt =>
+          apiPost('/job/record/detail/new', { pageNo: 1, pageSize: 50, jobUuid: base.jobUuid, dateTime: dt })
+            .then(detail => ({ dt, detail }))
+            .catch(() => ({ dt, detail: null }))
+        ));
+        taggedDetails.push(...extraDetails);
       }
-      if (rec.workUuid && !workUuids.includes(rec.workUuid)) workUuids.unshift(rec.workUuid);
-      /* 只查 RPA 失败 work 与记录级主 work 的结果，避免成功 work 放大请求量 */
-      const rpaFailed = workUuids.filter(wu => Number((workMeta.get(wu) || {}).rpaStatus) === 3);
-      const queryUuids = [];
-      workUuids.forEach(wu => {
-        if (wu === rec.workUuid || rpaFailed.includes(wu)) {
-          if (!queryUuids.includes(wu)) queryUuids.push(wu);
-        }
+      const recordMap = new Map();
+      taggedDetails.forEach(({ dt, detail }) => {
+        const list = detail && detail.code === '10000' ? ((detail.bizData && detail.bizData.records) || []) : [];
+        list.forEach(r => {
+          const key = r.workUuid || r.exeOrderUuid || r.id || [r.planName, r.startTime].join('|');
+          if (key && !recordMap.has(key)) recordMap.set(key, Object.assign({ _queryDate: dt }, r));
+        });
       });
-      const collected = [];
-      for (const wu of queryUuids) {
-        if (!wu || workSeen.has(wu)) continue;
-        workSeen.add(wu);
-        try {
-          const res = await apiPost('/work/result/new', { isProcess: 'N', status: 0, workUuid: wu });
-          const list = res && res.code === '10000' && res.bizData && res.bizData.output &&
-            Array.isArray(res.bizData.output.result) ? res.bizData.output.result : [];
-          list.forEach(item => collected.push(convertApiResult(item, rec, base)));
-        } catch (e) {
-          /* 单个 work 查询失败不影响其余 */
+      const allRecords = Array.from(recordMap.values());
+      if (!allRecords.length) return Object.assign(base, { detailError: '未读取到运行记录' });
+      /* 当天记录可能处于「待运行」(startTime 为空)，须同时按 _queryDate === dateTime 识别，避免错回退到昨天记录 */
+      const currentDayRecords = allRecords
+        .filter(r => formatDateOnly(r.startTime) === dateTime || (!formatDateOnly(r.startTime) && r._queryDate === dateTime))
+        .sort((a, b) => String(b.startTime || '').localeCompare(String(a.startTime || '')));
+      const anchor = currentDayRecords[0] ||
+        allRecords.slice().sort((a, b) => String(b.startTime || '').localeCompare(String(a.startTime || '')))[0];
+      const targetBizDate = formatDateOnly(anchor.bizStartTime) || formatDateOnly(anchor.bizEndTime);
+      records = allRecords.filter(r => {
+        if (!targetBizDate) return r._queryDate === anchor._queryDate;
+        const biz = formatDateOnly(r.bizStartTime) || formatDateOnly(r.bizEndTime);
+        return biz ? biz === targetBizDate : r._queryDate === anchor._queryDate;
+      });
+      if (!records.length) records = allRecords;
+      records = records.filter(r => !base.planName || tkClean(r.planName) === tkClean(base.planName));
+      if (!records.length) records = allRecords;
+      /* 最新运行记录排在最前，用于默认 Work / 店铺 / 问题描述 */
+      records.sort((a, b) => String(b.startTime || '').localeCompare(String(a.startTime || '')));
+
+      /* 一次执行订单下有多个工作项（每店铺/子任务一个 work），record 级 workUuid 只是主记录；
+         真正 RPA 失败的 work 必须经 /job/record/work/list 展开，否则「运行失败N」对应的
+         报错与 Work 候选都会缺失（行级异常外显的 preloadJobErrors 同样依赖这一层）。 */
+      const orderSeen = new Set();
+      resultLists = await mapLimit(records.slice(0, 30), 3, async rec => {
+        let workUuids = [];
+        const orderUuid = rec.exeOrderUuid || '';
+        if (orderUuid && !orderSeen.has(orderUuid)) {
+          orderSeen.add(orderUuid);
+          try {
+            const l3 = await apiPost('/job/record/work/list', { exeOrderUuid: orderUuid });
+            if (l3 && l3.code === '10000' && Array.isArray(l3.bizData)) {
+              workUuids = recordWorkMeta(l3.bizData, orderUuid, workMeta);
+            }
+          } catch (_) { /* work/list 失败时回退到记录级 workUuid */ }
         }
-      }
-      return collected;
-    });
+        if (rec.workUuid && !workUuids.includes(rec.workUuid)) workUuids.unshift(rec.workUuid);
+        return fetchWorkResults(workUuids, rec.workUuid, rec, base, workMeta, workSeen);
+      });
+    }
+
     const allResults = resultLists.flat().sort((a, b) =>
       String(b.startTime || '').localeCompare(String(a.startTime || '')));
+    if (!base.jobUuid) {
+      const foundJobUuid = allResults.find(x => x && x.jobUuid)?.jobUuid || '';
+      if (foundJobUuid) base.jobUuid = String(foundJobUuid);
+    }
     const failedAll = allResults.filter(item => item.failed);
     /* 主报错优先级与 shortError 口径一致：真实错误码 > RPA 失败 work（work/list 的
        rpaStatus 是硬事实）> 其余，避免成功主 work 的巡检噪音（errCode 0000 +
@@ -5092,13 +5219,15 @@
     workMeta.forEach((meta, wu) => {
       if (Number(meta.rpaStatus) === 3) rpaFailedWorks.add(wu);
     });
+    const preferredWorkUuid = base.isChildRow && base.rowWorkUuid ? base.rowWorkUuid : '';
     const errorItems = failedAll
       .map((item, idx) => ({
         idx,
+        pref: preferredWorkUuid && String(item.workUuid || '') === preferredWorkUuid ? 1 : 0,
         score: (item.errCode && String(item.errCode) !== '0000' ? 2 : 0) +
           (rpaFailedWorks.has(String(item.workUuid || '')) ? 1 : 0)
       }))
-      .sort((a, b) => b.score - a.score || a.idx - b.idx)
+      .sort((a, b) => b.pref - a.pref || b.score - a.score || a.idx - b.idx)
       .map(x => failedAll[x.idx]);
     /* 最新失败记录优先（同分组内），不再优先挑 RPA 错误而忽略时间 */
     const primary = errorItems[0] || null;
@@ -5106,19 +5235,20 @@
       ? records.find(r => r.workUuid === primary.workUuid) || records[0]
       : records[0];
     return mergeContext(base, {
-      planName: primaryRecord.planName || base.planName,
+      preferredWorkUuid,
+      planName: (primaryRecord && primaryRecord.planName) || base.planName,
       /* 以失败 Work 自己的店铺为准；任务行可能包含多个店铺 */
-      storeName: (primary && primary.storeName) || primaryRecord.storeName || base.storeName,
-      channel: primaryRecord.channel || '',
-      platformName: primaryRecord.platform || '',
-      recordId: (primary && primary.executeOrderUuid) || primaryRecord.exeOrderUuid || primaryRecord.id || '',
+      storeName: (primary && primary.storeName) || (primaryRecord && primaryRecord.storeName) || base.storeName,
+      channel: (primaryRecord && primaryRecord.channel) || '',
+      platformName: (primaryRecord && primaryRecord.platform) || '',
+      recordId: (primary && primary.executeOrderUuid) || (primaryRecord && (primaryRecord.exeOrderUuid || primaryRecord.id)) || '',
       /* 必须用失败详情里的 workUuid，不能用运行记录汇总行代替 */
-      executeOrderUuid: (primary && primary.executeOrderUuid) || primaryRecord.exeOrderUuid || '',
-      workUuid: (primary && primary.workUuid) || primaryRecord.workUuid || '',
+      executeOrderUuid: (primary && primary.executeOrderUuid) || (primaryRecord && primaryRecord.exeOrderUuid) || '',
+      workUuid: (primary && primary.workUuid) || (primaryRecord && primaryRecord.workUuid) || '',
       connectorName: primary ? primary.connectorName : '',
       flowName: primary ? primary.flowName : '',
-      bizStartTime: primaryRecord.bizStartTime || (primary && primary.bizStartTime) || '',
-      bizEndTime: primaryRecord.bizEndTime || (primary && primary.bizEndTime) || '',
+      bizStartTime: (primaryRecord && primaryRecord.bizStartTime) || (primary && primary.bizStartTime) || '',
+      bizEndTime: (primaryRecord && primaryRecord.bizEndTime) || (primary && primary.bizEndTime) || '',
       errCode: primary ? primary.errCode : '',
       errMessage: primary ? primary.errMessage : '',
       errDetail: primary ? primary.errDetail : '',
@@ -5149,7 +5279,7 @@
             planName: base.planName || '',
             storeName: meta.storeName,
             startTime: meta.startTime,
-            endTime: ''
+            endTime: meta.endTime || ''
           });
         });
         return list;
@@ -5207,10 +5337,12 @@
   }
 
   function ticketKeyForRow(row) {
-    const jobUuid = extractJobUuid(row);
+    const rowKey = row.getAttribute('data-row-key') || '';
+    const parsedKey = parseRunRecordKey(rowKey);
+    const keyId = parsedKey ? (parsedKey.childWorkUuid || parsedKey.exeOrderUuid) : extractJobUuid(row);
     const cells = rowCellMapByHeader(row);
     const dt = (cells['最近运行开始时间']?.match(/\d{4}-\d{2}-\d{2}/) || [])[0] || getCurrentDate() || '';
-    return `${getPortalTenantId()}|${jobUuid}|${dt}`;
+    return `${getPortalTenantId()}|${keyId}|${dt}`;
   }
 
   function updateTicketRowBtn(opTd, createdInfo) {
@@ -6438,12 +6570,15 @@
 
   function buildWorkCatalog(raw, ctx) {
     const map = new Map();
+    const scopedOrderUuid = ctx.isRunRecordRow && ctx.exeOrderUuid ? String(ctx.exeOrderUuid) : '';
     (Array.isArray(raw) ? raw : []).forEach(item => {
       const workUuid = clean(item.workUuid || item.value || '');
+      const execUuid = clean(item.executeOrderUuid || '');
       if (!workUuid) return;
+      if (scopedOrderUuid && execUuid && execUuid !== scopedOrderUuid) return;
       map.set(workUuid, {
         workUuid,
-        executeOrderUuid: clean(item.executeOrderUuid || ''),
+        executeOrderUuid: execUuid,
         failed: !!item.failed,
         startTime: ''
       });
@@ -6480,9 +6615,14 @@
     form.connectorName = option.label || '';
     form.connectorId = option.connectorId || '';
     const failed = failedItemsForConnector(option.label);
-    const primary = failed[0] || null;
-    /* 默认只选最新一条失败记录对应的 Work；全部 Work 仍在列表中可选 */
-    form.workUuids = primary && primary.workUuid ? [String(primary.workUuid)] : [];
+    const preferred = S.context && S.context.preferredWorkUuid ? String(S.context.preferredWorkUuid) : '';
+    const preferredFailed = preferred ? failed.find(item => String(item.workUuid || '') === preferred) : null;
+    const primary = preferredFailed || failed[0] || null;
+    const hasPreferredInCatalog = Boolean(preferred && (S.workCatalog || []).some(w => w.workUuid === preferred));
+    /* 默认只选最新一条失败记录对应的 Work（运行记录子行优先锁定当前子行）；全部 Work 仍在列表中可选 */
+    form.workUuids = preferredFailed
+      ? [String(preferredFailed.workUuid)]
+      : (hasPreferredInCatalog ? [preferred] : (primary && primary.workUuid ? [String(primary.workUuid)] : []));
     form.workUuid = form.workUuids[0] || '';
     const latestWorkStores = primary
       ? failed.filter(item => item.workUuid === primary.workUuid && item.storeName).map(item => item.storeName)
@@ -12216,6 +12356,25 @@
 
   /* 每次发版在数组首位追加新版本即可，首项 version 与顶部 VERSION 一致时升版自动弹出一次 */
   const CHANGELOG_RELEASES = [
+    {
+      version: 'v2.5.1',
+      date: '2026-12-03',
+      summary: '修复提工单在当天记录待运行时误带入昨天 Work 与报错、以及运行记录视图无法加载连接器和 Work 的问题。',
+      items: [
+        {
+          tag: 'fix',
+          title: '修复计划视图待运行任务误抓昨天 Work 与报错',
+          desc: '当天运行记录处于「待运行」(startTime 为空) 时正确锚定当日记录，优先只查当前运行日，不再错退回昨天执行订单拉出多余 Work ID。',
+          anchor: '#feat-ticket',
+        },
+        {
+          tag: 'fix',
+          title: '支持运行记录视图及展开子行一键提工单',
+          desc: '识别运行记录视图 parent-/child- 行键与计划 ID，直接通过 /job/record/work/list 与 /job/detail 加载当次执行 Work、内部连接器与店铺，展开子行默认锁定对应 Work。',
+          anchor: '#feat-ticket',
+        },
+      ],
+    },
     {
       version: 'v2.5.0',
       date: '2026-12-01',
