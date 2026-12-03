@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         取数宝后台助手
 // @namespace    https://dep.ai-indeed.com/qushubao-userscripts
-// @version      2.5.1
-// @description  任务运行记录日期 Tab 运行中徽章、店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 运维系统工单号直达 + 门户顶栏设置中心（按模块实时控制侵入与偏好配置）、信封工单历史（未读人工验证角标、已读/全部已读、后台静默同步）、问题反馈与新版本检测更新公告 + 计划管理下载「在用连接器导出」（含累计运行次数）与自定义字段 + 数据中心表字段导出 Excel（单表 / 连接器多 Sheet）与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
+// @version      2.6.0
+// @description  任务运行记录日期 Tab 运行中徽章、店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 侧栏「运行情况」与「异常聚类」可视化分析（24h并发执行机器人数、长耗时 TOP 10、绿蓝交替/重试变黄甘特图、仅最新失败 workId 聚类、一键换行复制全部店铺与 IndexedDB 分租户缓存） + 运维系统工单号直达 + 门户顶栏设置中心（按模块实时控制侵入与偏好配置）、信封工单历史、问题反馈与新版本检测更新公告 + 计划管理下载「在用连接器导出」 + 数据中心表字段导出 Excel 与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
 // @author       青藤 / 临夏
 // @icon         http://dep-cloud-fe-ops.ii-ai.tech/favicon.png
 // @match        https://dep.ai-indeed.com/*
@@ -11,6 +11,7 @@
 // @connect      ivy-reverie-vine.github.io
 // @updateURL    https://ivy-reverie-vine.github.io/qushubao-userscripts/qushubao-userscripts.user.js
 // @downloadURL  https://ivy-reverie-vine.github.io/qushubao-userscripts/qushubao-userscripts.user.js
+// @require      https://ivy-reverie-vine.github.io/qushubao-userscripts/vendor/echarts.min.js
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -30,7 +31,7 @@
   // 常量与配置
   // ═══════════════════════════════════════════════════════════════
   const LOG_TAG = '[qushubao-userscripts.user.js]';  // 控制台统一前缀，与脚本文件名一致
-  const VERSION = 'v2.5.1';            // 与头部 @version 保持一致，发版时同步修改
+  const VERSION = 'v2.6.0';            // 与头部 @version 保持一致，发版时同步修改
   const TASK_EXECUTE_ROUTE = /^\/mallQuan\/taskExecuteManagementV2/;  // 任务执行页路由，按此激活对应页面模块
   const TASK_MANAGEMENT_ROUTE = /^\/mallQuan\/taskManagement(?:\/|$)/; // 计划管理页路由
   const DATA_CENTER_ROUTE = /^\/mallQuan\/dataCenter/;                // 数据中心页路由
@@ -2654,12 +2655,20 @@
   // ═══════════════════════════════════════════════════════════════
   const SETTINGS_STORAGE_KEY = 'qsb_settings_v1';
   const SETTINGS_SYNC_INTERVAL_OPTIONS = [3, 5, 10, 15, 30];
+  const SETTINGS_CACHE_DAYS_OPTIONS = [0, 3, 7, 14, 30];
   const SETTINGS_MODULE_META = [
     {
       key: 'taskExecute',
       label: '任务运行记录',
       desc: '日期 Tab 运行中徽章、店铺筛选、报错外显、「机器人」列与一键提工单',
       route: TASK_EXECUTE_ROUTE,
+      scope: 'portal',
+    },
+    {
+      key: 'runAnalysis',
+      label: '运行情况与异常聚类',
+      desc: '在「计划中心 → 运行记录」下方注入「运行情况」与「异常聚类」菜单，提供并发/耗时/甘特图与最新异常聚类',
+      route: null,
       scope: 'portal',
     },
     {
@@ -2714,6 +2723,7 @@
       enabled: true,
       modules: {
         taskExecute: true,
+        runAnalysis: true,
         taskManagement: true,
         dataCenter: true,
         accountStore: true,
@@ -2726,6 +2736,7 @@
       },
       prefs: {
         errorPreload: true,
+        runAnalysisCacheDays: 7,
         ticketSilentSync: true,
         ticketSilentSyncMinutes: 5,
         autoCheckUpdate: true,
@@ -2763,6 +2774,9 @@
         if (k === 'ticketSilentSyncMinutes') {
           const n = Number(raw.prefs[k]);
           if (SETTINGS_SYNC_INTERVAL_OPTIONS.includes(n)) out.prefs[k] = n;
+        } else if (k === 'runAnalysisCacheDays') {
+          const n = Number(raw.prefs[k]);
+          if (SETTINGS_CACHE_DAYS_OPTIONS.includes(n)) out.prefs[k] = n;
         } else if (typeof raw.prefs[k] === 'boolean') {
           out.prefs[k] = raw.prefs[k];
         }
@@ -2803,6 +2817,12 @@
     return mins * 60 * 1000;
   }
 
+  function getRunAnalysisCacheDays() {
+    const raw = getSettingPref('runAnalysisCacheDays');
+    const n = Number(raw);
+    return SETTINGS_CACHE_DAYS_OPTIONS.includes(n) ? n : 7;
+  }
+
   function countDisabledModules(s = getSettings()) {
     return SETTINGS_MODULE_META.filter(m => s.modules[m.key] === false).length;
   }
@@ -2812,6 +2832,7 @@
     if (!isOpsHost()) {
       // 1. 立即同步当前页面的模块侵入状态（关闭即 teardown 还原，开启即 setup 注入）
       try { onRouteMaybeChanged(); } catch (_) { }
+      try { syncRunAnalysisModuleState(); } catch (_) { }
 
       // 2. 若关闭了运行记录报错自动预加载，立即中断进行中的预加载队列
       if (prevSettings?.prefs?.errorPreload !== false && next.prefs.errorPreload === false) {
@@ -2946,6 +2967,7 @@
   }
 
   function onRouteMaybeChanged() {
+    try { onRunAnalysisRouteChanged(); } catch (_) { }
     const def = matchPage();
     const activeDef = activePage ? activePage.def : null;
     if (def !== activeDef) leavePage();
@@ -8330,11 +8352,11 @@
   // ═══════════════════════════════════════════════════════════════
   onResponse('/job/record/new', {
     onRequest(body, url, reqContext) {
-      if (!isModuleEnabled('taskExecute')) return;
+      if (!isModuleEnabled('taskExecute') || raState.activeView || raState.internalL1Depth > 0) return;
       tryExtractDateFromBody(body, url, reqContext);
     },
     onResponse(data, url, reqContext) {
-      if (!isModuleEnabled('taskExecute')) return;
+      if (!isModuleEnabled('taskExecute') || raState.activeView || raState.internalL1Depth > 0) return;
       onListResponseReceived(data, url, reqContext); // 从响应体取记录，排队预加载
       syncDateRunningCounts();
     }
@@ -12357,6 +12379,31 @@
   /* 每次发版在数组首位追加新版本即可，首项 version 与顶部 VERSION 一致时升版自动弹出一次 */
   const CHANGELOG_RELEASES = [
     {
+      version: 'v2.6.0',
+      date: '2026-12-03',
+      summary: '在「计划中心 → 运行记录」下方新增「运行情况」与「异常聚类」两个可视化分析页面，支持 IndexedDB 分租户缓存与动态绘制。',
+      items: [
+        {
+          tag: 'feat',
+          title: '新增侧栏「运行情况」可视化大盘与甘特图',
+          desc: '展示计划维度成功率、全量 workId 纯计算耗时、24 小时瞬时峰值并发执行机器人数、长耗时 TOP 10 与按机器人分组的 24h 甘特图（成功绿蓝交替、失败后同订单重试成功染黄、未恢复失败染红、运行中染灰），自动覆盖日常/实时/回溯计划机器人并支持边采集边动态绘制。',
+          anchor: '#feat-run-analysis',
+        },
+        {
+          tag: 'feat',
+          title: '新增「异常聚类」独立视图与一行一店批量复制',
+          desc: '仅针对每个计划最新 workId 仍为失败的记录下钻 L4 流程块并按错误码+流程块聚类，提供错误码侧别分布环图、可点击侧别筛选卡、紧凑折叠手风琴及按换行符（一行一个）批量复制单聚类或全部筛选店铺名。',
+          anchor: '#feat-run-analysis',
+        },
+        {
+          tag: 'feat',
+          title: 'IndexedDB 本地快照缓存与设置中心配置',
+          desc: '按租户与日期隔离缓存运行事实，历史日期秒开、今日先出缓存再自动后台增量刷新；顶栏齿轮设置中心新增「运行情况与异常聚类」模块开关、缓存保留天数（关闭 / 3 / 7 / 14 / 30 天）与一键清空缓存。',
+          anchor: '#feat-portal-tools',
+        },
+      ],
+    },
+    {
       version: 'v2.5.1',
       date: '2026-12-03',
       summary: '修复提工单在当天记录待运行时误带入昨天 Work 与报错、以及运行记录视图无法加载连接器和 Work 的问题。',
@@ -13379,6 +13426,14 @@
     }
     .qsb-st-select:focus-visible { outline:2px solid #1677ff; outline-offset:1px; }
     .qsb-st-select:disabled { background:#f5f6f8; color:#9aa1ad; cursor:not-allowed; }
+    .qsb-st-inline-ctl { display:inline-flex; align-items:center; gap:6px; flex:none; }
+    .qsb-st-mini-btn {
+      height:30px; padding:0 10px; border:1px solid #d9dce3; border-radius:7px;
+      background:#fff; color:#4e5969; font-size:12px; cursor:pointer;
+      transition:background .12s, color .12s, border-color .12s;
+    }
+    .qsb-st-mini-btn:hover { background:#fff1f0; color:#cf1322; border-color:#ffa39e; }
+    .qsb-st-mini-btn:disabled { opacity:0.5; cursor:not-allowed; }
     .qsb-st-foot {
       padding:12px 18px; border-top:1px solid #f0f1f4; background:#fafbfc;
       display:flex; align-items:center; justify-content:space-between; gap:12px; flex:none;
@@ -13729,6 +13784,53 @@
         }),
       }));
 
+      const cacheCtl = document.createElement('div');
+      cacheCtl.className = 'qsb-st-inline-ctl';
+      const cacheSelect = document.createElement('select');
+      cacheSelect.id = 'qsb-st-pref-runAnalysisCacheDays';
+      cacheSelect.className = 'qsb-st-select';
+      cacheSelect.setAttribute('aria-label', '运行情况本地缓存天数');
+      cacheSelect.disabled = s.modules.runAnalysis === false || s.enabled === false;
+      for (const days of SETTINGS_CACHE_DAYS_OPTIONS) {
+        const opt = document.createElement('option');
+        opt.value = String(days);
+        opt.textContent = days === 0 ? '关闭缓存' : `保留 ${days} 天`;
+        if (Number(s.prefs.runAnalysisCacheDays) === days) opt.selected = true;
+        cacheSelect.appendChild(opt);
+      }
+      cacheSelect.value = String(getRunAnalysisCacheDays());
+      cacheSelect.addEventListener('change', () => {
+        const days = Number(cacheSelect.value);
+        updateSettings({ prefs: { runAnalysisCacheDays: days } });
+        if (days > 0) {
+          try { raCache.prune(days); } catch (_) { }
+        }
+        setSettingsStatusMsg(dialog, days === 0 ? '已关闭运行情况本地缓存' : `运行情况缓存保留天数已设为 ${days} 天`);
+      });
+      const clearCacheBtn = document.createElement('button');
+      clearCacheBtn.type = 'button';
+      clearCacheBtn.id = 'qsb-st-pref-clearRunAnalysisCache';
+      clearCacheBtn.className = 'qsb-st-mini-btn';
+      clearCacheBtn.textContent = '清空缓存';
+      clearCacheBtn.addEventListener('click', async () => {
+        clearCacheBtn.disabled = true;
+        try {
+          await raCache.clearAll();
+          setSettingsStatusMsg(dialog, '已清空全部运行情况本地缓存');
+        } catch (_) {
+          setSettingsStatusMsg(dialog, '清空缓存失败，请稍后重试');
+        } finally {
+          clearCacheBtn.disabled = false;
+        }
+      });
+      cacheCtl.appendChild(cacheSelect);
+      cacheCtl.appendChild(clearCacheBtn);
+      prefList.appendChild(buildSettingsRow({
+        label: '运行情况本地缓存天数',
+        desc: '按租户与日期在 IndexedDB 中缓存运行事实，历史日期秒开、今天先出缓存再自动增量更新；超期记录自动清理。',
+        control: cacheCtl,
+      }));
+
       prefList.appendChild(buildSettingsRow({
         label: '工单状态后台静默同步',
         desc: '页面可见且存在未完结工单与缓存登录态时，定时拉取运维状态并刷新顶栏红点。',
@@ -13984,7 +14086,3503 @@
     }
   }
 
+  // ═══════════════════════════════════════════════════════════════
+  // 功能 7：运行情况与异常聚类（侧栏双菜单注入 + IndexedDB 缓存 + 动态绘制）
+  // ═══════════════════════════════════════════════════════════════
+  const RA_STYLE_ID = 'qsb-ra-style';
+  const RA_ROOT_ID = 'qsb-ra-root';
+  const RA_DIALOG_ID = 'qsb-ra-detail-dialog';
+  const RA_NEG_WORDS_KEY = 'qsb_ra_negative_words_v1';
+  const RA_DB_NAME = 'qsb_run_analysis_cache_v1';
+  const RA_DB_STORE = 'daily_snapshots';
+  const RA_DB_VERSION = 1;
+  const RA_SNAPSHOT_SCHEMA = 2;
+  const RA_CONCURRENCY = 3;
+  const RA_REQ_STAGGER_MS = 80;
+  const RA_PROGRESS_THROTTLE_MS = 350;
+
+  const RA_SIDE_FLOW = '流程侧';
+  const RA_SIDE_PLATFORM = '平台侧';
+  const RA_SIDE_CUSTOMER = '客户侧';
+  const RA_SIDE_UNCLASSIFIED = '未分类';
+  const RA_SIDE_ORDER = [RA_SIDE_FLOW, RA_SIDE_PLATFORM, RA_SIDE_CUSTOMER, RA_SIDE_UNCLASSIFIED];
+  const RA_SIDE_COLORS = {
+    [RA_SIDE_FLOW]: '#f43f5e',
+    [RA_SIDE_PLATFORM]: '#8b5cf6',
+    [RA_SIDE_CUSTOMER]: '#0ea5e9',
+    [RA_SIDE_UNCLASSIFIED]: '#94a3b8',
+  };
+  const RA_GANTT_COLORS = {
+    altA: '#10b981',
+    altB: '#3b82f6',
+    recovered: '#f59e0b',
+    failed: '#f43f5e',
+    running: '#94a3b8',
+  };
+
+  function raEsc(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function raTodayBeijingStr(nowMs = Date.now()) {
+    const bj = new Date(nowMs + 8 * 3600000);
+    const y = bj.getUTCFullYear();
+    const m = String(bj.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(bj.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  function raNowBeijingText(nowMs = Date.now()) {
+    const bj = new Date(nowMs + 8 * 3600000);
+    const p2 = n => String(n).padStart(2, '0');
+    return `${bj.getUTCFullYear()}-${p2(bj.getUTCMonth() + 1)}-${p2(bj.getUTCDate())} `
+      + `${p2(bj.getUTCHours())}:${p2(bj.getUTCMinutes())}:${p2(bj.getUTCSeconds())}`;
+  }
+
+  function raStepDate(dateStr, deltaDays) {
+    const m = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const baseMs = m
+      ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+      : Date.UTC(
+        Number(raTodayBeijingStr().slice(0, 4)),
+        Number(raTodayBeijingStr().slice(5, 7)) - 1,
+        Number(raTodayBeijingStr().slice(8, 10))
+      );
+    const next = new Date(baseMs + (Number(deltaDays) || 0) * 86400000);
+    const p2 = n => String(n).padStart(2, '0');
+    return `${next.getUTCFullYear()}-${p2(next.getUTCMonth() + 1)}-${p2(next.getUTCDate())}`;
+  }
+
+  function raDateDiffDays(fromDateStr, toDateStr) {
+    const a = String(fromDateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const b = String(toDateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!a || !b) return 0;
+    const msA = Date.UTC(Number(a[1]), Number(a[2]) - 1, Number(a[3]));
+    const msB = Date.UTC(Number(b[1]), Number(b[2]) - 1, Number(b[3]));
+    return Math.round((msB - msA) / 86400000);
+  }
+
+  function raTimeStrToMs(s) {
+    const str = String(s || '').trim();
+    if (!str || str === '-' || str.length < 19) return null;
+    const iso = str.slice(0, 19).replace(' ', 'T');
+    const tail = str.slice(19).trim();
+    const tz = /(?:Z|[+-]\d{2}:\d{2})$/i.test(tail) ? tail : '+08:00';
+    const ms = Date.parse(iso + tz);
+    return Number.isFinite(ms) ? ms : null;
+  }
+
+  function raMsToBeijingHHMM(ms) {
+    const bj = new Date(ms + 8 * 3600000);
+    const p2 = n => String(n).padStart(2, '0');
+    return `${p2(bj.getUTCHours())}:${p2(bj.getUTCMinutes())}`;
+  }
+
+  function raHoursToHHMM(h) {
+    const v = Math.max(0, Math.min(24, Number(h) || 0));
+    const totalMin = Math.round(v * 60);
+    const hh = Math.floor(totalMin / 60);
+    const mm = totalMin % 60;
+    return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+  }
+
+  function raFormatDurHours(h) {
+    const totalMin = Math.max(1, Math.round((Number(h) || 0) * 60));
+    const hh = Math.floor(totalMin / 60);
+    const mm = totalMin % 60;
+    return hh > 0 ? `${hh}时${mm}分` : `${mm}分`;
+  }
+
+  function raParseNegativeWords(raw) {
+    if (!raw) return [];
+    const parts = Array.isArray(raw) ? raw : String(raw).split(/[,，\n]/);
+    const seen = [];
+    for (const p of parts) {
+      const s = String(p || '').trim();
+      if (s && !seen.includes(s)) seen.push(s);
+    }
+    return seen;
+  }
+
+  function raClassifyErrorSide(code) {
+    const c = String(code || '').trim();
+    if (!c || c === '0000' || c === '0') return RA_SIDE_UNCLASSIFIED;
+    if (/^\d{4}$/.test(c)) {
+      if (c[0] === '3') return RA_SIDE_FLOW;
+      if (c[0] === '2') return RA_SIDE_PLATFORM;
+      if (c[0] === '1') return RA_SIDE_CUSTOMER;
+    }
+    return RA_SIDE_UNCLASSIFIED;
+  }
+
+  function raClassifyWorkStatus(rpaStatus, startTime, endTime) {
+    const st = rpaStatus == null ? '' : String(rpaStatus).trim();
+    const sStr = String(startTime || '').trim();
+    const eStr = String(endTime || '').trim();
+    const hasStart = Boolean(sStr && sStr !== '-');
+    const hasEnd = Boolean(eStr && eStr !== '-');
+    const isFailed = st === '3' || st === '4' || st === '失败';
+    let isPending = false;
+    if (isFailed || st === '1' || st === '5') {
+      isPending = false;
+    } else if (st === '2') {
+      isPending = true;
+    } else {
+      isPending = !hasStart && !hasEnd;
+    }
+    const isRunning = !isFailed && !isPending && (st === '1' || (hasStart && !hasEnd));
+    const isUnknown = !isFailed && !isPending && !isRunning && st !== '5';
+    return { isFailed, isPending, isRunning, isUnknown };
+  }
+
+  function raBuildL1Fingerprint(rec) {
+    if (!rec || typeof rec !== 'object') return '';
+    return [
+      String(rec.lastStartTime || ''),
+      String(rec.lastEndTime || ''),
+      String(rec.rpaStatus == null ? '' : rec.rpaStatus),
+      String(rec.fileCollectionStatus == null ? '' : rec.fileCollectionStatus),
+      String(rec.fileCollectionErrorCount == null ? '' : rec.fileCollectionErrorCount),
+      String(rec.dbStatus == null ? '' : rec.dbStatus),
+    ].join('|');
+  }
+
+  function raIsPlanTerminal(planRec) {
+    if (!planRec || typeof planRec !== 'object') return false;
+    const st = String(planRec.rpaStatus == null ? '' : planRec.rpaStatus).trim();
+    if (st !== '3' && st !== '4' && st !== '5') return false;
+    const works = Array.isArray(planRec.works) ? planRec.works : [];
+    for (const w of works) {
+      const ws = raClassifyWorkStatus(w.rpaStatus, w.startTime, w.endTime);
+      if (ws.isRunning || ws.isPending) return false;
+    }
+    if (planRec.l4Status === 'missing' || planRec.l4Status === 'pending') return false;
+    return true;
+  }
+
+  function raWorkCompareKey(w) {
+    const sMs = raTimeStrToMs(w?.startTime);
+    const eMs = raTimeStrToMs(w?.endTime);
+    const primary = sMs != null ? sMs : (eMs != null ? eMs : -Infinity);
+    const secondary = eMs != null ? eMs : -Infinity;
+    return [primary, secondary, String(w?.workUuid || '')];
+  }
+
+  function raCompareWorkKeys(a, b) {
+    if (a[0] !== b[0]) return a[0] < b[0] ? -1 : 1;
+    if (a[1] !== b[1]) return a[1] < b[1] ? -1 : 1;
+    if (a[2] !== b[2]) return a[2] < b[2] ? -1 : 1;
+    return 0;
+  }
+
+  function raPickPlanLatestWork(planRec) {
+    const works = Array.isArray(planRec?.works) ? planRec.works : [];
+    if (!works.length) return null;
+    // 若有正在运行的工作项，优先视其为最新状态
+    const running = works.filter(w => {
+      const ws = raClassifyWorkStatus(w.rpaStatus, w.startTime, w.endTime);
+      return ws.isRunning;
+    });
+    if (running.length) {
+      return running.reduce((best, cur) =>
+        raCompareWorkKeys(raWorkCompareKey(cur), raWorkCompareKey(best)) > 0 ? cur : best
+      );
+    }
+    // 按 (startMs, endMs, workUuid) 取最新；若全部无时间戳且有待运行，则取第一条待运行
+    const withTime = works.filter(w => raTimeStrToMs(w.startTime) != null || raTimeStrToMs(w.endTime) != null);
+    if (withTime.length) {
+      const latestTimed = withTime.reduce((best, cur) =>
+        raCompareWorkKeys(raWorkCompareKey(cur), raWorkCompareKey(best)) > 0 ? cur : best
+      );
+      // 若 L1 明确为待运行(2)且存在未开始的待运行尝试，按待运行处理
+      if (String(planRec.rpaStatus || '') === '2') {
+        const pend = works.find(w => raClassifyWorkStatus(w.rpaStatus, w.startTime, w.endTime).isPending);
+        if (pend) return pend;
+      }
+      return latestTimed;
+    }
+    return works[works.length - 1];
+  }
+
+  /**
+   * 合并单台机器人的重叠时段，避免同一台机器在同一时刻被重复计为多台并发。
+   */
+  function raMergeIntervals(intervals) {
+    if (!intervals.length) return [];
+    const sorted = intervals.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const merged = [sorted[0].slice()];
+    for (let i = 1; i < sorted.length; i++) {
+      const prev = merged[merged.length - 1];
+      const cur = sorted[i];
+      if (cur[0] <= prev[1]) {
+        if (cur[1] > prev[1]) prev[1] = cur[1];
+      } else {
+        merged.push(cur.slice());
+      }
+    }
+    return merged;
+  }
+
+  /**
+   * 计算 24 小时每小时的并发执行机器人数（扫描线精确瞬时峰值 + 该小时活跃去重台数）。
+   */
+  function raComputeHourlyRobotConcurrency(workItems, dateStr, fetchedAtMs) {
+    const dayStartMs = raTimeStrToMs(`${dateStr} 00:00:00`);
+    const result = [];
+    for (let h = 0; h < 24; h++) {
+      const HH = String(h).padStart(2, '0');
+      result.push({
+        hour: h,
+        label: `${HH}:00`,
+        slot: `${HH}:00~${HH}:59`,
+        peakRobots: 0,
+        peakTime: '',
+        activeRobots: 0,
+      });
+    }
+    if (dayStartMs == null) return result;
+    const dayEndMs = dayStartMs + 24 * 3600000;
+
+    // 按机器人聚合时段并合并重叠区间
+    const intervalsByBot = new Map();
+    for (const w of workItems) {
+      if (w.isPending) continue;
+      const sMs = raTimeStrToMs(w.startTime);
+      if (sMs == null) continue;
+      let eMs = raTimeStrToMs(w.endTime);
+      if (eMs == null) {
+        if (!w.isRunning || fetchedAtMs == null) continue;
+        eMs = fetchedAtMs;
+      }
+      if (eMs <= sMs) {
+        const elSec = Number(w.elapsedTime) || 0;
+        eMs = sMs + Math.max(elSec, 1) * 1000;
+      }
+      const cs = Math.max(dayStartMs, sMs);
+      const ce = Math.min(dayEndMs, eMs);
+      if (ce <= cs) continue;
+      const botKey = String(w.botName || '未知机器人').trim() || '未知机器人';
+      if (!intervalsByBot.has(botKey)) intervalsByBot.set(botKey, []);
+      intervalsByBot.get(botKey).push([cs, ce]);
+    }
+
+    const mergedByBot = new Map();
+    intervalsByBot.forEach((list, botKey) => {
+      mergedByBot.set(botKey, raMergeIntervals(list));
+    });
+
+    for (let h = 0; h < 24; h++) {
+      const hStart = dayStartMs + h * 3600000;
+      const hEnd = hStart + 3600000;
+      const events = [];
+      let activeCount = 0;
+
+      mergedByBot.forEach(intervals => {
+        let botActiveInHour = false;
+        for (const [s, e] of intervals) {
+          if (e <= hStart || s >= hEnd) continue;
+          botActiveInHour = true;
+          const segS = Math.max(hStart, s);
+          const segE = Math.min(hEnd, e);
+          if (segE > segS) {
+            events.push([segS, 1]);
+            events.push([segE, -1]);
+          }
+        }
+        if (botActiveInHour) activeCount++;
+      });
+
+      // 同一时间戳先出(-1)后进(+1)，无缝衔接不误计并发
+      events.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      let cur = 0;
+      let peak = 0;
+      let peakTs = null;
+      for (const [ts, delta] of events) {
+        cur += delta;
+        if (cur > peak) {
+          peak = cur;
+          peakTs = ts;
+        }
+      }
+      result[h].peakRobots = peak;
+      result[h].activeRobots = activeCount;
+      result[h].peakTime = peakTs != null ? raMsToBeijingHHMM(peakTs) : '';
+    }
+    return result;
+  }
+
+  /**
+   * 纯计算：从单日快照派生全套指标、图表数据、甘特染色与最新 workId 异常聚类。
+   */
+  function raAnalyzeSnapshot(snapshot, { negativeWords = '' } = {}) {
+    const empty = {
+      date: snapshot?.date || '',
+      tenantId: snapshot?.tenantId || '',
+      tenantName: snapshot?.tenantName || '',
+      fetchedAt: snapshot?.fetchedAt || '',
+      complete: Boolean(snapshot?.complete),
+      partial: Boolean(snapshot?.partial),
+      robotLabel: '当前绑定机器人（名称）',
+      negativeWords: [],
+      negativeFilteredCount: 0,
+      planStats: {
+        total: 0, success: 0, failed: 0, running: 0, pending: 0, unknown: 0,
+        finished: 0, successRate: null,
+      },
+      durationStats: {
+        totalWorks: 0,
+        totalRuntimeSeconds: 0,
+        totalRuntimeHours: '0.00',
+        earliestStart: '-',
+        latestEnd: '-',
+        totalSpanHours: '0.00',
+        concurrencyMultiplier: '1.0',
+        topDurationTasks: [],
+      },
+      hourlyRobots: raComputeHourlyRobotConcurrency([], snapshot?.date || raTodayBeijingStr(), null),
+      peakHourSummary: null,
+      ganttEntries: [],
+      ganttBotNames: [],
+      uniqueBotsCount: 0,
+      uniqueStoresCount: 0,
+      errorClusters: [],
+      errorSideStats: RA_SIDE_ORDER.map(side => ({ side, count: 0, clusterCount: 0, topCodes: [] })),
+      totalFailedBlocks: 0,
+      failedLatestWorkCount: 0,
+      l4PendingCount: 0,
+      l4MissingCount: 0,
+      warnings: Array.isArray(snapshot?.warnings) ? snapshot.warnings.slice() : [],
+    };
+    if (!snapshot || !snapshot.planRecords || typeof snapshot.planRecords !== 'object') return empty;
+
+    const negWords = raParseNegativeWords(negativeWords);
+    const allPlans = Object.values(snapshot.planRecords);
+    let negativeFilteredCount = 0;
+    const keptPlans = [];
+    for (const p of allPlans) {
+      const name = String(p?.jobName || '');
+      if (negWords.length && negWords.some(wd => name.includes(wd))) {
+        negativeFilteredCount++;
+        continue;
+      }
+      keptPlans.push(p);
+    }
+
+    const fetchedAtMs = raTimeStrToMs(snapshot.fetchedAt) || Date.now();
+    const dayStartMs = raTimeStrToMs(`${snapshot.date} 00:00:00`);
+    const HOUR = 3600000;
+
+    // 1. 展平全部工作项（保留全部 workId 用于耗时、并发与甘特）
+    const allWorks = [];
+    const botSet = new Set();
+    const storeSet = new Set();
+    let hasExecRobot = false;
+    let hasDisplayRobot = false;
+
+    const planStats = { total: keptPlans.length, success: 0, failed: 0, running: 0, pending: 0, unknown: 0, finished: 0, successRate: null };
+    const latestFailedPlans = []; // { planRec, latestWork }
+    let l4PendingCount = 0;
+    let l4MissingCount = 0;
+
+    for (const p of keptPlans) {
+      const works = Array.isArray(p.works) ? p.works : [];
+      for (const rawW of works) {
+        const ws = raClassifyWorkStatus(rawW.rpaStatus, rawW.startTime, rawW.endTime);
+        const sMs = raTimeStrToMs(rawW.startTime);
+        const eMs = raTimeStrToMs(rawW.endTime);
+        let elapsed = Number(rawW.elapsedTime);
+        if (!Number.isFinite(elapsed) || elapsed < 0) elapsed = 0;
+        if (elapsed === 0 && sMs != null && eMs != null && eMs > sMs) {
+          elapsed = Math.round((eMs - sMs) / 1000);
+        }
+        const rawBot = String(rawW.botName || '').trim();
+        const planBot = String(p.botName || '').trim();
+        const botName = (rawBot && rawBot !== '-' && rawBot !== '未知机器人')
+          ? rawBot
+          : ((planBot && planBot !== '-' && planBot !== '未知机器人') ? planBot : '未知机器人');
+        if (rawW.robotSource === 'execution_robot') hasExecRobot = true;
+        else if (botName !== '未知机器人') hasDisplayRobot = true;
+        if (botName !== '未知机器人') botSet.add(botName);
+
+        const storeStr = String(rawW.storeName || p.storeName || '-').trim();
+        if (storeStr && storeStr !== '-') {
+          storeStr.split(/[,，]/).forEach(st => {
+            const cleaned = st.trim();
+            if (cleaned && cleaned !== '-') storeSet.add(cleaned);
+          });
+        }
+
+        allWorks.push({
+          workUuid: String(rawW.workUuid || ''),
+          exeOrderUuid: String(rawW.exeOrderUuid || ''),
+          jobUuid: String(p.jobUuid || ''),
+          planId: String(p.planId || ''),
+          jobName: String(rawW.jobName || p.jobName || '-'),
+          storeName: storeStr || '-',
+          botName,
+          startTime: String(rawW.startTime || '-'),
+          endTime: String(rawW.endTime || '-'),
+          elapsedTime: elapsed,
+          rpaStatus: rawW.rpaStatus == null ? '' : String(rawW.rpaStatus),
+          fileCollectionStatus: rawW.fileCollectionStatus,
+          isFailed: ws.isFailed,
+          isPending: ws.isPending,
+          isRunning: ws.isRunning,
+          isUnknown: ws.isUnknown,
+          recovered: false,
+        });
+      }
+
+      // 计划级最新状态（成功率维度 = 总计划数）
+      const latestW = raPickPlanLatestWork(p);
+      const stInfo = latestW
+        ? raClassifyWorkStatus(latestW.rpaStatus, latestW.startTime, latestW.endTime)
+        : raClassifyWorkStatus(p.rpaStatus, p.lastStartTime, p.lastEndTime);
+
+      if (stInfo.isFailed) {
+        planStats.failed++;
+        latestFailedPlans.push({ planRec: p, latestWork: latestW });
+        if (p.l4Status === 'pending') l4PendingCount++;
+        else if (p.l4Status === 'missing') l4MissingCount++;
+      } else if (stInfo.isRunning) {
+        planStats.running++;
+      } else if (stInfo.isPending) {
+        planStats.pending++;
+      } else if (stInfo.isUnknown) {
+        planStats.unknown++;
+      } else {
+        planStats.success++;
+      }
+
+      // 兜底把无 work 计划里的店铺/机器人也计入覆盖
+      if (!works.length) {
+        const bName = String(p.botName || '').trim();
+        if (bName && bName !== '-' && bName !== '未知机器人') {
+          botSet.add(bName);
+          hasDisplayRobot = true;
+        }
+        const sStr = String(p.storeName || '').trim();
+        if (sStr && sStr !== '-') {
+          sStr.split(/[,，]/).forEach(st => {
+            const cleaned = st.trim();
+            if (cleaned && cleaned !== '-') storeSet.add(cleaned);
+          });
+        }
+      }
+    }
+
+    planStats.finished = planStats.success + planStats.failed;
+    planStats.successRate = planStats.finished > 0
+      ? Math.round((planStats.success / planStats.finished) * 100)
+      : null;
+
+    // 2. 判定同一 exeOrderUuid 内「失败后重试成功」→ recovered = true（甘特染黄色）
+    const latestSuccessByOrder = new Map();
+    for (const w of allWorks) {
+      if (!w.exeOrderUuid || w.exeOrderUuid === '-') continue;
+      if (w.isFailed || w.isPending || w.isRunning || w.isUnknown) continue;
+      const key = raWorkCompareKey(w);
+      const prev = latestSuccessByOrder.get(w.exeOrderUuid);
+      if (!prev || raCompareWorkKeys(key, prev.key) > 0) {
+        latestSuccessByOrder.set(w.exeOrderUuid, { key, workUuid: w.workUuid });
+      }
+    }
+    for (const w of allWorks) {
+      if (!w.isFailed || !w.exeOrderUuid || w.exeOrderUuid === '-') continue;
+      const succ = latestSuccessByOrder.get(w.exeOrderUuid);
+      if (!succ) continue;
+      const failKey = raWorkCompareKey(w);
+      // 同一订单存在更晚（或非同 workUuid 且不早于）的成功尝试 → 标记已重试恢复
+      if (succ.workUuid !== w.workUuid && (failKey[0] <= succ.key[0] || raCompareWorkKeys(failKey, succ.key) < 0)) {
+        w.recovered = true;
+      }
+    }
+
+    // 3. 耗时统计 + 全天跨度 + 长耗时 TOP 10（基于全部 workId）
+    let totalRuntimeSeconds = 0;
+    let minStartMs = Infinity;
+    let maxEndMs = -Infinity;
+    let earliestStart = '-';
+    let latestEnd = '-';
+
+    for (const w of allWorks) {
+      totalRuntimeSeconds += w.elapsedTime;
+      const sMs = raTimeStrToMs(w.startTime);
+      const eMs = raTimeStrToMs(w.endTime);
+      if (sMs != null && sMs < minStartMs) {
+        minStartMs = sMs;
+        earliestStart = w.startTime;
+      }
+      if (eMs != null && eMs > maxEndMs) {
+        maxEndMs = eMs;
+        latestEnd = w.endTime;
+      }
+    }
+    const spanHoursNum = (minStartMs < Infinity && maxEndMs > -Infinity && maxEndMs >= minStartMs)
+      ? (maxEndMs - minStartMs) / HOUR
+      : 0;
+    const runtimeHoursNum = totalRuntimeSeconds / 3600;
+    const concurrencyMultiplier = (spanHoursNum > 0 && runtimeHoursNum > 0)
+      ? (runtimeHoursNum / spanHoursNum).toFixed(1)
+      : '1.0';
+
+    const topDurationTasks = allWorks
+      .filter(w => w.elapsedTime > 0)
+      .slice()
+      .sort((a, b) => b.elapsedTime - a.elapsedTime)
+      .slice(0, 10)
+      .map(w => ({
+        jobName: w.jobName,
+        storeName: w.storeName,
+        botName: w.botName,
+        elapsedSeconds: w.elapsedTime,
+        elapsedMinutes: (w.elapsedTime / 60).toFixed(1),
+        startTime: w.startTime,
+        endTime: w.endTime,
+        isFailed: w.isFailed,
+        recovered: w.recovered,
+        isRunning: w.isRunning,
+      }));
+
+    // 4. 24小时并发执行机器人数（扫描线瞬时峰值）
+    const hourlyRobots = raComputeHourlyRobotConcurrency(allWorks, snapshot.date, fetchedAtMs);
+    let peakHourSummary = null;
+    for (const item of hourlyRobots) {
+      if (item.peakRobots > 0 && (!peakHourSummary || item.peakRobots > peakHourSummary.peakRobots)) {
+        peakHourSummary = item;
+      }
+    }
+
+    // 5. 甘特条目（全量非待运行 workId，失败未恢复红 / 失败已重试成功黄 / 成功蓝青交替 / 运行中灰）
+    const byBot = new Map();
+    for (const w of allWorks) {
+      if (w.isPending) continue;
+      const sMs = raTimeStrToMs(w.startTime);
+      if (sMs == null) continue;
+      const eMs = raTimeStrToMs(w.endTime);
+      const observedEndMs = eMs != null ? eMs : (w.isRunning ? fetchedAtMs : null);
+      if (observedEndMs == null) continue;
+      const baseMs = dayStartMs != null ? dayStartMs : raTimeStrToMs(`${w.startTime.slice(0, 10)} 00:00:00`);
+      if (baseMs == null) continue;
+      if (eMs == null && (observedEndMs <= sMs || observedEndMs <= baseMs || sMs >= baseMs + 24 * HOUR)) continue;
+
+      const startH = Math.max(0, Math.min(24, (sMs - baseMs) / HOUR));
+      let endH = Math.max(0, Math.min(24, (observedEndMs - baseMs) / HOUR));
+      let durH = Math.max(0, (observedEndMs - sMs) / HOUR);
+      if (endH <= startH) {
+        const elH = (Number(w.elapsedTime) || 0) / 3600;
+        durH = elH > 0 ? elH : 1 / 60;
+        endH = Math.min(24, startH + durH);
+        if (endH <= startH) endH = Math.min(24, startH + 1 / 60);
+      }
+
+      const bot = w.botName || '未知机器人';
+      if (!byBot.has(bot)) byBot.set(bot, []);
+      byBot.get(bot).push({
+        workUuid: w.workUuid,
+        exeOrderUuid: w.exeOrderUuid,
+        jobName: w.jobName,
+        storeName: w.storeName,
+        botName: bot,
+        startTime: w.startTime,
+        endTime: w.endTime,
+        observedUntil: eMs == null ? snapshot.fetchedAt : '',
+        startH,
+        endH,
+        durH,
+        failed: w.isFailed,
+        recovered: w.recovered,
+        running: w.isRunning,
+        unknown: w.isUnknown,
+      });
+    }
+
+    const ganttBotNames = Array.from(byBot.keys()).sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true }));
+    const ganttEntries = [];
+    ganttBotNames.forEach((bot, rowIdx) => {
+      const list = byBot.get(bot);
+      list.sort((a, b) => (a.startH === b.startH ? a.endH - b.endH : a.startH - b.startH));
+      let succIdx = 0;
+      list.forEach(it => {
+        it.row = rowIdx;
+        if (it.failed) {
+          it.color = it.recovered ? RA_GANTT_COLORS.recovered : RA_GANTT_COLORS.failed;
+        } else if (it.running || it.unknown) {
+          it.color = RA_GANTT_COLORS.running;
+        } else {
+          it.color = (succIdx % 2 === 0) ? RA_GANTT_COLORS.altA : RA_GANTT_COLORS.altB;
+          succIdx++;
+        }
+        ganttEntries.push(it);
+      });
+    });
+
+    // 6. 异常聚类（仅每个计划最新失败 workId！）
+    const clusterMap = new Map();
+    const sideCounts = {};
+    const sideCodeCounts = {};
+    RA_SIDE_ORDER.forEach(s => { sideCounts[s] = 0; sideCodeCounts[s] = {}; });
+    let totalFailedBlocks = 0;
+
+    const addClusterHit = ({ errCode, blockName, errMessage, shopName, jobName, botName, dbMsg, description, workUuid, runTimes }) => {
+      const code = String(errCode || 'E_UNKNOWN').trim() || 'E_UNKNOWN';
+      const bName = String(blockName || '-').trim() || '-';
+      const side = raClassifyErrorSide(code);
+      const key = `${code}::${bName}`;
+      if (!clusterMap.has(key)) {
+        clusterMap.set(key, {
+          key,
+          errCode: code,
+          side,
+          blockName: bName,
+          errMessage: String(errMessage || '').trim() || String(description || '').trim().slice(0, 80) || '执行异常',
+          count: 0,
+          affectedShops: new Set(),
+          affectedPlans: new Set(),
+          dbMsgs: new Set(),
+          sampleDesc: String(description || errMessage || '').trim(),
+          sampleMeta: { jobName, shopName, botName, workUuid, runTimes: Number(runTimes) || 0, dbMsg: String(dbMsg || '').trim() },
+        });
+      }
+      const c = clusterMap.get(key);
+      c.count++;
+      totalFailedBlocks++;
+      sideCounts[side] = (sideCounts[side] || 0) + 1;
+      sideCodeCounts[side][code] = (sideCodeCounts[side][code] || 0) + 1;
+      const s = String(shopName || '').trim();
+      if (s && s !== '-') c.affectedShops.add(s);
+      const j = String(jobName || '').trim();
+      if (j && j !== '-') c.affectedPlans.add(j);
+      const dm = String(dbMsg || '').trim();
+      if (dm && dm !== '#无文件') c.dbMsgs.add(dm);
+      if (!c.sampleDesc && (description || errMessage)) {
+        c.sampleDesc = String(description || errMessage).trim();
+      }
+    };
+
+    for (const { planRec, latestWork } of latestFailedPlans) {
+      const blocks = Array.isArray(planRec.latestFailedBlocks) ? planRec.latestFailedBlocks : [];
+      if (blocks.length) {
+        for (const b of blocks) {
+          addClusterHit({
+            errCode: b.errCode || 'E_UNKNOWN',
+            blockName: b.blockName || b.appName || '-',
+            errMessage: b.errMessage || '',
+            shopName: b.shopName || latestWork?.storeName || planRec.storeName || '-',
+            jobName: planRec.jobName || latestWork?.jobName || '-',
+            botName: latestWork?.botName || planRec.botName || '未知机器人',
+            dbMsg: b.dbMsg || '',
+            description: b.description || '',
+            workUuid: String(latestWork?.workUuid || planRec.latestWorkUuid || ''),
+            runTimes: b.runTimes || 0,
+          });
+        }
+      } else if (planRec.l4Status !== 'pending') {
+        // L4 已查完但无失败块（如被停止、心跳丢失或采集未就绪）→ 归入兜底聚类，不静默丢失
+        const stCode = String(latestWork?.rpaStatus || planRec.rpaStatus || '');
+        const isStopped = stCode === '4';
+        addClusterHit({
+          errCode: isStopped ? 'E_STOPPED' : 'E_COLLECT_FAIL',
+          blockName: isStopped ? '任务被停止' : '文件采集',
+          errMessage: isStopped ? '任务执行被人工或系统停止，无异常流程块' : '未获取到异常流程块明细（可能心跳丢失或文件采集异常）',
+          shopName: latestWork?.storeName || planRec.storeName || '-',
+          jobName: planRec.jobName || latestWork?.jobName || '-',
+          botName: latestWork?.botName || planRec.botName || '未知机器人',
+          dbMsg: '',
+          description: `rpaStatus=${stCode || '-'}, fileCollectionStatus=${latestWork?.fileCollectionStatus ?? '-'}, workUuid=${latestWork?.workUuid || '-'}`,
+          workUuid: String(latestWork?.workUuid || planRec.latestWorkUuid || ''),
+          runTimes: Number(latestWork?.elapsedTime) || 0,
+        });
+      }
+    }
+
+    const errorClusters = Array.from(clusterMap.values())
+      .map(c => ({
+        key: c.key,
+        errCode: c.errCode,
+        side: c.side,
+        blockName: c.blockName,
+        errMessage: c.errMessage,
+        count: c.count,
+        affectedShops: Array.from(c.affectedShops),
+        affectedPlans: Array.from(c.affectedPlans),
+        dbMsgs: Array.from(c.dbMsgs),
+        sampleDesc: c.sampleDesc,
+        sampleMeta: c.sampleMeta,
+      }))
+      .sort((a, b) => b.count - a.count || b.affectedPlans.length - a.affectedPlans.length || a.errCode.localeCompare(b.errCode));
+
+    const sideClusterCount = {};
+    RA_SIDE_ORDER.forEach(s => { sideClusterCount[s] = 0; });
+    errorClusters.forEach(c => { sideClusterCount[c.side] = (sideClusterCount[c.side] || 0) + 1; });
+
+    const errorSideStats = RA_SIDE_ORDER.map(side => ({
+      side,
+      count: sideCounts[side] || 0,
+      clusterCount: sideClusterCount[side] || 0,
+      color: RA_SIDE_COLORS[side],
+      topCodes: Object.entries(sideCodeCounts[side] || {})
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5),
+    }));
+
+    const robotLabel = hasExecRobot && !hasDisplayRobot
+      ? '执行机器人'
+      : '当前绑定机器人（名称）';
+
+    return {
+      date: snapshot.date,
+      tenantId: snapshot.tenantId || '',
+      tenantName: snapshot.tenantName || '',
+      fetchedAt: snapshot.fetchedAt || '',
+      complete: Boolean(snapshot.complete),
+      partial: Boolean(snapshot.partial),
+      robotLabel,
+      negativeWords: negWords,
+      negativeFilteredCount,
+      planStats,
+      durationStats: {
+        totalWorks: allWorks.length,
+        totalRuntimeSeconds,
+        totalRuntimeHours: runtimeHoursNum.toFixed(2),
+        earliestStart,
+        latestEnd,
+        totalSpanHours: spanHoursNum.toFixed(2),
+        concurrencyMultiplier,
+        topDurationTasks,
+      },
+      hourlyRobots,
+      peakHourSummary,
+      ganttEntries,
+      ganttBotNames,
+      uniqueBotsCount: botSet.size,
+      uniqueStoresCount: storeSet.size,
+      errorClusters,
+      errorSideStats,
+      totalFailedBlocks,
+      failedLatestWorkCount: latestFailedPlans.length,
+      l4PendingCount,
+      l4MissingCount,
+      warnings: Array.isArray(snapshot.warnings) ? snapshot.warnings.slice() : [],
+    };
+  }
+
+  // ── IndexedDB 缓存仓储（按 tenantId::YYYY-MM-DD 隔离，按配置天数自动淘汰） ──
+  const raCache = (() => {
+    let dbPromise = null;
+
+    function isAvailable() {
+      try {
+        return typeof indexedDB !== 'undefined' && indexedDB !== null;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function openDb() {
+      if (!isAvailable()) return Promise.resolve(null);
+      if (dbPromise) return dbPromise;
+      dbPromise = new Promise(resolve => {
+        try {
+          const req = indexedDB.open(RA_DB_NAME, RA_DB_VERSION);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(RA_DB_STORE)) {
+              const store = db.createObjectStore(RA_DB_STORE, { keyPath: 'cacheKey' });
+              store.createIndex('date', 'date', { unique: false });
+              store.createIndex('tenantId', 'tenantId', { unique: false });
+            }
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => { dbPromise = null; resolve(null); };
+        } catch (_) {
+          dbPromise = null;
+          resolve(null);
+        }
+      });
+      return dbPromise;
+    }
+
+    function makeKey(tenantId, date) {
+      return `${String(tenantId || 'default')}::${String(date || '')}`;
+    }
+
+    async function get(tenantId, date) {
+      const days = getRunAnalysisCacheDays();
+      if (days <= 0 || !date) return null;
+      const db = await openDb();
+      if (!db) return null;
+      return new Promise(resolve => {
+        try {
+          const tx = db.transaction(RA_DB_STORE, 'readonly');
+          const req = tx.objectStore(RA_DB_STORE).get(makeKey(tenantId, date));
+          req.onsuccess = () => {
+            const rec = req.result || null;
+            if (!rec || rec.schemaVersion !== RA_SNAPSHOT_SCHEMA) {
+              resolve(null);
+              return;
+            }
+            const ageDays = raDateDiffDays(rec.date, raTodayBeijingStr());
+            if (ageDays >= days) {
+              resolve(null);
+              return;
+            }
+            resolve(rec);
+          };
+          req.onerror = () => resolve(null);
+        } catch (_) {
+          resolve(null);
+        }
+      });
+    }
+
+    async function prune(maxDays) {
+      const days = Number(maxDays);
+      if (!Number.isFinite(days) || days <= 0) return 0;
+      const db = await openDb();
+      if (!db) return 0;
+      const today = raTodayBeijingStr();
+      return new Promise(resolve => {
+        let deleted = 0;
+        try {
+          const tx = db.transaction(RA_DB_STORE, 'readwrite');
+          const store = tx.objectStore(RA_DB_STORE);
+          const req = store.openCursor();
+          req.onsuccess = () => {
+            const cursor = req.result;
+            if (!cursor) { resolve(deleted); return; }
+            const rec = cursor.value;
+            const ageDays = raDateDiffDays(rec?.date, today);
+            if (!rec || rec.schemaVersion !== RA_SNAPSHOT_SCHEMA || ageDays >= days) {
+              cursor.delete();
+              deleted++;
+            }
+            cursor.continue();
+          };
+          req.onerror = () => resolve(deleted);
+        } catch (_) {
+          resolve(deleted);
+        }
+      });
+    }
+
+    async function put(snapshot) {
+      const days = getRunAnalysisCacheDays();
+      if (days <= 0 || !snapshot || !snapshot.date) return false;
+      const db = await openDb();
+      if (!db) return false;
+      const record = {
+        ...snapshot,
+        cacheKey: makeKey(snapshot.tenantId, snapshot.date),
+        schemaVersion: RA_SNAPSHOT_SCHEMA,
+        savedAt: Date.now(),
+      };
+      const ok = await new Promise(resolve => {
+        try {
+          const tx = db.transaction(RA_DB_STORE, 'readwrite');
+          tx.objectStore(RA_DB_STORE).put(record);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+        } catch (_) {
+          resolve(false);
+        }
+      });
+      if (ok) {
+        try { await prune(days); } catch (_) { }
+      }
+      return ok;
+    }
+
+    async function clearAll() {
+      const db = await openDb();
+      if (!db) return true;
+      return new Promise(resolve => {
+        try {
+          const tx = db.transaction(RA_DB_STORE, 'readwrite');
+          tx.objectStore(RA_DB_STORE).clear();
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+        } catch (_) {
+          resolve(false);
+        }
+      });
+    }
+
+    return { get, put, prune, clearAll, makeKey };
+  })();
+
+  // ── 采集引擎（L1 → L2 → L3 全量耗时 + 仅每计划最新失败 workId 的 L4） ──
+  async function raFetchPaged(path, baseBody, { pageSize = 100, signal, maxPages = 100 } = {}) {
+    const all = [];
+    let pageNo = 1;
+    let totalPages = 1;
+    while (pageNo <= totalPages && pageNo <= maxPages) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      if (pageNo > 1) await sleep(RA_REQ_STAGGER_MS);
+      const res = await apiPost(path, { ...baseBody, pageNo, pageSize }, signal);
+      if (!res || String(res.code) !== '10000' || !res.bizData) {
+        throw new Error(`${path} 第 ${pageNo} 页请求失败`);
+      }
+      const biz = res.bizData;
+      const batch = Array.isArray(biz.records) ? biz.records : [];
+      all.push(...batch);
+      const pagesNum = parseInt(biz.pages, 10);
+      if (Number.isFinite(pagesNum) && pagesNum >= 1) {
+        totalPages = pagesNum;
+      } else if (biz.total != null) {
+        const totalNum = parseInt(biz.total, 10);
+        if (Number.isFinite(totalNum) && totalNum >= 0) {
+          totalPages = Math.max(1, Math.ceil(totalNum / pageSize));
+        }
+      }
+      if (!batch.length) break;
+      pageNo++;
+    }
+    return all;
+  }
+
+  function raParseFailedBlocksFromL4(l4Res) {
+    if (!l4Res || String(l4Res.code) !== '10000' || !l4Res.bizData) return null;
+    const list = l4Res.bizData?.output?.result;
+    if (!Array.isArray(list)) return [];
+    const failed = [];
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const errCode = String(item.errCode || '').trim();
+      const errMessage = String(item.errMessage || '').trim();
+      const desc = String(item.description || '').trim();
+      const dbMsg = String(item.dbMsg || '').trim();
+      let descFailed = false;
+      if (desc) {
+        const clean = desc.replace(/^[\(\[\{'"]+/, '');
+        if (clean.startsWith('成功')) descFailed = false;
+        else if (clean.startsWith('失败')) descFailed = true;
+        else descFailed = desc.includes('失败');
+      }
+      const hasErrCode = Boolean(errCode && !['0000', '0', 'null', 'None'].includes(errCode));
+      if (!hasErrCode && !descFailed) continue;
+      failed.push({
+        blockName: String(item.blockName || item.appName || '-').trim() || '-',
+        appName: String(item.appName || '-').trim() || '-',
+        shopName: String(item.shopName || '-').trim() || '-',
+        errCode: hasErrCode ? errCode : 'E_UNKNOWN',
+        errMessage,
+        description: desc,
+        dbMsg,
+        runTimes: Number(item.runTimes) || 0,
+      });
+    }
+    return failed;
+  }
+
+  async function raRunPool(items, concurrency, worker, signal) {
+    let idx = 0;
+    const workers = [];
+    const count = Math.min(concurrency, items.length);
+    for (let i = 0; i < count; i++) {
+      workers.push((async () => {
+        while (idx < items.length) {
+          if (signal?.aborted) return;
+          const cur = idx++;
+          await worker(items[cur], cur);
+          if (idx < items.length && !signal?.aborted) {
+            await sleep(RA_REQ_STAGGER_MS);
+          }
+        }
+      })());
+    }
+    await Promise.all(workers);
+  }
+
+  async function raFetchTenantInfo(signal) {
+    try {
+      const res = await portalPost('/frameWorkPortal/uc/user/1.0.0/get-user-info', {}, { signal });
+      const biz = res?.bizData;
+      if (biz && (biz.tenantId || biz.companyId)) {
+        return {
+          tenantId: String(biz.tenantId || biz.companyId),
+          tenantName: String(biz.tenantName || biz.companyName || document.title || '').trim(),
+        };
+      }
+    } catch (e) {
+      if (e?.name === 'AbortError') throw e;
+    }
+    try {
+      const qsId = new URLSearchParams(location.search || '').get('tenantId');
+      if (qsId) return { tenantId: String(qsId), tenantName: String(document.title || '').trim() };
+    } catch (_) { }
+    return { tenantId: 'default', tenantName: String(document.title || '').trim() };
+  }
+
+  async function raFetchDailyRuntime({ date, tenantInfo, baseline = null, incremental = true, signal, onProgress }) {
+    const warnings = [];
+    const tenant = tenantInfo || await raFetchTenantInfo(signal);
+    const emitProgress = (snapshot, prog, force = false) => {
+      if (!onProgress) return;
+      const now = Date.now();
+      if (!force && now - emitProgress._last < RA_PROGRESS_THROTTLE_MS) return;
+      emitProgress._last = now;
+      try { onProgress(snapshot, prog); } catch (_) { }
+    };
+    emitProgress._last = 0;
+
+    // 1. 并行拉取日常计划(1) + 实时计划(3)摘要(用于当前绑定机器人名) + 机器人池 + L1 日记录
+    emitProgress(null, { stage: 'init', text: '正在读取日常/实时计划目录、机器人池与日运行记录…', done: 0, total: 0 }, true);
+    raState.internalL1Depth++;
+    let dailyPlanListRes, realtimePlanListRes, botListRes, l1Records;
+    try {
+      [dailyPlanListRes, realtimePlanListRes, botListRes, l1Records] = await Promise.all([
+        raFetchPaged('/schedule/page', { jobName: '', jobType: '1', industryProducts: ['1'] }, { pageSize: 200, signal })
+          .catch(e => {
+            if (e?.name === 'AbortError') throw e;
+            warnings.push('日常计划列表摘要获取失败，部分计划机器人名称可能显示为未知');
+            return [];
+          }),
+        raFetchPaged('/schedule/page', { jobName: '', jobType: '3', industryProducts: ['1'] }, { pageSize: 200, signal })
+          .catch(e => {
+            if (e?.name === 'AbortError') throw e;
+            warnings.push('实时计划列表摘要获取失败，部分实时计划机器人名称可能显示为未知');
+            return [];
+          }),
+        apiPost('/bot/list', {}, signal)
+          .catch(e => {
+            if (e?.name === 'AbortError') throw e;
+            return null;
+          }),
+        raFetchPaged('/job/record/new', { industryProducts: '1', dateTime: date }, { pageSize: 100, signal }),
+      ]);
+    } finally {
+      raState.internalL1Depth = Math.max(0, raState.internalL1Depth - 1);
+    }
+
+    const planById = new Map();
+    const planByJobUuid = new Map();
+    const mergeSchedulePlans = list => {
+      for (const p of (list || [])) {
+        if (!p) continue;
+        const info = {
+          botName: String(p.botName || '').trim(),
+          channel: String(p.channel || '').trim(),
+          platform: String(p.platform || '').trim(),
+          jobName: String(p.jobName || '').trim(),
+        };
+        if (p.id != null && String(p.id).trim()) planById.set(String(p.id).trim(), info);
+        if (p.jobUuid != null && String(p.jobUuid).trim()) planByJobUuid.set(String(p.jobUuid).trim(), info);
+      }
+    };
+    mergeSchedulePlans(dailyPlanListRes);
+    mergeSchedulePlans(realtimePlanListRes);
+
+    // 若当日 L1 仍有未在日常/实时计划中命中的记录（如回溯计划 jobType=2），按需补扫一次
+    const hasUnmatchedPlan = l1Records.some(rec => {
+      const pid = String(rec?.planId || '').trim();
+      const ju = String(rec?.jobUuid || '').trim();
+      return (pid || ju) && !(pid && planById.has(pid)) && !(ju && planByJobUuid.has(ju));
+    });
+    if (hasUnmatchedPlan && !signal?.aborted) {
+      const backfillPlans = await raFetchPaged('/schedule/page', { jobName: '', jobType: '2', industryProducts: ['1'] }, { pageSize: 200, signal })
+        .catch(e => {
+          if (e?.name === 'AbortError') throw e;
+          return [];
+        });
+      mergeSchedulePlans(backfillPlans);
+    }
+
+    const botUuidMap = new Map();
+    const rawBots = Array.isArray(botListRes?.bizData)
+      ? botListRes.bizData
+      : (Array.isArray(botListRes?.bizData?.records) ? botListRes.bizData.records : []);
+    for (const b of rawBots) {
+      if (b?.botUuid && b?.botName) botUuidMap.set(String(b.botUuid), String(b.botName).trim());
+    }
+
+    // 2. 增量复用判定
+    const planRecords = {};
+    const toFetch = [];
+    let reusedCount = 0;
+    const basePlans = (incremental && baseline && baseline.planRecords && typeof baseline.planRecords === 'object')
+      ? baseline.planRecords
+      : null;
+
+    for (const rec of l1Records) {
+      const jobUuid = String(rec.jobUuid || '').trim();
+      const planId = String(rec.planId || '').trim();
+      const planKey = planId || jobUuid;
+      if (!planKey) continue;
+      const fp = raBuildL1Fingerprint(rec);
+      const pInfo = (planId && planById.get(planId)) || (jobUuid && planByJobUuid.get(jobUuid)) || {};
+      const resolvedBot = pInfo.botName || '';
+
+      const cached = basePlans?.[planKey];
+      if (cached && cached.l1Fingerprint === fp && raIsPlanTerminal(cached)) {
+        const nextBot = resolvedBot || cached.botName || '';
+        const healedWorks = Array.isArray(cached.works)
+          ? cached.works.map(w => {
+            const wb = String(w?.botName || '').trim();
+            if (nextBot && (!wb || wb === '-' || wb === '未知机器人')) {
+              return { ...w, botName: nextBot, robotSource: 'current_plan_binding_display' };
+            }
+            return w;
+          })
+          : [];
+        planRecords[planKey] = {
+          ...cached,
+          botName: nextBot,
+          works: healedWorks,
+        };
+        reusedCount++;
+      } else {
+        planRecords[planKey] = {
+          planKey,
+          l1Fingerprint: fp,
+          jobUuid,
+          planId,
+          jobName: String(rec.jobName || pInfo.jobName || '-'),
+          botName: resolvedBot,
+          channel: pInfo.channel || '',
+          platform: pInfo.platform || '',
+          storeName: String(rec.storeName || '-'),
+          rpaStatus: rec.rpaStatus == null ? '' : String(rec.rpaStatus),
+          lastStartTime: String(rec.lastStartTime || '-'),
+          lastEndTime: String(rec.lastEndTime || '-'),
+          works: [],
+          latestWorkUuid: '',
+          latestFailedBlocks: [],
+          l4Status: 'pending',
+        };
+        toFetch.push(planRecords[planKey]);
+      }
+    }
+
+    const makeSnapshot = (partial = true, complete = false) => ({
+      schemaVersion: RA_SNAPSHOT_SCHEMA,
+      tenantId: tenant.tenantId,
+      tenantName: tenant.tenantName,
+      date,
+      fetchedAt: raNowBeijingText(),
+      complete,
+      partial,
+      warnings: warnings.slice(),
+      planRecords,
+    });
+
+    // 首次先推送（若命中部分增量复用，先画复用部分）
+    let plansDone = reusedCount;
+    let totalPlans = Object.keys(planRecords).length;
+    let worksTotal = Object.values(planRecords).reduce((s, p) => s + (p.works?.length || 0), 0);
+    if (reusedCount > 0 || totalPlans === 0) {
+      emitProgress(makeSnapshot(true, false), {
+        stage: 'l2l3',
+        text: reusedCount > 0
+          ? `增量复用 ${reusedCount}/${totalPlans} 个已完成计划，正在拉取剩余 ${toFetch.length} 个计划…`
+          : '当日无运行计划',
+        done: plansDone,
+        total: totalPlans,
+        worksTotal,
+      }, true);
+    }
+
+    // 3. 并发拉取 L2 + L3（全量工作项，支持动态绘制）
+    let hadFetchError = false;
+    await raRunPool(toFetch, RA_CONCURRENCY, async pRec => {
+      if (signal?.aborted) return;
+      try {
+        const l2Rows = pRec.jobUuid
+          ? await raFetchPaged('/job/record/detail/new', { jobUuid: pRec.jobUuid, dateTime: date }, { pageSize: 50, signal })
+          : [];
+        const orderIds = [];
+        const seenOrders = new Set();
+        for (const r of l2Rows) {
+          const oid = String(r?.exeOrderUuid || '').trim();
+          if (oid && !seenOrders.has(oid)) {
+            seenOrders.add(oid);
+            orderIds.push(oid);
+          }
+        }
+
+        const collectedWorks = [];
+        for (const oid of orderIds) {
+          if (signal?.aborted) return;
+          const l3Res = await apiPost('/job/record/work/list', { exeOrderUuid: oid }, signal);
+          const l3List = (l3Res && String(l3Res.code) === '10000' && Array.isArray(l3Res.bizData))
+            ? l3Res.bizData
+            : [];
+          for (const w of l3List) {
+            if (!w || typeof w !== 'object') continue;
+            const wBotUuid = String(w.botUuid || '').trim();
+            const execBotName = (wBotUuid && botUuidMap.get(wBotUuid)) || String(w.botName || '').trim();
+            const finalBotName = execBotName || pRec.botName || '未知机器人';
+            const robotSource = execBotName ? 'execution_robot' : (pRec.botName ? 'current_plan_binding_display' : 'unknown');
+            collectedWorks.push({
+              workUuid: String(w.workUuid || ''),
+              exeOrderUuid: String(w.exeOrderUuid || oid),
+              jobName: String(w.planName || pRec.jobName || '-'),
+              storeName: String(w.storeName || pRec.storeName || '-'),
+              botUuid: wBotUuid,
+              botName: finalBotName,
+              robotSource,
+              startTime: String(w.startTime || '-'),
+              endTime: String(w.endTime || '-'),
+              elapsedTime: Number(w.elapsedTime) || 0,
+              rpaStatus: w.rpaStatus == null ? '' : String(w.rpaStatus),
+              fileCollectionStatus: w.fileCollectionStatus,
+              dbStatus: w.dbStatus,
+            });
+          }
+        }
+
+        // 若 L2 无订单但存在 L2 行（极少见兜底）
+        if (!collectedWorks.length && l2Rows.length) {
+          for (const r of l2Rows) {
+            collectedWorks.push({
+              workUuid: String(r.workUuid || ''),
+              exeOrderUuid: String(r.exeOrderUuid || ''),
+              jobName: String(r.planName || pRec.jobName || '-'),
+              storeName: String(r.storeName || pRec.storeName || '-'),
+              botUuid: '',
+              botName: pRec.botName || '未知机器人',
+              robotSource: pRec.botName ? 'current_plan_binding_display' : 'unknown',
+              startTime: String(r.startTime || '-'),
+              endTime: String(r.endTime || '-'),
+              elapsedTime: Number(r.elapsedTime) || 0,
+              rpaStatus: r.rpaStatus == null ? '' : String(r.rpaStatus),
+              fileCollectionStatus: r.fileCollectionStatus,
+              dbStatus: r.dbStatus,
+            });
+          }
+        }
+
+        pRec.works = collectedWorks;
+        const latestW = raPickPlanLatestWork(pRec);
+        pRec.latestWorkUuid = String(latestW?.workUuid || '');
+        const latestStatus = latestW
+          ? raClassifyWorkStatus(latestW.rpaStatus, latestW.startTime, latestW.endTime)
+          : raClassifyWorkStatus(pRec.rpaStatus, pRec.lastStartTime, pRec.lastEndTime);
+        pRec.l4Status = (latestStatus.isFailed && pRec.latestWorkUuid) ? 'pending' : 'not_needed';
+        worksTotal += collectedWorks.length;
+      } catch (e) {
+        if (e?.name === 'AbortError') throw e;
+        hadFetchError = true;
+        pRec.l4Status = 'missing';
+        warnings.push(`计划「${pRec.jobName}」运行详情拉取失败`);
+      } finally {
+        plansDone++;
+        emitProgress(makeSnapshot(true, false), {
+          stage: 'l2l3',
+          text: `正在采集运行详情：计划 ${plansDone}/${totalPlans} · 已获取 ${worksTotal} 次尝试`,
+          done: plansDone,
+          total: totalPlans,
+          worksTotal,
+        });
+      }
+    }, signal);
+
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+
+    // L2/L3 全部完成，强制推送一次完整甘特与耗时视图
+    const l4Targets = Object.values(planRecords).filter(p => p.l4Status === 'pending' && p.latestWorkUuid);
+    emitProgress(makeSnapshot(l4Targets.length > 0, false), {
+      stage: 'l4',
+      text: l4Targets.length
+        ? `耗时与甘特已就绪，正在核验 ${l4Targets.length} 个失败计划的最新异常流程块…`
+        : '所有计划运行正常，无需下钻异常流程块',
+      done: 0,
+      total: l4Targets.length,
+      worksTotal,
+    }, true);
+
+    // 4. 仅对「每个计划最新 workId 为失败」的条目拉取 L4 流程块
+    let l4Done = 0;
+    await raRunPool(l4Targets, RA_CONCURRENCY, async pRec => {
+      if (signal?.aborted) return;
+      try {
+        const l4Res = await apiPost('/work/result/new', {
+          workUuid: pRec.latestWorkUuid,
+          isProcess: 'N',
+          status: 0,
+        }, signal);
+        const parsed = raParseFailedBlocksFromL4(l4Res);
+        if (parsed === null) {
+          pRec.latestFailedBlocks = [];
+          pRec.l4Status = 'ok';
+        } else {
+          pRec.latestFailedBlocks = parsed;
+          pRec.l4Status = 'ok';
+        }
+      } catch (e) {
+        if (e?.name === 'AbortError') throw e;
+        hadFetchError = true;
+        pRec.latestFailedBlocks = [];
+        pRec.l4Status = 'missing';
+        warnings.push(`计划「${pRec.jobName}」最新异常流程块拉取失败`);
+      } finally {
+        l4Done++;
+        emitProgress(makeSnapshot(l4Done < l4Targets.length, false), {
+          stage: 'l4',
+          text: `正在核验最新失败流程块：${l4Done}/${l4Targets.length}`,
+          done: l4Done,
+          total: l4Targets.length,
+          worksTotal,
+        });
+      }
+    }, signal);
+
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+
+    const finalSnapshot = makeSnapshot(false, !hadFetchError);
+    return { snapshot: finalSnapshot, reusedCount, fetchedPlansCount: toFetch.length, l4Count: l4Targets.length };
+  }
+
+  // ── UI 样式（遵循 modern-web-guidance: CSS Grid / native <dialog> / <details> / overscroll-behavior） ──
+  const RA_CSS = `
+    .qsb-ra-host-active > :not(#${RA_ROOT_ID}) { display: none !important; }
+    .qsb-ra-nav-active .ant-menu-item-selected:not(.qsb-ra-menu-selected),
+    .qsb-ra-nav-active .ant-menu-item-selected:not(.qsb-ra-menu-selected) .ant-menu-title-content,
+    .qsb-ra-nav-active .ant-menu-item-selected:not(.qsb-ra-menu-selected) .anticon {
+      background-color: transparent !important;
+      color: rgba(0, 0, 0, 0.85) !important;
+    }
+    .qsb-ra-nav-active .ant-menu-item-selected:not(.qsb-ra-menu-selected)::before,
+    .qsb-ra-nav-active .ant-menu-item-selected:not(.qsb-ra-menu-selected)::after {
+      opacity: 0 !important;
+      transform: scaleY(0.0001) !important;
+    }
+    .qsb-ra-menu-item { display: flex !important; align-items: center; }
+    .qsb-ra-menu-item .anticon { display: inline-flex; align-items: center; justify-content: center; }
+    .qsb-ra-menu-item svg { width: 1em; height: 1em; }
+
+    #${RA_ROOT_ID} {
+      color: #0f172a;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-inline-size: 0;
+      padding-block-end: 24px;
+    }
+    #${RA_ROOT_ID} *, #${RA_ROOT_ID} *::before, #${RA_ROOT_ID} *::after { box-sizing: border-box; }
+
+    .qsb-ra-card {
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 14px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+      min-inline-size: 0;
+    }
+    .qsb-ra-toolbar {
+      padding: 14px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .qsb-ra-toolbar-left, .qsb-ra-toolbar-right {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      min-inline-size: 0;
+    }
+    .qsb-ra-page-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: #0f172a;
+      margin-inline-end: 6px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .qsb-ra-date-group {
+      display: inline-flex;
+      align-items: center;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 9px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .qsb-ra-date-input {
+      height: 28px;
+      border: none;
+      background: transparent;
+      padding: 0 6px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #1e293b;
+      outline: none;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .qsb-ra-icon-btn, .qsb-ra-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 8px;
+      border: 1px solid #e2e8f0;
+      background: #fff;
+      color: #334155;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background .14s, border-color .14s, color .14s;
+      white-space: nowrap;
+    }
+    .qsb-ra-icon-btn { width: 28px; height: 28px; padding: 0; border-color: transparent; background: transparent; }
+    .qsb-ra-icon-btn:hover { background: #e2e8f0; color: #0f172a; }
+    .qsb-ra-btn:hover:not(:disabled) { background: #f8fafc; border-color: #cbd5e1; color: #0f172a; }
+    .qsb-ra-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .qsb-ra-btn--primary {
+      background: #0d9488;
+      border-color: #0d9488;
+      color: #fff;
+    }
+    .qsb-ra-btn--primary:hover:not(:disabled) { background: #0f766e; border-color: #0f766e; color: #fff; }
+    .qsb-ra-btn--ghost { background: #f1f5f9; border-color: transparent; color: #475569; }
+    .qsb-ra-btn--ghost:hover:not(:disabled) { background: #e2e8f0; color: #0f172a; }
+    .qsb-ra-btn--active { background: #ccfbf1; border-color: #5eead4; color: #0f766e; font-weight: 600; }
+
+    .qsb-ra-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      border: 1px solid #e2e8f0;
+      background: #f8fafc;
+      color: #475569;
+    }
+    .qsb-ra-pill--cache { background: #ecfdf5; border-color: #a7f3d0; color: #047857; }
+    .qsb-ra-pill--live { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
+    .qsb-ra-pill--warn { background: #fffbeb; border-color: #fde68a; color: #b45309; }
+    .qsb-ra-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+    .qsb-ra-dot--pulse { animation: qsb-ra-pulse 1.2s ease-in-out infinite; }
+    @keyframes qsb-ra-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+    @media (prefers-reduced-motion: reduce) { .qsb-ra-dot--pulse { animation: none; } }
+
+    .qsb-ra-neg-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+    }
+    .qsb-ra-input {
+      height: 30px;
+      padding: 0 26px 0 10px;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      background: #f8fafc;
+      color: #1e293b;
+      font-size: 12.5px;
+      outline: none;
+      width: 210px;
+      transition: background .14s, border-color .14s;
+    }
+    .qsb-ra-input:focus { background: #fff; border-color: #0d9488; box-shadow: 0 0 0 2px rgba(13, 148, 136, 0.14); }
+    .qsb-ra-input-clear {
+      position: absolute;
+      inset-inline-end: 4px;
+      border: none;
+      background: transparent;
+      color: #94a3b8;
+      cursor: pointer;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+    }
+    .qsb-ra-input-clear:hover { background: #e2e8f0; color: #334155; }
+
+    .qsb-ra-banner {
+      padding: 9px 14px;
+      border-radius: 10px;
+      font-size: 12.5px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border: 1px solid #e2e8f0;
+      background: #f8fafc;
+      color: #334155;
+    }
+    .qsb-ra-banner--progress { background: #f0fdfa; border-color: #99f6e4; color: #115e59; }
+    .qsb-ra-banner--warn { background: #fffbeb; border-color: #fde68a; color: #92400e; }
+    .qsb-ra-banner--error { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
+    .qsb-ra-progress-track {
+      inline-size: 100%;
+      block-size: 4px;
+      border-radius: 999px;
+      background: rgba(13, 148, 136, 0.16);
+      overflow: clip;
+      margin-block-start: 6px;
+    }
+    .qsb-ra-progress-fill {
+      block-size: 100%;
+      background: #0d9488;
+      border-radius: 999px;
+      transition: inline-size 0.25s ease;
+    }
+
+    /* 4-Column KPI Grid */
+    .qsb-ra-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 14px;
+    }
+    .qsb-ra-kpi {
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-top-width: 3px;
+      border-radius: 14px;
+      padding: 15px 18px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+      min-inline-size: 0;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+      transition: box-shadow .15s, transform .15s;
+    }
+    .qsb-ra-kpi--clickable { cursor: pointer; }
+    .qsb-ra-kpi--clickable:hover { box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08); transform: translateY(-1px); }
+    .qsb-ra-kpi--teal { border-top-color: #14b8a6; }
+    .qsb-ra-kpi--slate { border-top-color: #64748b; }
+    .qsb-ra-kpi--rose { border-top-color: #f43f5e; }
+    .qsb-ra-kpi--emerald { border-top-color: #10b981; }
+    .qsb-ra-kpi--amber { border-top-color: #f59e0b; }
+    .qsb-ra-kpi-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .qsb-ra-kpi-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: #334155;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .qsb-ra-kpi-badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #f1f5f9;
+      color: #475569;
+      white-space: nowrap;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .qsb-ra-kpi-badge--amber { background: #fef3c7; color: #b45309; }
+    .qsb-ra-kpi-badge--rose { background: #ffe4e6; color: #be123c; }
+    .qsb-ra-kpi-badge--emerald { background: #d1fae5; color: #047857; }
+    .qsb-ra-kpi-val {
+      font-size: 28px;
+      font-weight: 700;
+      line-height: 1.15;
+      color: #0f172a;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .qsb-ra-kpi-unit { font-size: 12.5px; font-weight: 500; color: #64748b; font-family: inherit; }
+    .qsb-ra-kpi-sub {
+      font-size: 12px;
+      color: #64748b;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      line-height: 1.4;
+    }
+    .qsb-ra-kpi-sub b { font-weight: 600; }
+
+    /* Charts Layout */
+    .qsb-ra-chart-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+    @media (max-width: 1120px) {
+      .qsb-ra-chart-grid { grid-template-columns: 1fr; }
+    }
+    .qsb-ra-panel {
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 14px;
+      overflow: clip;
+      min-inline-size: 0;
+    }
+    .qsb-ra-panel-head {
+      padding: 12px 16px;
+      background: #f8fafc;
+      border-bottom: 1px solid #e2e8f0;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .qsb-ra-panel-title {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+      color: #1e293b;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .qsb-ra-panel-meta { font-size: 12px; color: #64748b; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    .qsb-ra-panel-body { padding: 14px 16px; }
+    .qsb-ra-legend-item { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: #475569; }
+    .qsb-ra-swatch { display: inline-block; width: 11px; height: 8px; border-radius: 2px; }
+    .qsb-ra-empty { text-align: center; padding: 36px 16px; color: #64748b; font-size: 13px; }
+
+    /* Error Clustering View (Optimized Layout) */
+    .qsb-ra-side-layout {
+      display: grid;
+      grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+      gap: 16px;
+      align-items: center;
+    }
+    @media (max-width: 960px) {
+      .qsb-ra-side-layout { grid-template-columns: 1fr; }
+    }
+    .qsb-ra-side-cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+      gap: 10px;
+    }
+    .qsb-ra-side-tile {
+      border: 1px solid #e2e8f0;
+      border-radius: 11px;
+      padding: 12px 14px;
+      background: #fcfcfd;
+      cursor: pointer;
+      text-align: left;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      transition: border-color .14s, background .14s, box-shadow .14s;
+    }
+    .qsb-ra-side-tile:hover { border-color: #cbd5e1; background: #fff; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05); }
+    .qsb-ra-side-tile--active { border-color: #0d9488; background: #f0fdfa; box-shadow: 0 0 0 1px #0d9488; }
+    .qsb-ra-side-tile-head { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; font-weight: 600; color: #334155; }
+    .qsb-ra-side-tile-val { font-size: 22px; font-weight: 700; color: #0f172a; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; line-height: 1.1; }
+    .qsb-ra-side-tile-sub { font-size: 11.5px; color: #64748b; }
+
+    .qsb-ra-cluster-toolbar {
+      padding: 12px 16px;
+      border-bottom: 1px solid #e2e8f0;
+      background: #f8fafc;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .qsb-ra-filter-pills { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .qsb-ra-filter-pill {
+      border: 1px solid #e2e8f0;
+      background: #fff;
+      color: #475569;
+      border-radius: 999px;
+      padding: 3px 11px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background .12s, color .12s, border-color .12s;
+    }
+    .qsb-ra-filter-pill:hover { border-color: #cbd5e1; color: #0f172a; }
+    .qsb-ra-filter-pill[aria-pressed="true"] { background: #0f766e; border-color: #0f766e; color: #fff; font-weight: 600; }
+
+    .qsb-ra-cluster-list {
+      padding: 12px 16px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .qsb-ra-cluster {
+      border: 1px solid #fecdd3;
+      border-radius: 11px;
+      background: #fff;
+      overflow: clip;
+      transition: border-color .14s, box-shadow .14s;
+    }
+    .qsb-ra-cluster[open] {
+      border-color: #fda4af;
+      box-shadow: 0 2px 10px rgba(244, 63, 94, 0.07);
+    }
+    .qsb-ra-cluster > summary {
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 14px;
+      background: #fff8f8;
+      cursor: pointer;
+      user-select: none;
+    }
+    .qsb-ra-cluster > summary::-webkit-details-marker { display: none; }
+    .qsb-ra-cluster > summary:hover { background: #fff1f2; }
+    .qsb-ra-cluster-sum-main {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-inline-size: 0;
+      flex: 1;
+      overflow: clip;
+    }
+    .qsb-ra-cluster-chevron {
+      inline-size: 14px;
+      block-size: 14px;
+      flex: none;
+      color: #64748b;
+      transition: transform .18s ease;
+    }
+    .qsb-ra-cluster[open] > summary .qsb-ra-cluster-chevron { transform: rotate(90deg); }
+    @media (prefers-reduced-motion: reduce) { .qsb-ra-cluster-chevron { transition: none; } }
+    .qsb-ra-code-badge {
+      flex: none;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: #e11d48;
+      color: #fff;
+    }
+    .qsb-ra-side-badge {
+      flex: none;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+    }
+    .qsb-ra-side-badge--flow { background: #fff1f2; color: #be123c; border-color: #fecdd3; }
+    .qsb-ra-side-badge--platform { background: #f5f3ff; color: #6d28d9; border-color: #ddd6fe; }
+    .qsb-ra-side-badge--customer { background: #f0f9ff; color: #0369a1; border-color: #bae6fd; }
+    .qsb-ra-side-badge--unknown { background: #f1f5f9; color: #475569; border-color: #e2e8f0; }
+    .qsb-ra-block-name {
+      flex: none;
+      max-inline-size: 220px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #0f172a;
+      overflow: clip;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .qsb-ra-err-preview {
+      flex: 1;
+      min-inline-size: 0;
+      font-size: 12.5px;
+      color: #b91c1c;
+      overflow: clip;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .qsb-ra-cluster-sum-stats {
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      color: #475569;
+    }
+    .qsb-ra-stat-chip {
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      white-space: nowrap;
+    }
+    .qsb-ra-stat-chip--hot { background: #ffe4e6; border-color: #fecdd3; color: #be123c; font-weight: 700; }
+
+    .qsb-ra-cluster-body {
+      padding: 13px 16px 14px;
+      border-top: 1px solid #ffe4e6;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      font-size: 12.5px;
+    }
+    .qsb-ra-cluster-cols {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    @media (max-width: 860px) { .qsb-ra-cluster-cols { grid-template-columns: 1fr; } }
+    .qsb-ra-col-label { font-size: 12px; font-weight: 600; color: #334155; margin-block-end: 6px; }
+    .qsb-ra-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      max-block-size: 128px;
+      overflow-y: auto;
+      scrollbar-gutter: stable;
+    }
+    .qsb-ra-tag {
+      padding: 2px 8px;
+      border-radius: 6px;
+      border: 1px solid #e2e8f0;
+      background: #f8fafc;
+      color: #334155;
+      font-size: 12px;
+      line-height: 1.45;
+      max-inline-size: 100%;
+      overflow-wrap: anywhere;
+    }
+    .qsb-ra-tag--copy { cursor: pointer; transition: background .12s, border-color .12s; }
+    .qsb-ra-tag--copy:hover { background: #e0f2fe; border-color: #7dd3fc; color: #0369a1; }
+    .qsb-ra-msg-box {
+      padding: 8px 11px;
+      border-radius: 8px;
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      color: #991b1b;
+      line-height: 1.5;
+      overflow-wrap: anywhere;
+    }
+    .qsb-ra-log-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-block-end: 5px;
+    }
+    .qsb-ra-log-pre {
+      margin: 0;
+      padding: 10px 12px;
+      border-radius: 9px;
+      background: #0f172a;
+      color: #e2e8f0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      line-height: 1.55;
+      max-block-size: 200px;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+      overscroll-behavior: contain;
+    }
+
+    /* Native <dialog> 详情弹窗 (modern-web-guidance: dialog + light-dismiss) */
+    #${RA_DIALOG_ID} {
+      padding: 0;
+      border: 1px solid #e2e8f0;
+      border-radius: 14px;
+      max-inline-size: min(560px, calc(100dvw - 32px));
+      inline-size: 100%;
+      max-block-size: min(80dvh, 640px);
+      background: #fff;
+      color: #0f172a;
+      box-shadow: 0 20px 50px rgba(15, 23, 42, 0.24);
+      overflow: hidden;
+    }
+    #${RA_DIALOG_ID}[open] { display: flex; flex-direction: column; }
+    #${RA_DIALOG_ID}:modal { overscroll-behavior: contain; }
+    #${RA_DIALOG_ID}::backdrop {
+      background: rgba(15, 23, 42, 0.42);
+      backdrop-filter: blur(2px);
+      overflow: hidden;
+      overscroll-behavior: contain;
+    }
+    .qsb-ra-dlg-head {
+      padding: 13px 16px;
+      background: #f8fafc;
+      border-bottom: 1px solid #e2e8f0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .qsb-ra-dlg-title { margin: 0; font-size: 14px; font-weight: 700; color: #0f172a; }
+    .qsb-ra-dlg-body {
+      padding: 14px 16px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      font-size: 12.5px;
+      line-height: 1.65;
+      white-space: pre-wrap;
+      word-break: break-word;
+      color: #1e293b;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      background: #fff;
+    }
+    .qsb-ra-dlg-foot {
+      padding: 10px 16px;
+      background: #f8fafc;
+      border-top: 1px solid #e2e8f0;
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+  `;
+
+  // ── 运行情况 & 异常聚类运行时状态与视图控制器 ──
+  const raState = {
+    activeView: null,            // null | 'overview' | 'clusters'
+    openedHref: '',              // 打开视图时的 pathname+search，仅真正切路由时自动关闭
+    selectedDate: '',            // YYYY-MM-DD (默认北京时间今天)
+    negativeWords: '',
+    snapshot: null,              // 当前展示的快照
+    analysis: null,              // raAnalyzeSnapshot 派生结果
+    sourceLabel: '',             // 'cache' | 'incremental' | 'full' | 'cache+updating'
+    loading: false,
+    bgUpdating: false,
+    progress: null,              // { stage, text, done, total }
+    errorMsg: '',
+    sideFilter: 'all',
+    clusterSearch: '',
+    abortCtrl: null,
+    loadSeq: 0,
+    charts: {},                  // chartId -> echarts instance
+    resizeObserver: null,
+    menuObserver: null,
+    menuRetryInterval: 0,
+    menuMutating: false,
+    navClickBound: false,
+    detailDialog: null,
+    toastTimer: 0,
+    internalL1Depth: 0,
+  };
+
+  try {
+    raState.negativeWords = localStorage.getItem(RA_NEG_WORDS_KEY) || '';
+  } catch (_) {
+    raState.negativeWords = '';
+  }
+
+  function raGetEcharts() {
+    try {
+      if (typeof echarts !== 'undefined' && echarts) return echarts;
+    } catch (_) { }
+    return (pageWin && pageWin.echarts) || (typeof window !== 'undefined' && window.echarts) || null;
+  }
+
+  function ensureRunAnalysisStyle() {
+    if (document.getElementById(RA_STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = RA_STYLE_ID;
+    style.textContent = RA_CSS;
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  function raDisposeCharts() {
+    if (raState.resizeObserver) {
+      try { raState.resizeObserver.disconnect(); } catch (_) { }
+    }
+    Object.keys(raState.charts).forEach(id => {
+      const c = raState.charts[id];
+      if (c && typeof c.dispose === 'function' && !c.isDisposed?.()) {
+        try { c.dispose(); } catch (_) { }
+      }
+      delete raState.charts[id];
+    });
+  }
+
+  function raGetChart(id) {
+    const lib = raGetEcharts();
+    if (!lib) return null;
+    const el = document.getElementById(id);
+    if (!el || !el.clientWidth || !el.clientHeight) return null;
+    const prev = raState.charts[id];
+    if (prev && !prev.isDisposed?.() && lib.getInstanceByDom(el) === prev) {
+      return prev;
+    }
+    if (prev && !prev.isDisposed?.()) {
+      try { prev.dispose(); } catch (_) { }
+    }
+    const inst = lib.init(el);
+    raState.charts[id] = inst;
+    if (!raState.resizeObserver && typeof ResizeObserver !== 'undefined') {
+      raState.resizeObserver = new ResizeObserver(entries => {
+        for (const entry of entries) {
+          const target = entry.target;
+          const c = target?.id ? raState.charts[target.id] : null;
+          if (c && !c.isDisposed?.() && target.clientWidth > 0 && target.clientHeight > 0) {
+            try { c.resize(); } catch (_) { }
+          }
+        }
+      });
+    }
+    if (raState.resizeObserver) {
+      try { raState.resizeObserver.observe(el); } catch (_) { }
+    }
+    return inst;
+  }
+
+  function raCopyText(text) {
+    const str = String(text || '');
+    if (!str) return Promise.resolve(false);
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(str).then(() => true).catch(() => false);
+    }
+    return Promise.resolve(false);
+  }
+
+  function raCloseDetailDialog() {
+    const dlg = raState.detailDialog || document.getElementById(RA_DIALOG_ID);
+    if (!dlg) return;
+    if (typeof dlg.close === 'function' && dlg.open) {
+      try { dlg.close(); } catch (_) { }
+    }
+    if (dlg.isConnected) dlg.remove();
+    if (raState.detailDialog === dlg) raState.detailDialog = null;
+  }
+
+  function raOpenDetailDialog(title, bodyText) {
+    if (!document.body) return;
+    raCloseDetailDialog();
+    const dlg = document.createElement('dialog');
+    dlg.id = RA_DIALOG_ID;
+    dlg.setAttribute('closedby', 'any');
+    dlg.setAttribute('aria-labelledby', 'qsb-ra-dlg-title');
+    dlg.setAttribute('data-qsbt-ignore', '1');
+
+    const head = document.createElement('div');
+    head.className = 'qsb-ra-dlg-head';
+    const h3 = document.createElement('h3');
+    h3.id = 'qsb-ra-dlg-title';
+    h3.className = 'qsb-ra-dlg-title';
+    h3.textContent = title || '详情';
+    const closeX = document.createElement('button');
+    closeX.type = 'button';
+    closeX.className = 'qsb-ra-icon-btn';
+    closeX.setAttribute('aria-label', '关闭弹窗');
+    closeX.textContent = '✕';
+    closeX.addEventListener('click', raCloseDetailDialog);
+    head.appendChild(h3);
+    head.appendChild(closeX);
+
+    const body = document.createElement('div');
+    body.className = 'qsb-ra-dlg-body';
+    body.textContent = bodyText || '';
+
+    const foot = document.createElement('div');
+    foot.className = 'qsb-ra-dlg-foot';
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'qsb-ra-btn';
+    copyBtn.textContent = '复制内容';
+    copyBtn.addEventListener('click', async () => {
+      const ok = await raCopyText(bodyText);
+      copyBtn.textContent = ok ? '已复制 ✓' : '复制失败';
+      setTimeout(() => { if (copyBtn.isConnected) copyBtn.textContent = '复制内容'; }, 1800);
+    });
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'qsb-ra-btn qsb-ra-btn--primary';
+    okBtn.textContent = '关闭';
+    okBtn.addEventListener('click', raCloseDetailDialog);
+    foot.appendChild(copyBtn);
+    foot.appendChild(okBtn);
+
+    dlg.appendChild(head);
+    dlg.appendChild(body);
+    dlg.appendChild(foot);
+    dlg.addEventListener('close', () => {
+      if (raState.detailDialog === dlg) raState.detailDialog = null;
+      if (dlg.isConnected) dlg.remove();
+    });
+    if (typeof HTMLDialogElement !== 'undefined' && !('closedBy' in HTMLDialogElement.prototype)) {
+      const isOut = e => {
+        const r = dlg.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      let downOut = false;
+      dlg.addEventListener('pointerdown', e => { downOut = isOut(e); });
+      dlg.addEventListener('pointerup', e => { if (downOut && isOut(e)) raCloseDetailDialog(); });
+    }
+    document.body.appendChild(dlg);
+    raState.detailDialog = dlg;
+    if (typeof dlg.showModal === 'function') {
+      try { dlg.showModal(); } catch (_) { dlg.setAttribute('open', ''); }
+    } else {
+      dlg.setAttribute('open', '');
+    }
+  }
+
+  // ── 侧栏菜单查找与注入（「运行记录」下方注入「运行情况」与「异常聚类」） ──
+  function raFindRunRecordMenuItems() {
+    const items = document.querySelectorAll('li.ant-menu-item');
+    const matched = [];
+    for (const li of items) {
+      if (li.classList.contains('qsb-ra-menu-item')) continue;
+      const text = (li.textContent || '').replace(/\s+/g, '').trim();
+      const bizPath = li.getAttribute('bizunitpath') || '';
+      if (text === '运行记录' || bizPath.includes('/mallQuan/taskExecuteManagementV2')) {
+        matched.push(li);
+      }
+    }
+    return matched;
+  }
+
+  function raBuildSidebarMenuItem(viewKey, label, refLi) {
+    const li = document.createElement('li');
+    li.setAttribute('role', 'menuitem');
+    li.setAttribute('tabindex', '0');
+    li.setAttribute('data-qsb-ra-menu', viewKey);
+    li.setAttribute('data-qsbt-ignore', '1');
+    li.className = 'ant-menu-item qsb-ra-menu-item';
+    if (refLi && refLi.style && refLi.style.paddingLeft) {
+      li.style.paddingLeft = refLi.style.paddingLeft;
+    }
+    const iconSpan = document.createElement('span');
+    iconSpan.setAttribute('role', 'img');
+    iconSpan.className = 'anticon ant-menu-item-icon';
+    iconSpan.innerHTML = viewKey === 'overview'
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>'
+      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>';
+
+    const titleSpan = document.createElement('span');
+    titleSpan.className = 'ant-menu-title-content';
+    titleSpan.textContent = label;
+
+    li.appendChild(iconSpan);
+    li.appendChild(titleSpan);
+
+    const onActivate = e => {
+      e.preventDefault();
+      e.stopPropagation();
+      openRunAnalysisView(viewKey);
+    };
+    li.addEventListener('click', onActivate);
+    li.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') onActivate(e);
+    });
+    return li;
+  }
+
+  function raSyncMenuHighlight() {
+    const active = raState.activeView;
+    const rootMenus = document.querySelectorAll('ul.ant-menu-root, ul.ant-menu-sub');
+    for (const ul of rootMenus) {
+      if (active) ul.classList.add('qsb-ra-nav-active');
+      else ul.classList.remove('qsb-ra-nav-active');
+    }
+    document.querySelectorAll('.qsb-ra-menu-item').forEach(li => {
+      const match = Boolean(active && li.getAttribute('data-qsb-ra-menu') === active);
+      li.classList.toggle('ant-menu-item-selected', match);
+      li.classList.toggle('qsb-ra-menu-selected', match);
+      li.setAttribute('aria-current', match ? 'page' : 'false');
+    });
+  }
+
+  function raMountSidebarMenuItems() {
+    if (!isModuleEnabled('runAnalysis')) return false;
+    const targets = raFindRunRecordMenuItems();
+    if (!targets.length) return false;
+    raState.menuMutating = true;
+    try {
+      for (const refLi of targets) {
+        const parentUl = refLi.parentElement;
+        if (!parentUl) continue;
+        let overviewLi = parentUl.querySelector(':scope > .qsb-ra-menu-item[data-qsb-ra-menu="overview"]');
+        let clustersLi = parentUl.querySelector(':scope > .qsb-ra-menu-item[data-qsb-ra-menu="clusters"]');
+        if (!overviewLi) {
+          overviewLi = raBuildSidebarMenuItem('overview', '运行情况', refLi);
+          refLi.insertAdjacentElement('afterend', overviewLi);
+        }
+        if (!clustersLi) {
+          clustersLi = raBuildSidebarMenuItem('clusters', '异常聚类', refLi);
+          overviewLi.insertAdjacentElement('afterend', clustersLi);
+        }
+      }
+      raSyncMenuHighlight();
+      return true;
+    } finally {
+      raState.menuMutating = false;
+    }
+  }
+
+  function raRemoveSidebarMenuItems() {
+    document.querySelectorAll('.qsb-ra-menu-item').forEach(el => el.remove());
+    document.querySelectorAll('.qsb-ra-nav-active').forEach(el => el.classList.remove('qsb-ra-nav-active'));
+  }
+
+  function raFindHostContainer() {
+    return document.querySelector('[class*="basicContainer___"]')
+      || document.querySelector('.ant-layout-content')
+      || document.querySelector('main');
+  }
+
+  function raOnGlobalNavClick(e) {
+    if (!raState.activeView) return;
+    const target = e.target;
+    if (!target || typeof target.closest !== 'function') return;
+    if (target.closest('.qsb-ra-menu-item') || target.closest(`#${RA_ROOT_ID}`)) return;
+    // 点击任意原生侧栏菜单项或顶栏产品导航项，立即退出注入视图恢复原生页面
+    if (target.closest('li.ant-menu-item') || target.closest('header a, header [role="menuitem"], header [class*="nav"]')) {
+      closeRunAnalysisView();
+    }
+  }
+
+  function onRunAnalysisRouteChanged() {
+    if (!raState.activeView) return;
+    const curHref = (location.pathname || '') + (location.search || '');
+    if (raState.openedHref && curHref !== raState.openedHref) {
+      closeRunAnalysisView();
+    }
+  }
+
+  function closeRunAnalysisView() {
+    if (raState.abortCtrl) {
+      try { raState.abortCtrl.abort(); } catch (_) { }
+      raState.abortCtrl = null;
+    }
+    raState.loading = false;
+    raState.bgUpdating = false;
+    raState.activeView = null;
+    raDisposeCharts();
+    raCloseDetailDialog();
+    const root = document.getElementById(RA_ROOT_ID);
+    if (root) {
+      const host = root.parentElement;
+      if (host) host.classList.remove('qsb-ra-host-active');
+      root.remove();
+    }
+    document.querySelectorAll('.qsb-ra-host-active').forEach(el => el.classList.remove('qsb-ra-host-active'));
+    raSyncMenuHighlight();
+  }
+
+  // ── 数据加载与缓存调度（历史日期命中秒开；今天命中先秒开再后台增量刷新） ──
+  async function raLoadDate(dateStr, { forceMode = 'auto' } = {}) {
+    const targetDate = dateStr || raState.selectedDate || raTodayBeijingStr();
+    raState.selectedDate = targetDate;
+
+    if (raState.abortCtrl) {
+      try { raState.abortCtrl.abort(); } catch (_) { }
+    }
+    const ctrl = new AbortController();
+    raState.abortCtrl = ctrl;
+    const seq = ++raState.loadSeq;
+    raState.errorMsg = '';
+    raState.progress = null;
+
+    const today = raTodayBeijingStr();
+    const isToday = targetDate === today;
+
+    let tenantInfo;
+    try {
+      tenantInfo = await raFetchTenantInfo(ctrl.signal);
+    } catch (e) {
+      if (e?.name === 'AbortError' || seq !== raState.loadSeq) return;
+      tenantInfo = { tenantId: 'default', tenantName: String(document.title || '').trim() };
+    }
+    if (seq !== raState.loadSeq) return;
+
+    let cached = null;
+    if (forceMode !== 'full') {
+      cached = await raCache.get(tenantInfo.tenantId, targetDate);
+    }
+    if (seq !== raState.loadSeq) return;
+
+    // 场景 1：历史日期命中缓存且非强制刷新 → 秒开，0 网络请求
+    if (forceMode === 'auto' && !isToday && cached) {
+      raState.snapshot = cached;
+      raState.analysis = raAnalyzeSnapshot(cached, { negativeWords: raState.negativeWords });
+      raState.sourceLabel = 'cache';
+      raState.loading = false;
+      raState.bgUpdating = false;
+      raState.progress = null;
+      raRenderDynamicSections();
+      return;
+    }
+
+    const prevInMem = (raState.snapshot?.date === targetDate && raState.snapshot?.tenantId === tenantInfo.tenantId)
+      ? raState.snapshot
+      : null;
+    const incrementalBaseline = forceMode === 'full' ? null : (cached || prevInMem);
+
+    // 场景 2：今天命中缓存且 auto → 先秒出缓存，再后台自动增量刷新
+    if (forceMode === 'auto' && isToday && cached) {
+      raState.snapshot = cached;
+      raState.analysis = raAnalyzeSnapshot(cached, { negativeWords: raState.negativeWords });
+      raState.sourceLabel = 'cache+updating';
+      raState.loading = false;
+      raState.bgUpdating = true;
+      raState.progress = { stage: 'init', text: '已先展示缓存，正在后台增量更新今日最新状态…', done: 0, total: 0 };
+      raRenderDynamicSections();
+    } else {
+      raState.loading = true;
+      raState.bgUpdating = false;
+      if (forceMode === 'full' || !incrementalBaseline) {
+        raState.snapshot = null;
+        raState.analysis = null;
+      }
+      raState.sourceLabel = forceMode === 'full' ? 'full' : 'incremental';
+      raState.progress = { stage: 'init', text: '正在连接取数宝接口采集运行事实…', done: 0, total: 0 };
+      raRenderDynamicSections();
+    }
+
+    try {
+      const { snapshot } = await raFetchDailyRuntime({
+        date: targetDate,
+        tenantInfo,
+        baseline: incrementalBaseline,
+        incremental: forceMode !== 'full',
+        signal: ctrl.signal,
+        onProgress: (partialSnap, prog) => {
+          if (seq !== raState.loadSeq || !raState.activeView) return;
+          raState.progress = prog;
+          if (partialSnap) {
+            raState.snapshot = partialSnap;
+            raState.analysis = raAnalyzeSnapshot(partialSnap, { negativeWords: raState.negativeWords });
+          }
+          raRenderDynamicSections();
+        },
+      });
+      if (seq !== raState.loadSeq) return;
+      raState.snapshot = snapshot;
+      raState.analysis = raAnalyzeSnapshot(snapshot, { negativeWords: raState.negativeWords });
+      raState.loading = false;
+      raState.bgUpdating = false;
+      raState.progress = null;
+      raState.sourceLabel = forceMode === 'full' ? 'full' : 'incremental';
+      if (snapshot.complete) {
+        await raCache.put(snapshot);
+      }
+      raRenderDynamicSections();
+    } catch (e) {
+      if (e?.name === 'AbortError' || seq !== raState.loadSeq) return;
+      raState.loading = false;
+      raState.bgUpdating = false;
+      raState.progress = null;
+      raState.errorMsg = e?.message || '运行数据采集失败，请稍后重试';
+      raRenderDynamicSections();
+    }
+  }
+
+  function raRecalcFromSnapshot() {
+    if (!raState.snapshot) return;
+    raState.analysis = raAnalyzeSnapshot(raState.snapshot, { negativeWords: raState.negativeWords });
+    raRenderDynamicSections();
+  }
+
+  // ── 视图外壳与局部更新（保留输入框焦点，动态绘制不闪烁） ──
+  function raBuildShell(root) {
+    const view = raState.activeView || 'overview';
+    const titleText = view === 'overview' ? '运行情况' : '异常聚类';
+    const today = raTodayBeijingStr();
+    const yesterday = raStepDate(today, -1);
+
+    root.innerHTML = `
+      <div class="qsb-ra-card qsb-ra-toolbar">
+        <div class="qsb-ra-toolbar-left">
+          <span class="qsb-ra-page-title" id="qsb-ra-page-title">${raEsc(titleText)}</span>
+          <div class="qsb-ra-date-group" role="group" aria-label="选择分析日期">
+            <button type="button" class="qsb-ra-icon-btn" id="qsb-ra-prev-day" title="前一天" aria-label="前一天">‹</button>
+            <input type="date" class="qsb-ra-date-input" id="qsb-ra-date-input" value="${raEsc(raState.selectedDate)}" max="${raEsc(today)}" aria-label="分析日期">
+            <button type="button" class="qsb-ra-icon-btn" id="qsb-ra-next-day" title="后一天" aria-label="后一天">›</button>
+          </div>
+          <button type="button" class="qsb-ra-btn qsb-ra-btn--ghost" id="qsb-ra-btn-today" data-date="${raEsc(today)}">今天</button>
+          <button type="button" class="qsb-ra-btn qsb-ra-btn--ghost" id="qsb-ra-btn-yesterday" data-date="${raEsc(yesterday)}">昨天</button>
+          <span id="qsb-ra-source-pill" class="qsb-ra-pill"></span>
+        </div>
+        <div class="qsb-ra-toolbar-right">
+          <div class="qsb-ra-neg-wrap">
+            <input type="text" class="qsb-ra-input" id="qsb-ra-neg-input" value="${raEsc(raState.negativeWords)}" placeholder="负面词过滤(逗号分隔)" title="任务名包含任一词的计划将整体排除，自动保存">
+            <button type="button" class="qsb-ra-input-clear" id="qsb-ra-neg-clear" title="清空负面词" aria-label="清空负面词" style="display:${raState.negativeWords ? 'inline-flex' : 'none'};">×</button>
+          </div>
+          <button type="button" class="qsb-ra-btn qsb-ra-btn--primary" id="qsb-ra-btn-incremental" title="复用已完成且未变化的计划，仅更新有变化的任务">增量刷新</button>
+          <button type="button" class="qsb-ra-btn" id="qsb-ra-btn-full" title="忽略本地缓存，重新全量拉取当日数据">全量重拉</button>
+        </div>
+      </div>
+      <div id="qsb-ra-status-area"></div>
+      <div id="qsb-ra-body"></div>
+    `;
+
+    const dateInput = root.querySelector('#qsb-ra-date-input');
+    const prevBtn = root.querySelector('#qsb-ra-prev-day');
+    const nextBtn = root.querySelector('#qsb-ra-next-day');
+    const todayBtn = root.querySelector('#qsb-ra-btn-today');
+    const yestBtn = root.querySelector('#qsb-ra-btn-yesterday');
+    const negInput = root.querySelector('#qsb-ra-neg-input');
+    const negClear = root.querySelector('#qsb-ra-neg-clear');
+    const incBtn = root.querySelector('#qsb-ra-btn-incremental');
+    const fullBtn = root.querySelector('#qsb-ra-btn-full');
+
+    const switchDate = d => {
+      if (!d) return;
+      const clamped = d > today ? today : d;
+      if (dateInput) dateInput.value = clamped;
+      raLoadDate(clamped, { forceMode: 'auto' });
+    };
+
+    dateInput?.addEventListener('change', () => switchDate(dateInput.value));
+    prevBtn?.addEventListener('click', () => switchDate(raStepDate(raState.selectedDate || today, -1)));
+    nextBtn?.addEventListener('click', () => switchDate(raStepDate(raState.selectedDate || today, 1)));
+    todayBtn?.addEventListener('click', () => switchDate(today));
+    yestBtn?.addEventListener('click', () => switchDate(yesterday));
+
+    let negTimer = 0;
+    negInput?.addEventListener('input', () => {
+      const val = negInput.value || '';
+      raState.negativeWords = val;
+      if (negClear) negClear.style.display = val ? 'inline-flex' : 'none';
+      try { localStorage.setItem(RA_NEG_WORDS_KEY, val); } catch (_) { }
+      clearTimeout(negTimer);
+      negTimer = setTimeout(raRecalcFromSnapshot, 180);
+    });
+    negClear?.addEventListener('click', () => {
+      raState.negativeWords = '';
+      if (negInput) negInput.value = '';
+      negClear.style.display = 'none';
+      try { localStorage.setItem(RA_NEG_WORDS_KEY, ''); } catch (_) { }
+      raRecalcFromSnapshot();
+    });
+
+    incBtn?.addEventListener('click', () => raLoadDate(raState.selectedDate, { forceMode: 'incremental' }));
+    fullBtn?.addEventListener('click', () => raLoadDate(raState.selectedDate, { forceMode: 'full' }));
+  }
+
+  function raRenderDynamicSections() {
+    const root = document.getElementById(RA_ROOT_ID);
+    if (!root || !raState.activeView) return;
+
+    const today = raTodayBeijingStr();
+    const yesterday = raStepDate(today, -1);
+    const titleEl = root.querySelector('#qsb-ra-page-title');
+    if (titleEl) titleEl.textContent = raState.activeView === 'overview' ? '运行情况' : '异常聚类';
+
+    const dateInput = root.querySelector('#qsb-ra-date-input');
+    if (dateInput && dateInput.value !== raState.selectedDate) dateInput.value = raState.selectedDate;
+    const nextBtn = root.querySelector('#qsb-ra-next-day');
+    if (nextBtn) nextBtn.disabled = raState.selectedDate >= today;
+    const todayBtn = root.querySelector('#qsb-ra-btn-today');
+    const yestBtn = root.querySelector('#qsb-ra-btn-yesterday');
+    if (todayBtn) todayBtn.classList.toggle('qsb-ra-btn--active', raState.selectedDate === today);
+    if (yestBtn) yestBtn.classList.toggle('qsb-ra-btn--active', raState.selectedDate === yesterday);
+
+    const incBtn = root.querySelector('#qsb-ra-btn-incremental');
+    const fullBtn = root.querySelector('#qsb-ra-btn-full');
+    const busy = raState.loading || raState.bgUpdating;
+    if (incBtn) {
+      incBtn.disabled = busy;
+      incBtn.textContent = busy ? '采集中…' : '增量刷新';
+    }
+    if (fullBtn) fullBtn.disabled = busy;
+
+    // 来源徽标
+    const pill = root.querySelector('#qsb-ra-source-pill');
+    if (pill) {
+      const a = raState.analysis;
+      const cacheDays = getRunAnalysisCacheDays();
+      const shortTime = a?.fetchedAt ? a.fetchedAt.slice(5, 16) : '';
+      if (raState.loading) {
+        pill.className = 'qsb-ra-pill qsb-ra-pill--live';
+        pill.innerHTML = '<span class="qsb-ra-dot qsb-ra-dot--pulse"></span><span>实时采集中…</span>';
+      } else if (raState.bgUpdating) {
+        pill.className = 'qsb-ra-pill qsb-ra-pill--live';
+        pill.innerHTML = `<span class="qsb-ra-dot qsb-ra-dot--pulse"></span><span>已读缓存 · 后台增量更新中</span>`;
+      } else if (raState.sourceLabel === 'cache' && a) {
+        pill.className = 'qsb-ra-pill qsb-ra-pill--cache';
+        pill.innerHTML = `<span class="qsb-ra-dot"></span><span>本地缓存${shortTime ? ' · ' + raEsc(shortTime) : ''}</span>`;
+      } else if (a) {
+        pill.className = 'qsb-ra-pill qsb-ra-pill--cache';
+        pill.innerHTML = `<span class="qsb-ra-dot"></span><span>${cacheDays > 0 ? '已更新并缓存' : '实时结果(缓存已关)'}${shortTime ? ' · ' + raEsc(shortTime) : ''}</span>`;
+      } else {
+        pill.className = 'qsb-ra-pill';
+        pill.innerHTML = '<span class="qsb-ra-dot"></span><span>待加载</span>';
+      }
+    }
+
+    // 状态/进度/告警提示区
+    const statusArea = root.querySelector('#qsb-ra-status-area');
+    if (statusArea) {
+      const banners = [];
+      if (raState.progress) {
+        const pct = raState.progress.total > 0
+          ? Math.min(100, Math.round((raState.progress.done / raState.progress.total) * 100))
+          : 15;
+        banners.push(`
+          <div class="qsb-ra-banner qsb-ra-banner--progress" aria-live="polite">
+            <div style="flex:1;min-inline-size:220px;">
+              <div><strong>${raState.bgUpdating ? '后台增量更新' : '正在动态采集'}：</strong>${raEsc(raState.progress.text || '')}</div>
+              <div class="qsb-ra-progress-track"><div class="qsb-ra-progress-fill" style="inline-size:${pct}%;"></div></div>
+            </div>
+          </div>
+        `);
+      }
+      if (raState.errorMsg) {
+        banners.push(`<div class="qsb-ra-banner qsb-ra-banner--error" role="alert"><span>⚠ ${raEsc(raState.errorMsg)}</span></div>`);
+      }
+      const a = raState.analysis;
+      if (a && a.negativeFilteredCount > 0) {
+        banners.push(`<div class="qsb-ra-banner qsb-ra-banner--warn"><span>已按负面词排除 <strong>${a.negativeFilteredCount}</strong> 个计划（词：${raEsc(a.negativeWords.join('、'))}），以下统计与聚类均不含这些计划。</span></div>`);
+      }
+      if (a && a.warnings.length && !raState.loading) {
+        banners.push(`<div class="qsb-ra-banner qsb-ra-banner--warn"><span>部分采集提示（${a.warnings.length} 项）：${raEsc(a.warnings.slice(0, 2).join('；'))}${a.warnings.length > 2 ? '…' : ''}</span></div>`);
+      }
+      statusArea.innerHTML = banners.join('');
+    }
+
+    const bodyEl = root.querySelector('#qsb-ra-body');
+    if (!bodyEl) return;
+
+    if (!raState.analysis) {
+      raDisposeCharts();
+      bodyEl.removeAttribute('data-ra-rendered-view');
+      bodyEl.innerHTML = raState.loading
+        ? '<div class="qsb-ra-card qsb-ra-empty">正在拉取当日计划运行记录与工作项详情，稍后自动开始动态绘制…</div>'
+        : '<div class="qsb-ra-card qsb-ra-empty">暂无分析数据，请点击右上角「增量刷新」开始采集。</div>';
+      return;
+    }
+
+    if (raState.activeView === 'overview') {
+      raRenderOverviewBody(bodyEl, raState.analysis);
+    } else {
+      raRenderClustersBody(bodyEl, raState.analysis);
+    }
+  }
+
+  // ── 页面 1：运行情况（4 KPI + 24h并发机器人数 + 长耗时 TOP 10 + 甘特图） ──
+  function raRenderOverviewBody(container, a) {
+    const ps = a.planStats;
+    const ds = a.durationStats;
+    const rateText = ps.successRate === null ? '—' : `${ps.successRate}%`;
+    const rateColor = ps.failed > 0 ? '#0f172a' : '#059669';
+    const spanText = ds.earliestStart !== '-' && ds.latestEnd !== '-'
+      ? `${ds.earliestStart.slice(11, 16)} ~ ${ds.latestEnd.slice(11, 16)}`
+      : '-';
+
+    const clusterChecking = a.l4PendingCount > 0;
+    const clusterCount = a.errorClusters.length;
+    const topCluster = a.errorClusters[0] || null;
+    const clusterKpiClass = clusterCount > 0 ? 'qsb-ra-kpi--rose' : 'qsb-ra-kpi--emerald';
+    const clusterBadge = clusterChecking
+      ? '<span class="qsb-ra-kpi-badge qsb-ra-kpi-badge--amber">核验中…</span>'
+      : (clusterCount > 0
+        ? '<span class="qsb-ra-kpi-badge qsb-ra-kpi-badge--rose">查看聚类 ➔</span>'
+        : '<span class="qsb-ra-kpi-badge qsb-ra-kpi-badge--emerald">良好</span>');
+
+    const peakText = a.peakHourSummary
+      ? `峰值时段: ${a.peakHourSummary.label} (峰值 ${a.peakHourSummary.peakRobots} 台并发)`
+      : '全天无并发运行';
+    const ganttHeight = Math.max(260, a.ganttBotNames.length * 42 + 64);
+
+    // 仅当视图结构不是 overview 时重建骨架，动态绘制期间复用图表容器避免反复闪屏
+    if (container.getAttribute('data-ra-rendered-view') !== 'overview' || !container.querySelector('#qsb-ra-kpi-grid')) {
+      raDisposeCharts();
+      container.setAttribute('data-ra-rendered-view', 'overview');
+      container.innerHTML = `
+        <div class="qsb-ra-kpi-grid" id="qsb-ra-kpi-grid"></div>
+        <div class="qsb-ra-chart-grid" style="margin-block-start:16px;">
+          <section class="qsb-ra-panel">
+            <div class="qsb-ra-panel-head">
+              <h3 class="qsb-ra-panel-title">24小时并发执行机器人数</h3>
+              <span class="qsb-ra-kpi-badge qsb-ra-kpi-badge--amber" id="qsb-ra-peak-badge"></span>
+            </div>
+            <div class="qsb-ra-panel-body">
+              <div id="qsb-ra-hourly-empty" class="qsb-ra-empty" style="display:none;">全天无机器人运行记录</div>
+              <div id="qsb-ra-hourly-chart" style="inline-size:100%;block-size:240px;"></div>
+            </div>
+          </section>
+          <section class="qsb-ra-panel">
+            <div class="qsb-ra-panel-head">
+              <h3 class="qsb-ra-panel-title">长耗时任务 TOP 10</h3>
+              <span class="qsb-ra-panel-meta">单次 workId 运行排行 · 悬停查看详情</span>
+            </div>
+            <div class="qsb-ra-panel-body">
+              <div id="qsb-ra-top-empty" class="qsb-ra-empty" style="display:none;">无长耗时任务</div>
+              <div id="qsb-ra-top-chart" style="inline-size:100%;block-size:240px;"></div>
+            </div>
+          </section>
+        </div>
+        <section class="qsb-ra-panel" style="margin-block-start:16px;">
+          <div class="qsb-ra-panel-head">
+            <h3 class="qsb-ra-panel-title" id="qsb-ra-gantt-title">任务运行甘特图</h3>
+            <div class="qsb-ra-panel-meta">
+              <span class="qsb-ra-legend-item"><i class="qsb-ra-swatch" style="background:${RA_GANTT_COLORS.altA};"></i><i class="qsb-ra-swatch" style="background:${RA_GANTT_COLORS.altB};margin-inline-start:-2px;"></i>成功(交替)</span>
+              <span class="qsb-ra-legend-item"><i class="qsb-ra-swatch" style="background:${RA_GANTT_COLORS.recovered};"></i>失败(已重试成功)</span>
+              <span class="qsb-ra-legend-item"><i class="qsb-ra-swatch" style="background:${RA_GANTT_COLORS.failed};"></i>失败</span>
+              <span class="qsb-ra-legend-item"><i class="qsb-ra-swatch" style="background:${RA_GANTT_COLORS.running};"></i>运行中</span>
+              <span>点击条目查看详情</span>
+            </div>
+          </div>
+          <div class="qsb-ra-panel-body">
+            <div id="qsb-ra-gantt-empty" class="qsb-ra-empty" style="display:none;">暂无可绘制的机器人运行记录</div>
+            <div id="qsb-ra-gantt-chart" style="inline-size:100%;block-size:260px;"></div>
+          </div>
+        </section>
+      `;
+    }
+
+    // 更新 4 张 KPI 卡片
+    const kpiGrid = container.querySelector('#qsb-ra-kpi-grid');
+    if (kpiGrid) {
+      kpiGrid.innerHTML = `
+        <div class="qsb-ra-kpi qsb-ra-kpi--teal">
+          <div class="qsb-ra-kpi-head">
+            <span class="qsb-ra-kpi-title">计划成功率</span>
+            <span class="qsb-ra-kpi-badge ${ps.failed > 0 ? 'qsb-ra-kpi-badge--amber' : ''}" title="按总计划维度统计，共 ${ds.totalWorks} 次执行尝试">共 ${ps.total} 个计划</span>
+          </div>
+          <div>
+            <div class="qsb-ra-kpi-val" style="color:${rateColor};">${rateText}</div>
+            <div class="qsb-ra-kpi-sub">
+              <span>成功: <b style="color:#059669;">${ps.success}</b></span>
+              <span>失败: <b style="color:${ps.failed > 0 ? '#e11d48' : '#64748b'};">${ps.failed}</b></span>
+              <span>运行中: <b style="color:#d97706;">${ps.running}</b></span>
+              <span>待运行: <b style="color:#475569;">${ps.pending}</b></span>
+            </div>
+          </div>
+        </div>
+        <div class="qsb-ra-kpi qsb-ra-kpi--slate">
+          <div class="qsb-ra-kpi-head">
+            <span class="qsb-ra-kpi-title">纯计算耗时</span>
+            <span class="qsb-ra-kpi-badge">平均并发 ${raEsc(ds.concurrencyMultiplier)}x</span>
+          </div>
+          <div>
+            <div class="qsb-ra-kpi-val">${raEsc(ds.totalRuntimeHours)} <span class="qsb-ra-kpi-unit">小时</span></div>
+            <div class="qsb-ra-kpi-sub">
+              <span>全天跨度: <b>${raEsc(ds.totalSpanHours)}h</b> (${raEsc(spanText)})</span>
+            </div>
+          </div>
+        </div>
+        <div class="qsb-ra-kpi ${clusterKpiClass} qsb-ra-kpi--clickable" id="qsb-ra-kpi-goto-clusters" role="button" tabindex="0" title="点击进入「异常聚类」查看最新失败归因">
+          <div class="qsb-ra-kpi-head">
+            <span class="qsb-ra-kpi-title">最新异常聚类</span>
+            ${clusterBadge}
+          </div>
+          <div>
+            <div class="qsb-ra-kpi-val" style="color:${clusterCount > 0 ? '#e11d48' : '#059669'};">${clusterChecking && !clusterCount ? '…' : clusterCount} <span class="qsb-ra-kpi-unit">类</span></div>
+            <div class="qsb-ra-kpi-sub">
+              <span style="overflow:clip;text-overflow:ellipsis;white-space:nowrap;">${topCluster ? `高频: ${raEsc(topCluster.errCode)} (${topCluster.count}次 · ${topCluster.affectedPlans.length}计划)` : (clusterChecking ? '正在核验最新失败流程块…' : '各计划最新执行未发现异常')}</span>
+            </div>
+          </div>
+        </div>
+        <div class="qsb-ra-kpi qsb-ra-kpi--amber">
+          <div class="qsb-ra-kpi-head">
+            <span class="qsb-ra-kpi-title">${raEsc(a.robotLabel)}</span>
+            <span class="qsb-ra-kpi-badge qsb-ra-kpi-badge--amber">${a.uniqueStoresCount} 店铺</span>
+          </div>
+          <div>
+            <div class="qsb-ra-kpi-val">${a.uniqueBotsCount} <span class="qsb-ra-kpi-unit">台机器人</span></div>
+            <div class="qsb-ra-kpi-sub">
+              <span>承载 <b>${ps.total}</b> 个计划 · <b>${ds.totalWorks}</b> 次执行尝试</span>
+            </div>
+          </div>
+        </div>
+      `;
+      const gotoBtn = kpiGrid.querySelector('#qsb-ra-kpi-goto-clusters');
+      if (gotoBtn) {
+        const go = () => openRunAnalysisView('clusters');
+        gotoBtn.addEventListener('click', go);
+        gotoBtn.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+      }
+    }
+
+    const peakBadge = container.querySelector('#qsb-ra-peak-badge');
+    if (peakBadge) peakBadge.textContent = peakText;
+    const ganttTitle = container.querySelector('#qsb-ra-gantt-title');
+    if (ganttTitle) ganttTitle.textContent = `任务运行甘特图（按${a.robotLabel}，24小时）`;
+
+    const ganttChartEl = container.querySelector('#qsb-ra-gantt-chart');
+    if (ganttChartEl) ganttChartEl.style.blockSize = `${ganttHeight}px`;
+
+    // 渲染 3 张 ECharts 图表
+    raRenderHourlyChart(a);
+    raRenderTopDurationChart(a);
+    raRenderGanttChart(a);
+  }
+
+  function raRenderHourlyChart(a) {
+    const el = document.getElementById('qsb-ra-hourly-chart');
+    const emptyEl = document.getElementById('qsb-ra-hourly-empty');
+    if (!el || !emptyEl) return;
+    const hasData = a.hourlyRobots.some(h => h.peakRobots > 0);
+    if (!hasData) {
+      el.style.display = 'none';
+      emptyEl.style.display = 'block';
+      return;
+    }
+    el.style.display = 'block';
+    emptyEl.style.display = 'none';
+    const chart = raGetChart('qsb-ra-hourly-chart');
+    if (!chart) {
+      emptyEl.textContent = '图表库 ECharts 未就绪，请检查 @require 依赖';
+      emptyEl.style.display = 'block';
+      return;
+    }
+    const peak = a.peakHourSummary ? a.peakHourSummary.peakRobots : 0;
+    const labels = a.hourlyRobots.map(h => h.label);
+    const values = a.hourlyRobots.map(h => h.peakRobots);
+    const colors = values.map(v => (v > 0 && v === peak ? '#f59e0b' : '#3b82f6'));
+
+    chart.setOption({
+      animation: !raState.loading,
+      grid: { left: 8, right: 10, top: 20, bottom: 4, containLabel: true },
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: 'shadow' },
+        formatter: params => {
+          const p = params?.[0];
+          const item = p ? a.hourlyRobots[p.dataIndex] : null;
+          if (!item) return '';
+          const peakMark = item.peakRobots > 0 && item.peakRobots === peak ? ' <span style="color:#d97706;font-weight:700;">(全天峰值)</span>' : '';
+          return `<div style="font-size:12px;line-height:1.6;">
+            <div style="font-weight:700;color:#0f172a;">${raEsc(item.slot)}${peakMark}</div>
+            <div>瞬时峰值并发：<b>${item.peakRobots}</b> 台机器人${item.peakTime ? ` <span style="color:#64748b;">(${raEsc(item.peakTime)})</span>` : ''}</div>
+            <div>时段活跃机器：<b>${item.activeRobots}</b> 台机器人</div>
+          </div>`;
+        },
+      },
+      xAxis: {
+        type: 'category',
+        data: labels,
+        axisLabel: { interval: 3, fontSize: 10.5, color: '#64748b' },
+        axisLine: { lineStyle: { color: '#e2e8f0' } },
+        axisTick: { show: false },
+      },
+      yAxis: {
+        type: 'value',
+        minInterval: 1,
+        axisLabel: { fontSize: 10.5, color: '#64748b', formatter: v => `${v}台` },
+        splitLine: { lineStyle: { color: '#f1f5f9' } },
+      },
+      series: [{
+        type: 'bar',
+        data: values,
+        itemStyle: { color: p => colors[p.dataIndex], borderRadius: [4, 4, 0, 0] },
+        barCategoryGap: '30%',
+      }],
+    }, true);
+  }
+
+  function raRenderTopDurationChart(a) {
+    const el = document.getElementById('qsb-ra-top-chart');
+    const emptyEl = document.getElementById('qsb-ra-top-empty');
+    if (!el || !emptyEl) return;
+    const tasks = a.durationStats.topDurationTasks || [];
+    if (!tasks.length) {
+      el.style.display = 'none';
+      emptyEl.style.display = 'block';
+      return;
+    }
+    el.style.display = 'block';
+    emptyEl.style.display = 'none';
+    const chart = raGetChart('qsb-ra-top-chart');
+    if (!chart) return;
+    const ordered = tasks.slice().reverse();
+
+    chart.setOption({
+      animation: !raState.loading,
+      grid: { left: 8, right: 56, top: 8, bottom: 4, containLabel: true },
+      tooltip: {
+        trigger: 'item',
+        confine: true,
+        extraCssText: 'max-width:340px;white-space:normal;word-break:break-word;box-shadow:0 4px 12px rgba(0,0,0,0.12);border-radius:8px;padding:10px 12px;font-size:11.5px;line-height:1.55;color:#334155;',
+        formatter: p => {
+          const t = ordered[p.dataIndex];
+          if (!t) return '';
+          const stores = String(t.storeName || '-').split(/[,，]/).map(s => s.trim()).filter(Boolean);
+          const storeText = stores.length > 2 ? `${stores.slice(0, 2).join('、')} 等 ${stores.length} 家店铺` : (t.storeName || '-');
+          const statusTag = t.isFailed
+            ? (t.recovered ? '<span style="color:#d97706;font-weight:700;">↺ 失败(已重试成功)</span>' : '<span style="color:#e11d48;font-weight:700;">✗ 失败</span>')
+            : (t.isRunning ? '<span style="color:#64748b;">▶ 运行中</span>' : '<span style="color:#059669;font-weight:700;">✓ 成功</span>');
+          return `
+            <div style="font-weight:700;color:#0f172a;margin-bottom:4px;">${raEsc(t.jobName)} ${statusTag}</div>
+            <div>店铺：<span style="color:#0369a1;">${raEsc(storeText)}</span></div>
+            <div>耗时：<b style="color:#2563eb;">${raEsc(t.elapsedMinutes)} 分</b> <span style="color:#64748b;">(${t.elapsedSeconds} 秒)</span></div>
+            <div>${raEsc(a.robotLabel)}：<b>${raEsc(t.botName)}</b></div>
+            <div style="color:#94a3b8;font-family:monospace;font-size:10.5px;">${raEsc(String(t.startTime || '').slice(11))} ~ ${raEsc(String(t.endTime || '').slice(11))}</div>
+          `;
+        },
+      },
+      xAxis: {
+        type: 'value',
+        axisLabel: { fontSize: 10.5, color: '#64748b', formatter: v => `${Math.round(v / 60)}分` },
+        splitLine: { lineStyle: { color: '#f1f5f9' } },
+      },
+      yAxis: {
+        type: 'category',
+        data: ordered.map(t => {
+          const n = String(t.jobName || '-');
+          return n.length > 13 ? `${n.slice(0, 13)}…` : n;
+        }),
+        axisLabel: { fontSize: 10.5, color: '#334155' },
+        axisTick: { show: false },
+        axisLine: { lineStyle: { color: '#e2e8f0' } },
+      },
+      series: [{
+        type: 'bar',
+        data: ordered.map(t => ({
+          value: t.elapsedSeconds,
+          itemStyle: {
+            color: t.isFailed ? (t.recovered ? RA_GANTT_COLORS.recovered : RA_GANTT_COLORS.failed) : '#3b82f6',
+            borderRadius: [0, 4, 4, 0],
+          },
+        })),
+        label: {
+          show: true,
+          position: 'right',
+          fontSize: 10.5,
+          color: '#1d4ed8',
+          fontWeight: 'bold',
+          formatter: p => `${ordered[p.dataIndex]?.elapsedMinutes || '0.0'}分`,
+        },
+        barCategoryGap: '36%',
+      }],
+    }, true);
+  }
+
+  function raRenderGanttChart(a) {
+    const el = document.getElementById('qsb-ra-gantt-chart');
+    const emptyEl = document.getElementById('qsb-ra-gantt-empty');
+    if (!el || !emptyEl) return;
+    const entries = a.ganttEntries || [];
+    const bots = a.ganttBotNames || [];
+    if (!entries.length || !bots.length) {
+      el.style.display = 'none';
+      emptyEl.style.display = 'block';
+      return;
+    }
+    el.style.display = 'block';
+    emptyEl.style.display = 'none';
+    const chart = raGetChart('qsb-ra-gantt-chart');
+    const lib = raGetEcharts();
+    if (!chart || !lib) return;
+
+    if (el.clientWidth && el.clientHeight) {
+      try { chart.resize({ width: el.clientWidth, height: el.clientHeight }); } catch (_) { }
+    }
+
+    const data = entries.map(e => ({
+      value: [e.row, e.startH, e.endH],
+      workUuid: e.workUuid,
+      exeOrderUuid: e.exeOrderUuid,
+      jobName: e.jobName,
+      storeName: e.storeName,
+      botName: e.botName,
+      durH: e.durH,
+      failed: e.failed,
+      recovered: e.recovered,
+      running: e.running,
+      unknown: e.unknown,
+      startTime: e.startTime,
+      endTime: e.endTime,
+      observedUntil: e.observedUntil,
+      color: e.color,
+    }));
+
+    chart.setOption({
+      animation: false,
+      grid: { left: 8, right: 16, top: 10, bottom: 8, containLabel: true },
+      tooltip: {
+        trigger: 'item',
+        confine: true,
+        extraCssText: 'max-width:340px;white-space:normal;word-break:break-word;box-shadow:0 4px 12px rgba(0,0,0,0.12);border-radius:8px;padding:10px 12px;font-size:11.5px;line-height:1.55;',
+        formatter: p => {
+          const d = p.data || {};
+          const status = d.failed
+            ? (d.recovered
+              ? '<span style="color:#d97706;font-weight:700;">↺ 失败(已重试成功)</span>'
+              : '<span style="color:#e11d48;font-weight:700;">✗ 失败</span>')
+            : (d.unknown ? '<span style="color:#64748b;">未知</span>'
+              : d.running ? '<span style="color:#64748b;">▶ 运行中</span>'
+                : '<span style="color:#059669;font-weight:700;">✓ 成功</span>');
+          return `<b>${raEsc(d.jobName || '-')}</b> ${status}`
+            + `<br/>${raEsc(raHoursToHHMM(d.value[1]))} ~ ${raEsc(raHoursToHHMM(d.value[2]))}`
+            + ` (${d.observedUntil ? '已历时' : '运行'} <b>${raEsc(raFormatDurHours(d.durH))}</b>)`
+            + (d.observedUntil ? `<br/>截至采集时刻：${raEsc(d.observedUntil)}` : '')
+            + `<br/>${raEsc(a.robotLabel)}：<b>${raEsc(d.botName || '-')}</b>`
+            + `<br/><span style="color:#94a3b8;">点击查看完整详情</span>`;
+        },
+      },
+      xAxis: {
+        type: 'value',
+        min: 0,
+        max: 24,
+        interval: 2,
+        axisLabel: {
+          fontSize: 10.5,
+          color: '#64748b',
+          formatter: v => `${String(Math.floor(v)).padStart(2, '0')}:00`,
+        },
+        splitLine: { show: true, lineStyle: { color: '#f1f5f9' } },
+      },
+      yAxis: {
+        type: 'category',
+        inverse: true,
+        data: bots,
+        axisLabel: { fontSize: 11, color: '#334155', width: 104, overflow: 'truncate' },
+        axisTick: { show: false },
+        axisLine: { lineStyle: { color: '#e2e8f0' } },
+      },
+      series: [{
+        type: 'custom',
+        progressive: 1500,
+        progressiveThreshold: 2500,
+        renderItem: (params, api) => {
+          const catIndex = api.value(0);
+          const start = api.coord([api.value(1), catIndex]);
+          const end = api.coord([api.value(2), catIndex]);
+          const bandHeight = api.size([0, 1])[1];
+          const barHeight = Math.min(22, Math.max(14, bandHeight * 0.56));
+          const rectShape = lib.graphic.clipRectByRect({
+            x: start[0],
+            y: start[1] - barHeight / 2,
+            width: Math.max(end[0] - start[0], 3),
+            height: barHeight,
+          }, {
+            x: params.coordSys.x,
+            y: params.coordSys.y,
+            width: params.coordSys.width,
+            height: params.coordSys.height,
+          });
+          if (rectShape) rectShape.r = Math.min(3, rectShape.width / 2, rectShape.height / 2);
+          return rectShape && {
+            type: 'rect',
+            shape: rectShape,
+            style: api.style({ fill: data[params.dataIndex].color }),
+          };
+        },
+        encode: { x: [1, 2], y: 0 },
+        data,
+        clip: true,
+      }],
+    }, true);
+
+    if (!chart.__qsbGanttClickWired) {
+      chart.__qsbGanttClickWired = true;
+      chart.on('click', p => {
+        const d = p?.data;
+        if (!d?.jobName) return;
+        const status = d.failed
+          ? (d.recovered ? '失败（同订单后续重试已成功）' : '失败')
+          : (d.unknown ? '未知' : d.running ? '运行中' : '成功');
+        const lines = [
+          `【任务计划】${d.jobName}`,
+          `【涉及店铺】${d.storeName || '-'}`,
+          `【机器人】${d.botName || '-'}`,
+          `【执行状态】${status}`,
+          `【执行时段】${d.startTime || '-'} ~ ${d.observedUntil ? `${raHoursToHHMM(d.value[2])} (进行中)` : (d.endTime || '-')}`,
+          `【运行时长】${raFormatDurHours(d.durH)}`,
+          d.workUuid ? `【Work ID】${d.workUuid}` : '',
+          d.exeOrderUuid ? `【订单 ID】${d.exeOrderUuid}` : '',
+        ].filter(Boolean);
+        raOpenDetailDialog('甘特条目详情', lines.join('\n'));
+      });
+    }
+  }
+
+  // ── 页面 2：异常聚类（仅各计划最新失败 workId，优化排版：侧别环图+可点卡片+紧凑折叠列表） ──
+  function raSideBadgeClass(side) {
+    if (side === RA_SIDE_FLOW) return 'qsb-ra-side-badge--flow';
+    if (side === RA_SIDE_PLATFORM) return 'qsb-ra-side-badge--platform';
+    if (side === RA_SIDE_CUSTOMER) return 'qsb-ra-side-badge--customer';
+    return 'qsb-ra-side-badge--unknown';
+  }
+
+  function raRenderClustersBody(container, a) {
+    if (container.getAttribute('data-ra-rendered-view') !== 'clusters' || !container.querySelector('#qsb-ra-cluster-list')) {
+      raDisposeCharts();
+      container.setAttribute('data-ra-rendered-view', 'clusters');
+      container.innerHTML = `
+        <section class="qsb-ra-panel">
+          <div class="qsb-ra-panel-head">
+            <h3 class="qsb-ra-panel-title">错误码侧别分布（仅统计各计划最新失败 workId）</h3>
+            <span class="qsb-ra-panel-meta">3xxx 流程侧 · 2xxx 平台侧 · 1xxx 客户侧 · 其余未分类（点击卡片或扇区筛选）</span>
+          </div>
+          <div class="qsb-ra-panel-body">
+            <div class="qsb-ra-side-layout">
+              <div>
+                <div id="qsb-ra-side-empty" class="qsb-ra-empty" style="display:none;padding:24px 8px;">暂无异常侧别数据</div>
+                <div id="qsb-ra-side-chart" style="inline-size:100%;block-size:210px;"></div>
+              </div>
+              <div class="qsb-ra-side-cards" id="qsb-ra-side-cards"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="qsb-ra-panel" style="margin-block-start:16px;">
+          <div class="qsb-ra-cluster-toolbar">
+            <div class="qsb-ra-filter-pills" id="qsb-ra-side-pills" role="group" aria-label="按责任侧筛选异常聚类"></div>
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+              <div class="qsb-ra-neg-wrap">
+                <input type="search" class="qsb-ra-input" id="qsb-ra-cluster-search" value="${raEsc(raState.clusterSearch)}" placeholder="搜错误码/流程块/计划/店铺">
+              </div>
+              <button type="button" class="qsb-ra-btn" id="qsb-ra-copy-all-shops" title="复制当前筛选下全部异常聚类的去重店铺名（一行一个）">复制全部店铺</button>
+              <button type="button" class="qsb-ra-btn" id="qsb-ra-toggle-all" aria-expanded="false">展开全部</button>
+            </div>
+          </div>
+          <div class="qsb-ra-cluster-list" id="qsb-ra-cluster-list"></div>
+        </section>
+      `;
+
+      const searchInput = container.querySelector('#qsb-ra-cluster-search');
+      let searchTimer = 0;
+      searchInput?.addEventListener('input', () => {
+        raState.clusterSearch = searchInput.value || '';
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => {
+          if (raState.analysis) raRenderClusterListOnly(container, raState.analysis);
+        }, 140);
+      });
+
+      const toggleAllBtn = container.querySelector('#qsb-ra-toggle-all');
+      toggleAllBtn?.addEventListener('click', () => {
+        const listEl = container.querySelector('#qsb-ra-cluster-list');
+        if (!listEl) return;
+        const expand = toggleAllBtn.getAttribute('aria-expanded') !== 'true';
+        listEl.querySelectorAll('details.qsb-ra-cluster').forEach(d => { d.open = expand; });
+        toggleAllBtn.setAttribute('aria-expanded', String(expand));
+        toggleAllBtn.textContent = expand ? '收起全部' : '展开全部';
+      });
+
+      const copyAllShopsBtn = container.querySelector('#qsb-ra-copy-all-shops');
+      copyAllShopsBtn?.addEventListener('click', async () => {
+        const shops = Array.isArray(copyAllShopsBtn.__qsbShops) ? copyAllShopsBtn.__qsbShops : [];
+        if (!shops.length) return;
+        const ok = await raCopyText(shops.join('\n'));
+        copyAllShopsBtn.textContent = ok ? `已复制 ${shops.length} 家 ✓` : '复制失败';
+        setTimeout(() => {
+          if (copyAllShopsBtn.isConnected) {
+            const curLen = Array.isArray(copyAllShopsBtn.__qsbShops) ? copyAllShopsBtn.__qsbShops.length : 0;
+            copyAllShopsBtn.textContent = curLen ? `复制全部店铺 (${curLen})` : '复制全部店铺';
+          }
+        }, 1600);
+      });
+    }
+
+    // 渲染侧别摘要卡片
+    const sideCards = container.querySelector('#qsb-ra-side-cards');
+    if (sideCards) {
+      const totalClusters = a.errorClusters.length;
+      const cardsHtml = [
+        `<button type="button" class="qsb-ra-side-tile ${raState.sideFilter === 'all' ? 'qsb-ra-side-tile--active' : ''}" data-side="all">
+          <span class="qsb-ra-side-tile-head"><span>全部最新异常</span><span class="qsb-ra-kpi-badge">${a.planStats.failed} 计划</span></span>
+          <span class="qsb-ra-side-tile-val">${totalClusters} <span class="qsb-ra-kpi-unit">类</span></span>
+          <span class="qsb-ra-side-tile-sub">共 ${a.totalFailedBlocks} 次流程块报错</span>
+        </button>`,
+      ];
+      for (const s of a.errorSideStats) {
+        const topCodeText = s.topCodes.length
+          ? s.topCodes.slice(0, 2).map(([c, n]) => `${c}×${n}`).join(' · ')
+          : '无此类报错';
+        cardsHtml.push(`
+          <button type="button" class="qsb-ra-side-tile ${raState.sideFilter === s.side ? 'qsb-ra-side-tile--active' : ''}" data-side="${raEsc(s.side)}">
+            <span class="qsb-ra-side-tile-head">
+              <span style="display:inline-flex;align-items:center;gap:5px;"><i class="qsb-ra-swatch" style="background:${s.color};border-radius:50%;width:8px;height:8px;"></i>${raEsc(s.side)}</span>
+              <span class="qsb-ra-kpi-badge">${s.clusterCount} 类</span>
+            </span>
+            <span class="qsb-ra-side-tile-val">${s.count} <span class="qsb-ra-kpi-unit">次</span></span>
+            <span class="qsb-ra-side-tile-sub">${raEsc(topCodeText)}</span>
+          </button>
+        `);
+      }
+      sideCards.innerHTML = cardsHtml.join('');
+      sideCards.querySelectorAll('.qsb-ra-side-tile').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const targetSide = btn.getAttribute('data-side') || 'all';
+          raState.sideFilter = (raState.sideFilter === targetSide && targetSide !== 'all') ? 'all' : targetSide;
+          raRenderClustersBody(container, a);
+        });
+      });
+    }
+
+    // 渲染筛选胶囊
+    const pillsEl = container.querySelector('#qsb-ra-side-pills');
+    if (pillsEl) {
+      const defs = [
+        { key: 'all', label: `全部 (${a.errorClusters.length})` },
+        ...a.errorSideStats.map(s => ({ key: s.side, label: `${s.side} (${s.clusterCount})` })),
+      ];
+      pillsEl.innerHTML = defs.map(d =>
+        `<button type="button" class="qsb-ra-filter-pill" data-side="${raEsc(d.key)}" aria-pressed="${raState.sideFilter === d.key ? 'true' : 'false'}">${raEsc(d.label)}</button>`
+      ).join('');
+      pillsEl.querySelectorAll('.qsb-ra-filter-pill').forEach(btn => {
+        btn.addEventListener('click', () => {
+          raState.sideFilter = btn.getAttribute('data-side') || 'all';
+          raRenderClustersBody(container, a);
+        });
+      });
+    }
+
+    raRenderErrorSideChart(a, container);
+    raRenderClusterListOnly(container, a);
+  }
+
+  function raRenderErrorSideChart(a, container) {
+    const el = document.getElementById('qsb-ra-side-chart');
+    const emptyEl = document.getElementById('qsb-ra-side-empty');
+    if (!el || !emptyEl) return;
+    const activeSides = a.errorSideStats.filter(s => s.count > 0);
+    if (!activeSides.length) {
+      el.style.display = 'none';
+      emptyEl.style.display = 'block';
+      emptyEl.textContent = a.l4PendingCount > 0 ? '正在核验最新失败流程块…' : '各计划最新执行均无异常报错';
+      return;
+    }
+    el.style.display = 'block';
+    emptyEl.style.display = 'none';
+    const chart = raGetChart('qsb-ra-side-chart');
+    if (!chart) return;
+    const total = activeSides.reduce((sum, s) => sum + s.count, 0);
+
+    chart.setOption({
+      animation: !raState.loading,
+      tooltip: {
+        trigger: 'item',
+        formatter: p => {
+          const item = activeSides[p.dataIndex];
+          if (!item) return '';
+          const pct = total ? ((item.count / total) * 100).toFixed(1) : '0.0';
+          const codes = item.topCodes.map(([c, n]) => `${c}×${n}`).join(', ');
+          return `<b>${raEsc(item.side)}</b>：${item.count} 次 (${pct}%)`
+            + `<br/>聚类数：${item.clusterCount} 类`
+            + (codes ? `<br/>高频码：${raEsc(codes)}` : '');
+        },
+      },
+      legend: { bottom: 0, icon: 'circle', itemWidth: 8, itemHeight: 8, textStyle: { fontSize: 11, color: '#475569' } },
+      series: [{
+        type: 'pie',
+        radius: ['38%', '62%'],
+        center: ['50%', '40%'],
+        label: { show: true, fontSize: 11, formatter: '{b}\n{c} ({d}%)' },
+        data: activeSides.map(s => ({
+          name: s.side,
+          value: s.count,
+          itemStyle: { color: s.color },
+        })),
+      }],
+    }, true);
+
+    if (!chart.__qsbSideClickWired) {
+      chart.__qsbSideClickWired = true;
+      chart.on('click', p => {
+        if (!p?.name || !raState.analysis) return;
+        raState.sideFilter = raState.sideFilter === p.name ? 'all' : p.name;
+        raRenderClustersBody(container, raState.analysis);
+      });
+    }
+  }
+
+  function raRenderClusterListOnly(container, a) {
+    const listEl = container.querySelector('#qsb-ra-cluster-list');
+    if (!listEl) return;
+    const kw = (raState.clusterSearch || '').trim().toLowerCase();
+    const filtered = a.errorClusters.filter(ec => {
+      if (raState.sideFilter !== 'all' && ec.side !== raState.sideFilter) return false;
+      if (!kw) return true;
+      return ec.errCode.toLowerCase().includes(kw)
+        || ec.blockName.toLowerCase().includes(kw)
+        || ec.errMessage.toLowerCase().includes(kw)
+        || ec.affectedPlans.some(p => p.toLowerCase().includes(kw))
+        || ec.affectedShops.some(s => s.toLowerCase().includes(kw));
+    });
+
+    const allFilteredShops = Array.from(new Set(filtered.flatMap(ec => ec.affectedShops || [])));
+    const copyAllShopsBtn = container.querySelector('#qsb-ra-copy-all-shops');
+    if (copyAllShopsBtn) {
+      copyAllShopsBtn.__qsbShops = allFilteredShops;
+      copyAllShopsBtn.disabled = allFilteredShops.length === 0;
+      copyAllShopsBtn.textContent = allFilteredShops.length ? `复制全部店铺 (${allFilteredShops.length})` : '复制全部店铺';
+    }
+
+    const toggleAllBtn = container.querySelector('#qsb-ra-toggle-all');
+    if (!filtered.length) {
+      if (toggleAllBtn) {
+        toggleAllBtn.setAttribute('aria-expanded', 'false');
+        toggleAllBtn.textContent = '展开全部';
+      }
+      const msg = a.l4PendingCount > 0
+        ? `正在核验 ${a.l4PendingCount} 个失败计划的最新流程块，请稍候…`
+        : (a.errorClusters.length
+          ? '当前筛选条件下没有匹配的异常聚类'
+          : '当日所有计划的最新执行均无异常聚类记录');
+      listEl.innerHTML = `<div class="qsb-ra-empty">${raEsc(msg)}</div>`;
+      return;
+    }
+
+    const defaultOpenFirst = filtered.length <= 3;
+    listEl.innerHTML = filtered.map((ec, idx) => {
+      const openAttr = (defaultOpenFirst && idx === 0) ? ' open' : '';
+      const planTags = ec.affectedPlans.length
+        ? ec.affectedPlans.map(p => `<button type="button" class="qsb-ra-tag qsb-ra-tag--copy" data-copy="${raEsc(p)}" title="点击复制计划名">${raEsc(p)}</button>`).join('')
+        : '<span class="qsb-ra-tag">未知计划</span>';
+      const shopTags = ec.affectedShops.length
+        ? ec.affectedShops.map(s => `<button type="button" class="qsb-ra-tag qsb-ra-tag--copy" data-copy="${raEsc(s)}" title="点击复制店铺名">${raEsc(s)}</button>`).join('')
+        : '<span class="qsb-ra-tag">未知店铺</span>';
+      const dbHtml = ec.dbMsgs.length
+        ? `<div><div class="qsb-ra-col-label">入库诊断</div><div class="qsb-ra-tags">${ec.dbMsgs.map(d => `<span class="qsb-ra-tag">${raEsc(d)}</span>`).join('')}</div></div>`
+        : '';
+
+      return `
+        <details class="qsb-ra-cluster" data-cluster-idx="${idx}"${openAttr}>
+          <summary>
+            <div class="qsb-ra-cluster-sum-main">
+              <svg class="qsb-ra-cluster-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>
+              <span class="qsb-ra-code-badge">${raEsc(ec.errCode)}</span>
+              <span class="qsb-ra-side-badge ${raSideBadgeClass(ec.side)}">${raEsc(ec.side)}</span>
+              <span class="qsb-ra-block-name" title="${raEsc(ec.blockName)}">${raEsc(ec.blockName)}</span>
+              <span class="qsb-ra-err-preview" title="${raEsc(ec.errMessage)}">${raEsc(ec.errMessage)}</span>
+            </div>
+            <div class="qsb-ra-cluster-sum-stats">
+              <span class="qsb-ra-stat-chip">${ec.affectedPlans.length} 计划</span>
+              <span class="qsb-ra-stat-chip">${ec.affectedShops.length} 店铺</span>
+              <span class="qsb-ra-stat-chip qsb-ra-stat-chip--hot">${ec.count} 次</span>
+            </div>
+          </summary>
+          <div class="qsb-ra-cluster-body">
+            <div class="qsb-ra-msg-box"><strong>报错摘要：</strong>${raEsc(ec.errMessage)}</div>
+            <div class="qsb-ra-cluster-cols">
+              <div>
+                <div class="qsb-ra-col-label">受影响计划（${ec.affectedPlans.length} 个 · 点击复制）</div>
+                <div class="qsb-ra-tags">${planTags}</div>
+              </div>
+              <div>
+                <div class="qsb-ra-log-head">
+                  <span class="qsb-ra-col-label" style="margin:0;">受影响店铺（${ec.affectedShops.length} 家 · 点击单项复制）</span>
+                  ${ec.affectedShops.length ? `<button type="button" class="qsb-ra-btn" style="height:24px;padding:0 8px;font-size:11.5px;" data-copy-cluster-shops="${idx}" title="批量复制本聚类的全部店铺名（一行一个）">复制全部店铺</button>` : ''}
+                </div>
+                <div class="qsb-ra-tags">${shopTags}</div>
+              </div>
+            </div>
+            ${dbHtml}
+            ${ec.sampleDesc ? `
+              <div>
+                <div class="qsb-ra-log-head">
+                  <span class="qsb-ra-col-label" style="margin:0;">典型异常日志</span>
+                  <button type="button" class="qsb-ra-btn" data-copy-cluster="${idx}">复制异常摘要</button>
+                </div>
+                <pre class="qsb-ra-log-pre">${raEsc(ec.sampleDesc)}</pre>
+              </div>
+            ` : `
+              <div style="display:flex;justify-content:flex-end;">
+                <button type="button" class="qsb-ra-btn" data-copy-cluster="${idx}">复制异常摘要</button>
+              </div>
+            `}
+          </div>
+        </details>
+      `;
+    }).join('');
+
+    // 同步展开全部按钮状态
+    const syncToggleBtn = () => {
+      if (!toggleAllBtn) return;
+      const detailsList = Array.from(listEl.querySelectorAll('details.qsb-ra-cluster'));
+      const allOpen = detailsList.length > 0 && detailsList.every(d => d.open);
+      toggleAllBtn.setAttribute('aria-expanded', String(allOpen));
+      toggleAllBtn.textContent = allOpen ? '收起全部' : '展开全部';
+    };
+    syncToggleBtn();
+    listEl.querySelectorAll('details.qsb-ra-cluster').forEach(d => {
+      d.addEventListener('toggle', syncToggleBtn);
+    });
+
+    // 复制计划名/店铺名/异常摘要
+    listEl.querySelectorAll('[data-copy]').forEach(btn => {
+      btn.addEventListener('click', async e => {
+        e.stopPropagation();
+        const txt = btn.getAttribute('data-copy') || '';
+        const ok = await raCopyText(txt);
+        if (!ok) return;
+        const orig = btn.textContent;
+        btn.textContent = '已复制 ✓';
+        setTimeout(() => { if (btn.isConnected) btn.textContent = orig; }, 1200);
+      });
+    });
+    listEl.querySelectorAll('[data-copy-cluster-shops]').forEach(btn => {
+      btn.addEventListener('click', async e => {
+        e.stopPropagation();
+        const ec = filtered[Number(btn.getAttribute('data-copy-cluster-shops'))];
+        const shops = Array.isArray(ec?.affectedShops) ? ec.affectedShops : [];
+        if (!shops.length) return;
+        const ok = await raCopyText(shops.join('\n'));
+        btn.textContent = ok ? `已复制 ${shops.length} 家 ✓` : '复制失败';
+        setTimeout(() => { if (btn.isConnected) btn.textContent = '复制全部店铺'; }, 1600);
+      });
+    });
+    listEl.querySelectorAll('[data-copy-cluster]').forEach(btn => {
+      btn.addEventListener('click', async e => {
+        e.stopPropagation();
+        const ec = filtered[Number(btn.getAttribute('data-copy-cluster'))];
+        if (!ec) return;
+        const summaryText = [
+          `【日期】${a.date}`,
+          `【错误码】${ec.errCode} (${ec.side})`,
+          `【流程块】${ec.blockName}`,
+          `【报错摘要】${ec.errMessage}`,
+          `【影响范围】${ec.affectedPlans.length} 个计划 / ${ec.affectedShops.length} 家店铺 / ${ec.count} 次`,
+          `【关联计划】${ec.affectedPlans.join('、') || '-'}`,
+          `【关联店铺】${ec.affectedShops.join('、') || '-'}`,
+          ec.sampleDesc ? `【典型日志】\n${ec.sampleDesc}` : '',
+        ].filter(Boolean).join('\n');
+        const ok = await raCopyText(summaryText);
+        btn.textContent = ok ? '已复制 ✓' : '复制失败';
+        setTimeout(() => { if (btn.isConnected) btn.textContent = '复制异常摘要'; }, 1600);
+      });
+    });
+  }
+
+  function openRunAnalysisView(viewKey = 'overview') {
+    if (!isModuleEnabled('runAnalysis')) return false;
+    const nextView = viewKey === 'clusters' ? 'clusters' : 'overview';
+    ensureRunAnalysisStyle();
+    const host = raFindHostContainer();
+    if (!host) return false;
+
+    const prevView = raState.activeView;
+    raState.activeView = nextView;
+    raState.openedHref = (location.pathname || '') + (location.search || '');
+    if (!raState.selectedDate) raState.selectedDate = raTodayBeijingStr();
+
+    host.classList.add('qsb-ra-host-active');
+    host.scrollTop = 0;
+    let root = document.getElementById(RA_ROOT_ID);
+    if (!root) {
+      root = document.createElement('div');
+      root.id = RA_ROOT_ID;
+      root.setAttribute('data-qsbt-ignore', '1');
+      host.appendChild(root);
+      raBuildShell(root);
+    }
+
+    raSyncMenuHighlight();
+    if (prevView && prevView !== nextView) {
+      // 在「运行情况」和「异常聚类」之间切换：直接复用内存中的分析结果，零网络请求
+      raRenderDynamicSections();
+      if (!raState.snapshot && !raState.loading && !raState.bgUpdating) {
+        raLoadDate(raState.selectedDate, { forceMode: 'auto' });
+      }
+      return true;
+    }
+
+    if (raState.snapshot && raState.snapshot.date === raState.selectedDate) {
+      raRenderDynamicSections();
+      if (raState.selectedDate === raTodayBeijingStr() && !raState.loading && !raState.bgUpdating) {
+        raLoadDate(raState.selectedDate, { forceMode: 'auto' });
+      }
+    } else {
+      raRenderDynamicSections();
+      raLoadDate(raState.selectedDate, { forceMode: 'auto' });
+    }
+    return true;
+  }
+
+  function syncRunAnalysisModuleState() {
+    if (!isModuleEnabled('runAnalysis')) {
+      closeRunAnalysisView();
+      raRemoveSidebarMenuItems();
+      return;
+    }
+    ensureRunAnalysis();
+  }
+
+  function attachRunAnalysisMenuObserver() {
+    if (raState.menuObserver || !document.body) return;
+    raState.menuObserver = new MutationObserver(() => {
+      if (raState.menuMutating || !isModuleEnabled('runAnalysis')) return;
+      const targets = raFindRunRecordMenuItems();
+      let missing = false;
+      for (const li of targets) {
+        const ul = li.parentElement;
+        if (ul && (!ul.querySelector(':scope > .qsb-ra-menu-item[data-qsb-ra-menu="overview"]')
+          || !ul.querySelector(':scope > .qsb-ra-menu-item[data-qsb-ra-menu="clusters"]'))) {
+          missing = true;
+          break;
+        }
+      }
+      if (missing) raMountSidebarMenuItems();
+    });
+    raState.menuObserver.observe(document.body, { childList: true, subtree: true });
+  }
+
+  function ensureRunAnalysis() {
+    if (!document.body || isOpsHost()) return;
+    if (!isModuleEnabled('runAnalysis')) return;
+    ensureRunAnalysisStyle();
+    if (!raState.navClickBound) {
+      raState.navClickBound = true;
+      document.addEventListener('click', raOnGlobalNavClick, true);
+    }
+    if (raMountSidebarMenuItems()) {
+      if (raState.menuRetryInterval) {
+        clearInterval(raState.menuRetryInterval);
+        raState.menuRetryInterval = 0;
+      }
+      attachRunAnalysisMenuObserver();
+      return;
+    }
+    if (!raState.menuRetryInterval) {
+      raState.menuRetryInterval = setInterval(() => {
+        if (!isModuleEnabled('runAnalysis')) {
+          clearInterval(raState.menuRetryInterval);
+          raState.menuRetryInterval = 0;
+          return;
+        }
+        if (raMountSidebarMenuItems()) {
+          clearInterval(raState.menuRetryInterval);
+          raState.menuRetryInterval = 0;
+          attachRunAnalysisMenuObserver();
+        }
+      }, 1000);
+    }
+  }
+
+  function cleanupRunAnalysis() {
+    closeRunAnalysisView();
+    raRemoveSidebarMenuItems();
+    if (raState.menuObserver) {
+      try { raState.menuObserver.disconnect(); } catch (_) { }
+      raState.menuObserver = null;
+    }
+    if (raState.menuRetryInterval) {
+      clearInterval(raState.menuRetryInterval);
+      raState.menuRetryInterval = 0;
+    }
+    if (raState.navClickBound) {
+      raState.navClickBound = false;
+      try { document.removeEventListener('click', raOnGlobalNavClick, true); } catch (_) { }
+    }
+    const style = document.getElementById(RA_STYLE_ID);
+    if (style) style.remove();
+  }
+
   /* 调试句柄：chrome-devtools 热注入与回归测试使用（与 __QSBT_TICKET__ 同惯例） */
+  pageWin.__QSB_RUN_ANALYSIS__ = {
+    open: openRunAnalysisView,
+    close: closeRunAnalysisView,
+    loadDate: raLoadDate,
+    analyzeSnapshot: raAnalyzeSnapshot,
+    computeHourlyRobots: raComputeHourlyRobotConcurrency,
+    mergeIntervals: raMergeIntervals,
+    pickPlanLatestWork: raPickPlanLatestWork,
+    buildL1Fingerprint: raBuildL1Fingerprint,
+    isPlanTerminal: raIsPlanTerminal,
+    classifyErrorSide: raClassifyErrorSide,
+    parseFailedBlocksFromL4: raParseFailedBlocksFromL4,
+    mountMenu: raMountSidebarMenuItems,
+    cache: raCache,
+    getState: () => ({
+      activeView: raState.activeView,
+      selectedDate: raState.selectedDate,
+      negativeWords: raState.negativeWords,
+      sourceLabel: raState.sourceLabel,
+      loading: raState.loading,
+      bgUpdating: raState.bgUpdating,
+      sideFilter: raState.sideFilter,
+      menuCount: document.querySelectorAll('.qsb-ra-menu-item').length,
+      mounted: Boolean(document.getElementById(RA_ROOT_ID)),
+      analysis: raState.analysis,
+    }),
+  };
   pageWin.__QSB_TICKET_INBOX__ = {
     open: openTicketInboxPanel,
     close: closeTicketInboxPanel,
@@ -14050,6 +17648,7 @@
   }
   pageWin.__qsbCleanup = () => {
     try { leavePage(); } catch (_) { }
+    try { cleanupRunAnalysis(); } catch (_) { }
     try { cleanupTicketInbox(); } catch (_) { }
     try { cleanupChangelog(); } catch (_) { }
     try { cleanupSettings(); } catch (_) { }
@@ -14066,6 +17665,8 @@
 
   // 先装拦截器：SPA 进入目标页时首个列表请求可能早于路由回调
   ensureInterceptor();
+  // 侧栏「运行情况」与「异常聚类」菜单项：全局常驻注入，随 SPA 侧栏重渲染自动补挂
+  ensureRunAnalysis();
   // 信封（工单历史）、反馈与更新说明：全局常驻按钮，自带幂等挂载与 SPA 重渲染补挂
   ensureTicketInbox();
   // 升版首次进入取数宝后台自动展示一次更新说明弹窗

@@ -7330,6 +7330,308 @@ test('一键提工单：运行记录视图(parent-/child- 行键)直连 work/lis
   );
 });
 
+test('运行情况分析：24h并发机器人数扫描线、计划维度成功率、甘特重试变黄与仅最新失败workId聚类', () => {
+  const env = createEnv({ pathname: '/mallQuan/taskExecuteManagementV2' });
+  env.boot();
+  const ra = env.ctx.__QSB_RUN_ANALYSIS__;
+  assert.ok(ra, '应暴露 __QSB_RUN_ANALYSIS__ 调试与测试接口');
+
+  // 1. 24h 并发机器人数：重叠合并、无缝衔接、瞬时峰值 vs 活跃台数
+  const hourly = ra.computeHourlyRobots([
+    // 08点：BotA 08:10~08:30（同机器有重叠08:15~08:25只算1台），BotB 08:20~08:40（与BotA重叠→峰值2），BotC 08:40~08:50（与BotB无缝衔接→峰值仍为2，活跃3）
+    { botName: 'BotA', startTime: '2026-12-03 08:10:00', endTime: '2026-12-03 08:30:00', elapsedTime: 1200, isPending: false, isRunning: false },
+    { botName: 'BotA', startTime: '2026-12-03 08:15:00', endTime: '2026-12-03 08:25:00', elapsedTime: 600, isPending: false, isRunning: false },
+    { botName: 'BotB', startTime: '2026-12-03 08:20:00', endTime: '2026-12-03 08:40:00', elapsedTime: 1200, isPending: false, isRunning: false },
+    { botName: 'BotC', startTime: '2026-12-03 08:40:00', endTime: '2026-12-03 08:50:00', elapsedTime: 600, isPending: false, isRunning: false },
+    // 10点：BotA 10:05~10:15，BotB 10:30~10:40（不重叠→峰值1，活跃2）
+    { botName: 'BotA', startTime: '2026-12-03 10:05:00', endTime: '2026-12-03 10:15:00', elapsedTime: 600, isPending: false, isRunning: false },
+    { botName: 'BotB', startTime: '2026-12-03 10:30:00', endTime: '2026-12-03 10:40:00', elapsedTime: 600, isPending: false, isRunning: false },
+  ], '2026-12-03', Date.parse('2026-12-03T12:00:00+08:00'));
+
+  assert.equal(hourly[8].peakRobots, 2, '08点瞬时峰值并发机器人数应为 2（同机器重叠与边界衔接均不误加）');
+  assert.equal(hourly[8].activeRobots, 3, '08点活跃机器人数应为 3');
+  assert.equal(hourly[8].peakTime, '08:20', '08点峰值时刻应为 08:20');
+  assert.equal(hourly[10].peakRobots, 1, '10点两台机器错峰运行，瞬时峰值应为 1');
+  assert.equal(hourly[10].activeRobots, 2, '10点活跃机器人数应为 2');
+
+  // 2. 综合快照分析：计划级成功率、全量耗时、重试变黄、最新失败聚类、负面词排除
+  const snapshot = {
+    schemaVersion: 1,
+    tenantId: '1946153261592666113',
+    tenantName: '测试租户',
+    date: '2026-12-03',
+    fetchedAt: '2026-12-03 12:00:00',
+    complete: true,
+    partial: false,
+    warnings: [],
+    planRecords: {
+      // 计划1：先失败 work1，后同 exeOrderUuid 重试成功 work2 → 计划算成功；耗时两笔都要；work1 染黄；不进异常聚类
+      '1000000000000000001': {
+        planKey: '1000000000000000001',
+        jobUuid: 'job-1',
+        planId: '1000000000000000001',
+        jobName: '日常-重试恢复计划',
+        botName: 'BotA',
+        storeName: '店铺甲',
+        rpaStatus: '5',
+        lastStartTime: '2026-12-03 08:30:00',
+        lastEndTime: '2026-12-03 08:35:00',
+        works: [
+          { workUuid: 'w-1-fail', exeOrderUuid: 'ord-1', jobName: '日常-重试恢复计划', storeName: '店铺甲', botName: 'BotA', startTime: '2026-12-03 08:00:00', endTime: '2026-12-03 08:10:00', elapsedTime: 600, rpaStatus: '3' },
+          { workUuid: 'w-1-ok', exeOrderUuid: 'ord-1', jobName: '日常-重试恢复计划', storeName: '店铺甲', botName: 'BotA', startTime: '2026-12-03 08:30:00', endTime: '2026-12-03 08:35:00', elapsedTime: 300, rpaStatus: '5' },
+        ],
+        latestWorkUuid: 'w-1-ok',
+        latestFailedBlocks: [{ errCode: '2001', blockName: '旧报错不应出现', errMessage: '应被忽略' }],
+        l4Status: 'not_needed',
+      },
+      // 计划2：最新失败 work3 → 计划算失败；染红；仅此最新失败进异常聚类
+      '1000000000000000002': {
+        planKey: '1000000000000000002',
+        jobUuid: 'job-2',
+        planId: '1000000000000000002',
+        jobName: '日常-持续失败计划',
+        botName: 'BotB',
+        storeName: '店铺乙',
+        rpaStatus: '3',
+        lastStartTime: '2026-12-03 09:00:00',
+        lastEndTime: '2026-12-03 09:05:00',
+        works: [
+          { workUuid: 'w-2-fail', exeOrderUuid: 'ord-2', jobName: '日常-持续失败计划', storeName: '店铺乙', botName: 'BotB', startTime: '2026-12-03 09:00:00', endTime: '2026-12-03 09:05:00', elapsedTime: 300, rpaStatus: '3' },
+        ],
+        latestWorkUuid: 'w-2-fail',
+        latestFailedBlocks: [
+          { errCode: '3301', blockName: '生意参谋-登录', errMessage: '元素查找失败', shopName: '店铺乙', description: '3301#失败|元素查找失败', dbMsg: '', runTimes: 18 },
+        ],
+        l4Status: 'ok',
+      },
+      // 计划3：运行中（不计入成功率分母）
+      '1000000000000000003': {
+        planKey: '1000000000000000003',
+        jobUuid: 'job-3',
+        planId: '1000000000000000003',
+        jobName: '日常-运行中计划',
+        botName: 'BotC',
+        storeName: '店铺丙',
+        rpaStatus: '1',
+        lastStartTime: '2026-12-03 11:40:00',
+        lastEndTime: '-',
+        works: [
+          { workUuid: 'w-3-run', exeOrderUuid: 'ord-3', jobName: '日常-运行中计划', storeName: '店铺丙', botName: 'BotC', startTime: '2026-12-03 11:40:00', endTime: '-', elapsedTime: 0, rpaStatus: '1' },
+        ],
+        latestWorkUuid: 'w-3-run',
+        latestFailedBlocks: [],
+        l4Status: 'not_needed',
+      },
+      // 计划4：待运行（不计入成功率分母）
+      '1000000000000000004': {
+        planKey: '1000000000000000004',
+        jobUuid: 'job-4',
+        planId: '1000000000000000004',
+        jobName: '测试-待运行计划',
+        botName: 'BotC',
+        storeName: '店铺丁',
+        rpaStatus: '2',
+        lastStartTime: '-',
+        lastEndTime: '-',
+        works: [],
+        latestWorkUuid: '',
+        latestFailedBlocks: [],
+        l4Status: 'not_needed',
+      },
+    },
+  };
+
+  const res = ra.analyzeSnapshot(snapshot);
+  assert.equal(res.planStats.total, 4, '总计划数应为 4');
+  assert.equal(res.planStats.success, 1, '成功计划数应为 1');
+  assert.equal(res.planStats.failed, 1, '失败计划数应为 1');
+  assert.equal(res.planStats.running, 1, '运行中计划数应为 1');
+  assert.equal(res.planStats.pending, 1, '待运行计划数应为 1');
+  assert.equal(res.planStats.finished, 2, '已完成计划数应为 2（不含运行中/待运行）');
+  assert.equal(res.planStats.successRate, 50, '计划维度成功率应为 1/2 = 50%');
+
+  assert.equal(res.durationStats.totalWorks, 4, '耗时应保留全部 workId（共 4 条）');
+  assert.equal(res.durationStats.totalRuntimeSeconds, 1200, '总耗时应累加全部 workId：600+300+300=1200秒');
+
+  const ganttFailRecovered = res.ganttEntries.find(e => e.workUuid === 'w-1-fail');
+  const ganttSuccessA = res.ganttEntries.find(e => e.workUuid === 'w-1-ok');
+  const ganttFailUnrecovered = res.ganttEntries.find(e => e.workUuid === 'w-2-fail');
+  assert.equal(ganttSuccessA?.color, '#10b981', '首个成功 work 在甘特图应染绿色 (#10b981)');
+  assert.equal(ganttFailRecovered?.recovered, true, '同订单后续重试成功的失败 work 应标记 recovered=true');
+  assert.equal(ganttFailRecovered?.color, '#f59e0b', '已重试成功的失败 work 在甘特图应染黄色');
+  assert.equal(ganttFailUnrecovered?.recovered, false, '未重试成功的失败 work 应标记 recovered=false');
+  assert.equal(ganttFailUnrecovered?.color, '#f43f5e', '未重试成功的失败 work 在甘特图应染红色');
+
+  // 同机器人连续两条成功任务交替绿色(#10b981)与蓝色(#3b82f6)
+  const altCheck = ra.analyzeSnapshot({
+    ...snapshot,
+    planRecords: {
+      pAlt: {
+        planKey: 'pAlt', jobUuid: 'j-alt', planId: 'pAlt', jobName: '交替测试', botName: 'BotAlt', rpaStatus: '5',
+        works: [
+          { workUuid: 'w-a', exeOrderUuid: 'o-a', jobName: '交替测试', botName: 'BotAlt', startTime: '2026-12-03 08:00:00', endTime: '2026-12-03 08:10:00', elapsedTime: 600, rpaStatus: '5' },
+          { workUuid: 'w-b', exeOrderUuid: 'o-b', jobName: '交替测试', botName: 'BotAlt', startTime: '2026-12-03 08:20:00', endTime: '2026-12-03 08:30:00', elapsedTime: 600, rpaStatus: '5' },
+        ],
+        l4Status: 'not_needed',
+      },
+    },
+  });
+  assert.deepEqual([...altCheck.ganttEntries.map(e => e.color)], ['#10b981', '#3b82f6'], '同机器人连续成功任务应交替绿(#10b981)与蓝(#3b82f6)');
+
+  assert.equal(res.errorClusters.length, 1, '异常聚类应仅包含最新仍为失败的计划（已重试恢复的计划1不入聚类）');
+  assert.equal(res.errorClusters[0].errCode, '3301');
+  assert.equal(res.errorClusters[0].side, '流程侧');
+  assert.deepEqual([...res.errorClusters[0].affectedPlans], ['日常-持续失败计划']);
+
+  // 负面词过滤排除「持续失败」与「测试」
+  const filtered = ra.analyzeSnapshot(snapshot, { negativeWords: '持续失败, 测试' });
+  assert.equal(filtered.negativeFilteredCount, 2, '负面词应排除 2 个计划');
+  assert.equal(filtered.planStats.total, 2, '剩余 2 个计划');
+  assert.equal(filtered.planStats.successRate, 100, '排除失败计划后已完成计划成功率应为 100%');
+  assert.equal(filtered.errorClusters.length, 0, '排除失败计划后异常聚类应为 0');
+});
+
+test('运行情况配置项：runAnalysis 模块开关与缓存天数合法性校验', () => {
+  const env = createEnv({ pathname: '/mallQuan/taskExecuteManagementV2' });
+  env.boot();
+  const st = env.ctx.__QSB_SETTINGS__;
+  assert.ok(st, '应暴露 __QSB_SETTINGS__');
+  assert.equal(st.get().modules.runAnalysis, true, 'runAnalysis 默认开启');
+  assert.equal(st.get().prefs.runAnalysisCacheDays, 7, '缓存天数默认 7 天');
+
+  st.update({ prefs: { runAnalysisCacheDays: 14 } });
+  assert.equal(st.get().prefs.runAnalysisCacheDays, 14, '应允许设为 14 天');
+
+  st.update({ prefs: { runAnalysisCacheDays: 0 } });
+  assert.equal(st.get().prefs.runAnalysisCacheDays, 0, '应允许设为 0（关闭缓存）');
+
+  st.update({ prefs: { runAnalysisCacheDays: 999 } });
+  assert.equal(st.get().prefs.runAnalysisCacheDays, 7, '非法缓存天数应回退默认 7 天');
+
+  st.update({ modules: { runAnalysis: false } });
+  assert.equal(st.isModuleEnabled('runAnalysis'), false, '关闭 runAnalysis 后 isModuleEnabled 应为 false');
+});
+
+test('运行情况采集：仅对最新失败workId拉L4，且增量刷新跳过已完成且指纹未变的计划', async () => {
+  const apiLog = [];
+  const env = createEnv({
+    pathname: '/mallQuan/taskExecuteManagementV2',
+    onFetch: (url, body = {}) => {
+      apiLog.push({ url, body });
+      if (url.includes('/get-user-info')) {
+        return { code: '10000', bizData: { tenantId: '1946153261592666113', tenantName: '测试公司' } };
+      }
+      if (url.includes('/schedule/page')) {
+        if (body.jobType === '3') {
+          return {
+            code: '10000',
+            bizData: {
+              pages: '1', total: '1',
+              records: [
+                { id: '1000000000000000012', jobUuid: 'j-12', jobName: '计划B-实时任务', botName: '实时机器02', channel: 'dy', platform: 'dslp' },
+              ],
+            },
+          };
+        }
+        return {
+          code: '10000',
+          bizData: {
+            pages: '1', total: '1',
+            records: [
+              { id: '1000000000000000011', jobUuid: 'j-11', jobName: '计划A-重试成功', botName: '机器01', channel: 'dy', platform: 'dslp' },
+            ],
+          },
+        };
+      }
+      if (url.includes('/bot/list')) {
+        return { code: '10000', bizData: [] };
+      }
+      if (url.includes('/job/record/new')) {
+        return {
+          code: '10000',
+          bizData: {
+            pages: '1', total: '2',
+            records: [
+              { jobUuid: 'j-11', planId: '1000000000000000011', jobName: '计划A-重试成功', storeName: '店铺1', rpaStatus: 5, lastStartTime: '2026-12-02 08:30:00', lastEndTime: '2026-12-02 08:35:00' },
+              { jobUuid: 'j-12', planId: '1000000000000000012', jobName: '计划B-最新失败', storeName: '店铺2', rpaStatus: 3, lastStartTime: '2026-12-02 09:20:00', lastEndTime: '2026-12-02 09:25:00' },
+            ],
+          },
+        };
+      }
+      if (url.includes('/job/record/detail/new')) {
+        const oid = body.jobUuid === 'j-11' ? 'ord-11' : 'ord-12';
+        return { code: '10000', bizData: { pages: '1', total: '1', records: [{ exeOrderUuid: oid }] } };
+      }
+      if (url.includes('/job/record/work/list')) {
+        if (body.exeOrderUuid === 'ord-11') {
+          return {
+            code: '10000',
+            bizData: [
+              { workUuid: 'w-11-old-fail', exeOrderUuid: 'ord-11', planName: '计划A-重试成功', storeName: '店铺1', startTime: '2026-12-02 08:00:00', endTime: '2026-12-02 08:10:00', elapsedTime: '600', rpaStatus: 3 },
+              { workUuid: 'w-11-new-ok', exeOrderUuid: 'ord-11', planName: '计划A-重试成功', storeName: '店铺1', startTime: '2026-12-02 08:30:00', endTime: '2026-12-02 08:35:00', elapsedTime: '300', rpaStatus: 5 },
+            ],
+          };
+        }
+        return {
+          code: '10000',
+          bizData: [
+            { workUuid: 'w-12-old-fail', exeOrderUuid: 'ord-12', planName: '计划B-最新失败', storeName: '店铺2', startTime: '2026-12-02 09:00:00', endTime: '2026-12-02 09:05:00', elapsedTime: '300', rpaStatus: 3 },
+            { workUuid: 'w-12-latest-fail', exeOrderUuid: 'ord-12', planName: '计划B-最新失败', storeName: '店铺2', startTime: '2026-12-02 09:20:00', endTime: '2026-12-02 09:25:00', elapsedTime: '300', rpaStatus: 3 },
+          ],
+        };
+      }
+      if (url.includes('/work/result/new')) {
+        return {
+          code: '10000',
+          bizData: {
+            output: {
+              result: [
+                { blockName: '罗盘取数', shopName: '店铺2', errCode: '2104', errMessage: '网络波动超时', description: '2104#失败|网络波动超时', runTimes: 12 },
+              ],
+            },
+          },
+        };
+      }
+      return { code: '10000', bizData: {} };
+    },
+  });
+  env.boot();
+  const ra = env.ctx.__QSB_RUN_ANALYSIS__;
+
+  // 首次加载（无缓存）
+  const loadP = ra.loadDate('2026-12-02', { forceMode: 'incremental' });
+  for (let i = 0; i < 40; i++) {
+    await env.flushAsync();
+  }
+  await loadP;
+
+  const l4Calls = apiLog.filter(c => c.url.includes('/work/result/new')).map(c => c.body.workUuid);
+  assert.deepEqual(l4Calls, ['w-12-latest-fail'], '应仅对仍为失败的计划 B 的最新 workId 拉取 L4，跳过已重试成功的 w-11-old-fail 与非最新的 w-12-old-fail');
+
+  const st1 = ra.getState();
+  assert.equal(st1.analysis.planStats.total, 2);
+  assert.equal(st1.analysis.planStats.successRate, 50);
+  assert.ok(st1.analysis.ganttBotNames.includes('实时机器02'), '实时计划(jobType=3)应成功匹配到对应机器人而非未知机器人');
+  assert.equal(st1.analysis.durationStats.totalRuntimeSeconds, 1500, '4条 workId 耗时应全部计入 (600+300+300+300=1500)');
+  assert.equal(st1.analysis.errorClusters.length, 1);
+  assert.equal(st1.analysis.errorClusters[0].errCode, '2104');
+  assert.equal(st1.analysis.errorClusters[0].side, '平台侧');
+
+  // 二次增量刷新（L1 指纹未变且均已终态）→ 不应再次请求 L2/L3/L4
+  const beforeInc = apiLog.length;
+  const incP = ra.loadDate('2026-12-02', { forceMode: 'incremental' });
+  for (let i = 0; i < 30; i++) {
+    await env.flushAsync();
+  }
+  await incP;
+
+  const incCalls = apiLog.slice(beforeInc);
+  assert.equal(incCalls.some(c => c.url.includes('/job/record/detail/new')), false, '增量刷新应复用已完成计划，不再请求 L2');
+  assert.equal(incCalls.some(c => c.url.includes('/job/record/work/list')), false, '增量刷新应复用已完成计划，不再请求 L3');
+  assert.equal(incCalls.some(c => c.url.includes('/work/result/new')), false, '增量刷新应复用已完成计划，不再请求 L4');
+});
+
+
 
 
 

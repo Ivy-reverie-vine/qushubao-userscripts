@@ -7,7 +7,7 @@
 - **目标站点**：`https://dep.ai-indeed.com`（取数宝 / mallQuan 后台）与 `https://dep-cloud-fe-ops.ii-ai.tech`（取数宝运维系统，仅用于工单登录态桥接与工单号直达）。
 - **核心产物**：`qushubao-userscripts.user.js`（单文件 IIFE 用户脚本）与 `index.html`（GitHub Pages 纯静态在线使用手册，同源托管于 `https://ivy-reverie-vine.github.io/qushubao-userscripts/`）。
 - **特权限制**：仅因跨域调用运维工单接口及版本更新检测允许声明 `GM_xmlhttpRequest`、`GM_getValue`、`GM_setValue`、`GM_deleteValue`、`GM_openInTab`、`unsafeWindow` 与 `@connect dep-cloud-fe-ops.ii-ai.tech`、`@connect ivy-reverie-vine.github.io`；门户业务请求与剪贴板读写仍使用页面原生 API（`fetch` / `XMLHttpRequest` / `navigator.clipboard`），`fetch`/`XHR`/`history` 拦截挂载到 `unsafeWindow ?? window`。
-- **零依赖与纯内联**：禁止引入构建工具、打包器与 npm 依赖；样式必须动态注入 `<style>` 或行内样式，禁止外部外链。
+- **零构建与内联约束**：禁止引入构建工具、打包器与 npm 依赖；样式必须动态注入 `<style>` 或行内样式。外部脚本仅允许通过 Tampermonkey `@require` 引入托管于本仓库同源 GitHub Pages 的固定版图表库（`vendor/echarts.min.js`，安装时由 Tampermonkey 本地缓存，运行时零外链请求）。
 - **数据精度陷阱**：取数宝 19 位雪花 ID 全程必须保持 `string`，**严禁**使用 `parseInt` 或 `Number()` 转换。
 
 ---

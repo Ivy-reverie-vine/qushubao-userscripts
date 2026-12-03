@@ -1044,7 +1044,7 @@
         </span>
         <span>取数宝后台助手</span>
       </a>
-      <a class="ver-pill" href="#changelog" title="查看版本更新日志">v2.5.1</a>
+      <a class="ver-pill" href="#changelog" title="查看版本更新日志">v2.6.0</a>
 
       <div class="search-box">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
@@ -1072,6 +1072,7 @@
         <div class="nav-group-title">页面功能指南</div>
         <ul class="nav-list">
           <li><a class="nav-link" href="#feat-task-execute"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>任务运行记录</a></li>
+          <li><a class="nav-link" href="#feat-run-analysis"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>运行情况与异常聚类</a></li>
           <li><a class="nav-link" href="#feat-ticket"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>一键提工单与工单历史</a></li>
           <li><a class="nav-link" href="#feat-task-mgmt"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>计划管理导出</a></li>
           <li><a class="nav-link" href="#feat-data-center"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>数据中心导出与复制</a></li>
@@ -1110,14 +1111,14 @@
         <div class="hero-bar">
           <a class="btn btn-primary" href="./qushubao-userscripts.user.js">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-            一键安装 / 更新（v2.5.1）
+            一键安装 / 更新（v2.6.0）
           </a>
           <button type="button" class="btn btn-ghost" id="copyInstallBtn">复制脚本安装链接</button>
           <span class="copy-feedback" id="copyFeedback" role="status" aria-live="polite"></span>
         </div>
         <div class="hero-meta">
           <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>适用站点：dep.ai-indeed.com / dep-cloud-fe-ops.ii-ai.tech</span>
-          <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>覆盖 4 个业务页面 + 全站顶栏工具</span>
+          <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>覆盖 5 大业务模块 + 全站顶栏工具</span>
           <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>更新源：GitHub Pages 自动检查更新</span>
           <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>维护者：青藤 / 临夏</span>
         </div>
@@ -1452,6 +1453,50 @@
         <div class="callout">
           <strong>徽章与机器人列为什么可能「慢半拍」？</strong>运行中徽章需要先等日期 Tab 渲染完成，机器人映射也依赖计划列表的后台加载；首次进入页面或翻页后的 1~2 秒内显示为空或「-」属正常现象。若持续为空，可先刷新页面，再按 <a href="#faq">常见问题</a> 中的排查步骤确认当前路由与登录态。
         </div>
+      </section>
+
+      <!-- 2.5 运行情况与异常聚类 -->
+      <section class="doc-section" id="feat-run-analysis" data-searchable>
+        <div class="sec-head">
+          <h2>运行情况与异常聚类</h2>
+          <span class="route-chip">计划中心 → 运行情况 / 异常聚类</span>
+        </div>
+        <p class="sec-intro">在左侧导航栏「计划中心 → 运行记录」下方注入 <strong>「运行情况」</strong> 与 <strong>「异常聚类」</strong> 两个独立入口，直接在门户内提供单日运行态势可视化、24 小时机器人甘特图与最新失败根因聚类。两个页面共享内存与本地缓存数据，互相切换零额外请求。</p>
+
+        <table class="feat-table">
+          <thead>
+            <tr>
+              <th>功能模块</th>
+              <th>核心能力与统计口径</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>计划成功率与耗时 KPI</td>
+              <td><strong>计划成功率</strong>按总计划维度统计（分母为已完成计划数，排除运行中/待运行，避免半天未跑完时拉低比率）；<strong>纯计算耗时</strong>累计当日全部 <code>workId</code> 耗时并计算全天跨度与平均并发倍速；点击「最新异常聚类」卡片可一键直达异常聚类页。</td>
+            </tr>
+            <tr>
+              <td>24小时并发执行机器人数</td>
+              <td>先按机器人合并重叠运行时段，再按扫描线精确计算每小时<strong>瞬时峰值并发执行机器人数</strong>（无缝衔接不误计并发），峰值时段橙色高亮，悬停同时显示峰值时刻与该小时活跃机器人数。</td>
+            </tr>
+            <tr>
+              <td>长耗时任务 TOP 10 与甘特图</td>
+              <td>保留全部 <code>workId</code> 耗时绘制单次耗时排行与 24 小时机器人甘特图（自动扫描日常、实时及回溯计划消除假「未知机器人」）；甘特配色为<strong>绿/蓝交替 = 成功</strong>、<strong>橙黄 = 失败但同订单后续重试成功</strong>、<strong>红 = 失败未恢复</strong>、<strong>灰 = 运行中</strong>；点击任意条目弹出详情可一键复制。</td>
+            </tr>
+            <tr>
+              <td>异常聚类与批量复制店铺</td>
+              <td>仅对<strong>每个计划最新 <code>workId</code> 仍为失败</strong>的记录下钻 L4 流程块（已重试成功的旧失败不干扰聚类），提供错误码侧别分布环图、可点击侧别摘要卡、关键词搜索与紧凑折叠手风琴；支持在顶部工具栏或单条聚类内点击「复制全部店铺」，粘贴即为<strong>一行一个店铺名</strong>。</td>
+            </tr>
+            <tr>
+              <td>负面词过滤与动态绘制</td>
+              <td>支持按逗号/换行输入负面词整体排除无关计划（本地自动记住、修改即时重算）；冷拉 L2/L3 期间边采集边节流动态绘制图表与甘特，无需干等全部完成。</td>
+            </tr>
+            <tr>
+              <td>IndexedDB 分租户缓存</td>
+              <td>按 <code>tenantId + 日期</code> 隔离缓存在浏览器 IndexedDB 中：<strong>历史日期命中秒开</strong>（零请求），<strong>今天命中先秒出缓存再自动后台增量刷新</strong>（复用已完成且指纹未变的计划，大幅缩短等待）。保留天数（关闭 / 3 / 7 / 14 / 30 天）与「清空缓存」在顶栏齿轮设置中心配置。</td>
+            </tr>
+          </tbody>
+        </table>
       </section>
 
       <!-- 3. 一键提工单与工单历史 -->
@@ -1952,7 +1997,7 @@
             </tr>
             <tr>
               <td>齿轮 · 脚本设置</td>
-              <td>始终常驻，点击打开设置弹窗：<strong>模块侵入控制</strong>提供总开关与 5 个业务模块独立开关，关闭后立即 <code>teardown</code> 恢复页面原生状态（停用部分模块时亮琥珀色小点，总开关暂停时亮灰色小点）；<strong>顶栏与偏好配置</strong>支持隐藏上述三个顶栏图标，以及开关报错自动预加载、工单静默同步及间隔（3–30 分钟）、启动更新检测与升版自动公告，支持一键恢复默认。</td>
+              <td>始终常驻，点击打开设置弹窗：<strong>模块侵入控制</strong>提供总开关与 6 个业务模块（含「运行情况与异常聚类」）独立开关，关闭后立即 <code>teardown</code> 恢复页面原生状态（停用部分模块时亮琥珀色小点，总开关暂停时亮灰色小点）；<strong>顶栏与偏好配置</strong>支持隐藏上述三个顶栏图标，以及配置运行情况本地缓存天数（关闭 / 3–30 天）与一键清空缓存、报错自动预加载、工单静默同步及间隔（3–30 分钟）、启动更新检测与升版自动公告，支持一键恢复默认。</td>
             </tr>
           </tbody>
         </table>
@@ -1965,7 +2010,7 @@
             <rect x="16" y="36" width="360" height="252" rx="10" fill="#FFFFFF" stroke="#DCE2EC"/>
             <text x="30" y="58" fill="#14181F" font-size="11.4" font-weight="700" font-family="sans-serif">取数宝后台助手 · 设置</text>
             <rect x="252" y="46" width="40" height="15" rx="7.5" fill="#EDF5FF" stroke="#BAE0FF"/>
-            <text x="272" y="57" text-anchor="middle" fill="#0958D9" font-size="8.4" font-family="sans-serif">v2.5.1</text>
+            <text x="272" y="57" text-anchor="middle" fill="#0958D9" font-size="8.4" font-family="sans-serif">v2.6.0</text>
             <rect x="24" y="66" width="104" height="24" rx="6" fill="#EDF5FF"/>
             <text x="76" y="82" text-anchor="middle" fill="#0958D9" font-size="9.4" font-weight="600" font-family="sans-serif">模块侵入控制</text>
             <text x="140" y="82" fill="#5C6676" font-size="9.4" font-family="sans-serif">顶栏与偏好配置</text>
@@ -2181,7 +2226,7 @@
       <section class="doc-section" id="changelog" data-searchable>
         <div class="sec-head">
           <h2>版本更新日志</h2>
-          <span class="route-chip tabular">最新 v2.5.1</span>
+          <span class="route-chip tabular">最新 v2.6.0</span>
         </div>
         <p class="sec-intro">以下记录与脚本内置更新弹窗保持同步，可按类型筛选查看。</p>
 
@@ -2195,8 +2240,20 @@
         <div class="release-list" id="releaseList">
           <article class="release-entry">
             <div class="release-head">
-              <span class="release-ver">v2.5.1</span>
+              <span class="release-ver">v2.6.0</span>
               <span class="release-latest">当前版本</span>
+              <span class="release-date">2026-12-03</span>
+            </div>
+            <ul class="release-items">
+              <li data-tag="feat"><span class="tag tag--feat">新功能</span><span>在「计划中心 → 运行记录」下方新增「运行情况」可视化大盘：展示计划维度成功率、全量 <code>workId</code> 纯计算耗时、24 小时瞬时峰值并发执行机器人数、长耗时 TOP 10 与 24h 机器人甘特图（成功绿蓝交替、失败后同订单重试成功染黄、未恢复失败染红、运行中染灰），自动扫描日常/实时/回溯计划机器人并支持边采集边动态绘制。</span></li>
+              <li data-tag="feat"><span class="tag tag--feat">新功能</span><span>新增「异常聚类」独立页面：仅对各计划最新 <code>workId</code> 仍为失败的记录下钻 L4 流程块聚类，提供错误码侧别分布环图、可点击侧别筛选卡与紧凑折叠手风琴，并支持按换行符（一行一个）批量复制单聚类或当前筛选的全部店铺名。</span></li>
+              <li data-tag="feat"><span class="tag tag--feat">新功能</span><span>新增 IndexedDB 分租户按日快照缓存（历史日期命中秒开，今天命中先出缓存再自动后台增量刷新）；顶栏设置中心同步新增「运行情况与异常聚类」模块开关、缓存保留天数配置（关闭 / 3 / 7 / 14 / 30 天）与「清空缓存」按钮。</span></li>
+            </ul>
+          </article>
+
+          <article class="release-entry">
+            <div class="release-head">
+              <span class="release-ver">v2.5.1</span>
               <span class="release-date">2026-12-03</span>
             </div>
             <ul class="release-items">
