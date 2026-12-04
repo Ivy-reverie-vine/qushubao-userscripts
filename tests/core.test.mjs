@@ -825,6 +825,12 @@ function createRichDom() {
           attrs.class = Array.from(set).join(' ');
         },
         contains(c) { return (attrs.class || '').split(/\s+/).filter(Boolean).includes(c); },
+        toggle(c, force) {
+          const has = this.contains(c);
+          const next = typeof force === 'boolean' ? force : !has;
+          if (next) this.add(c); else this.remove(c);
+          return next;
+        },
       },
       get textContent() {
         return children.map(c => c.textContent || '').join('');
@@ -7636,3 +7642,105 @@ test('运行情况采集：仅对最新失败workId拉L4，且增量刷新跳过
 
 
 
+
+// ── 侧栏菜单注入范围：只认「计划中心」折叠分组，避免落到复用同一执行记录路由的其他分组 ──
+const RUN_RECORD_BIZ = '/mallQuan/taskExecuteManagementV2?code=c1&tenantId=2116348043285417985';
+
+function buildSidebarDom() {
+  const doc = createRichDom();
+  const rootUl = doc.createElement('ul');
+  rootUl.className = 'ant-menu ant-menu-root';
+  doc.body.appendChild(rootUl);
+
+  const makeSubmenu = (title, items) => {
+    const sub = doc.createElement('li');
+    sub.className = 'ant-menu-submenu ant-menu-submenu-inline';
+    const titleEl = doc.createElement('div');
+    titleEl.className = 'ant-menu-submenu-title';
+    titleEl.textContent = title;
+    const ul = doc.createElement('ul');
+    ul.className = 'ant-menu ant-menu-sub ant-menu-inline';
+    (items || []).forEach(it => {
+      const li = doc.createElement('li');
+      li.className = 'ant-menu-item';
+      li.textContent = it.label;
+      if (it.bizunitpath) li.setAttribute('bizunitpath', it.bizunitpath);
+      ul.appendChild(li);
+    });
+    sub.appendChild(titleEl);
+    sub.appendChild(ul);
+    rootUl.appendChild(sub);
+    return { sub, titleEl, ul };
+  };
+
+  return { doc, rootUl, makeSubmenu };
+}
+
+test('侧栏菜单注入：只在「计划中心」折叠分组下注入，不落到复用同路由的「接入记录」分组', () => {
+  const { doc, makeSubmenu } = buildSidebarDom();
+  // 「接入记录」分组在「计划中心」之前：注入锚点不能靠"第几个分组"猜
+  const access = makeSubmenu('接入记录管理', [
+    { label: '接入记录', bizunitpath: RUN_RECORD_BIZ },
+  ]);
+  const plan = makeSubmenu('计划中心', [
+    { label: '计划管理', bizunitpath: '/mallQuan/taskManagement?code=x' },
+    { label: '运行记录', bizunitpath: RUN_RECORD_BIZ },
+  ]);
+
+  const env = createEnv({ pathname: TARGET, customDocument: doc });
+  env.documentBody = doc.body;
+  env.boot();
+  env.ctx.__QSB_RUN_ANALYSIS__.syncMenu();
+
+  assert.equal(doc.body.querySelectorAll('.qsb-ra-menu-item').length, 2, '全局只应有一组「运行情况/异常聚类」');
+  const labels = plan.ul.children.map(c => c.getAttribute('data-qsb-ra-menu') || (c.textContent || '').trim());
+  assert.deepEqual(labels, ['计划管理', '运行记录', 'overview', 'clusters'], '应紧跟在「计划中心 → 运行记录」之后');
+  assert.equal(access.ul.querySelectorAll('.qsb-ra-menu-item').length, 0, '「接入记录」分组不应被注入');
+});
+
+test('侧栏菜单注入：无「计划中心」分组时不注入，并清理错位残留', () => {
+  const { doc, makeSubmenu } = buildSidebarDom();
+  const access = makeSubmenu('接入记录管理', [{ label: '接入记录', bizunitpath: RUN_RECORD_BIZ }]);
+  const stale = doc.createElement('li');
+  stale.className = 'ant-menu-item qsb-ra-menu-item';
+  stale.setAttribute('data-qsb-ra-menu', 'overview');
+  stale.textContent = '运行情况';
+  access.ul.appendChild(stale);
+
+  const env = createEnv({ pathname: TARGET, customDocument: doc });
+  env.documentBody = doc.body;
+  env.boot();
+
+  assert.equal(env.ctx.__QSB_RUN_ANALYSIS__.syncMenu(), false, '没有计划中心分组时不应注入');
+  assert.equal(doc.body.querySelectorAll('.qsb-ra-menu-item').length, 0, '错位残留应被清理');
+});
+
+test('侧栏菜单注入：计划中心折叠（antd 未渲染子菜单）时不注入，展开后自动补挂', () => {
+  const { doc, rootUl, makeSubmenu } = buildSidebarDom();
+  const plan = makeSubmenu('计划中心', []);
+  plan.sub.removeChild(plan.ul);   // 模拟 antd 折叠：子菜单 ul 不渲染
+
+  const env = createEnv({ pathname: TARGET, customDocument: doc });
+  env.documentBody = doc.body;
+  env.boot();
+  assert.equal(doc.body.querySelectorAll('.qsb-ra-menu-item').length, 0, '折叠态不应注入');
+
+  // 展开：插入子菜单容器与「运行记录」
+  const ul = doc.createElement('ul');
+  ul.className = 'ant-menu ant-menu-sub ant-menu-inline';
+  const runRecord = doc.createElement('li');
+  runRecord.className = 'ant-menu-item';
+  runRecord.textContent = '运行记录';
+  runRecord.setAttribute('bizunitpath', RUN_RECORD_BIZ);
+  ul.appendChild(runRecord);
+  plan.sub.appendChild(ul);
+
+  const observers = env.observerInstances.filter(o => o.connected && o.target === doc.body);
+  assert.ok(observers.length > 0, '应在侧栏容器上挂 MutationObserver');
+  observers.forEach(o => o.cb([{ target: rootUl, addedNodes: [ul], removedNodes: [] }]));
+  env.flush();
+
+  const injected = ul.children.filter(c => c.classList && c.classList.contains('qsb-ra-menu-item'));
+  assert.equal(injected.length, 2, '展开后应补挂「运行情况」与「异常聚类」');
+  assert.deepEqual(injected.map(c => c.getAttribute('data-qsb-ra-menu')), ['overview', 'clusters']);
+});

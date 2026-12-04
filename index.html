@@ -1044,7 +1044,7 @@
         </span>
         <span>取数宝后台助手</span>
       </a>
-      <a class="ver-pill" href="#changelog" title="查看版本更新日志">v2.6.0</a>
+      <a class="ver-pill" href="#changelog" title="查看版本更新日志">v2.6.1</a>
 
       <div class="search-box">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
@@ -1111,7 +1111,7 @@
         <div class="hero-bar">
           <a class="btn btn-primary" href="./qushubao-userscripts.user.js">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-            一键安装 / 更新（v2.6.0）
+            一键安装 / 更新（v2.6.1）
           </a>
           <button type="button" class="btn btn-ghost" id="copyInstallBtn">复制脚本安装链接</button>
           <span class="copy-feedback" id="copyFeedback" role="status" aria-live="polite"></span>
@@ -1461,7 +1461,7 @@
           <h2>运行情况与异常聚类</h2>
           <span class="route-chip">计划中心 → 运行情况 / 异常聚类</span>
         </div>
-        <p class="sec-intro">在左侧导航栏「计划中心 → 运行记录」下方注入 <strong>「运行情况」</strong> 与 <strong>「异常聚类」</strong> 两个独立入口，直接在门户内提供单日运行态势可视化、24 小时机器人甘特图与最新失败根因聚类。两个页面共享内存与本地缓存数据，互相切换零额外请求。</p>
+        <p class="sec-intro">在左侧导航栏「计划中心 → 运行记录」下方注入 <strong>「运行情况」</strong> 与 <strong>「异常聚类」</strong> 两个独立入口，直接在门户内提供单日运行态势可视化、24 小时机器人甘特图与最新失败根因聚类。两个页面共享内存与本地缓存数据，互相切换零额外请求。入口严格限定在「计划中心」折叠分组内：其他模块（如后台管理「接入记录」）即使复用同一执行记录路由也不会出现。</p>
 
         <table class="feat-table">
           <thead>
@@ -2010,7 +2010,7 @@
             <rect x="16" y="36" width="360" height="252" rx="10" fill="#FFFFFF" stroke="#DCE2EC"/>
             <text x="30" y="58" fill="#14181F" font-size="11.4" font-weight="700" font-family="sans-serif">取数宝后台助手 · 设置</text>
             <rect x="252" y="46" width="40" height="15" rx="7.5" fill="#EDF5FF" stroke="#BAE0FF"/>
-            <text x="272" y="57" text-anchor="middle" fill="#0958D9" font-size="8.4" font-family="sans-serif">v2.6.0</text>
+            <text x="272" y="57" text-anchor="middle" fill="#0958D9" font-size="8.4" font-family="sans-serif">v2.6.1</text>
             <rect x="24" y="66" width="104" height="24" rx="6" fill="#EDF5FF"/>
             <text x="76" y="82" text-anchor="middle" fill="#0958D9" font-size="9.4" font-weight="600" font-family="sans-serif">模块侵入控制</text>
             <text x="140" y="82" fill="#5C6676" font-size="9.4" font-family="sans-serif">顶栏与偏好配置</text>
@@ -2226,7 +2226,7 @@
       <section class="doc-section" id="changelog" data-searchable>
         <div class="sec-head">
           <h2>版本更新日志</h2>
-          <span class="route-chip tabular">最新 v2.6.0</span>
+          <span class="route-chip tabular">最新 v2.6.1</span>
         </div>
         <p class="sec-intro">以下记录与脚本内置更新弹窗保持同步，可按类型筛选查看。</p>
 
@@ -2240,8 +2240,18 @@
         <div class="release-list" id="releaseList">
           <article class="release-entry">
             <div class="release-head">
-              <span class="release-ver">v2.6.0</span>
+              <span class="release-ver">v2.6.1</span>
               <span class="release-latest">当前版本</span>
+              <span class="release-date">2026-12-04</span>
+            </div>
+            <ul class="release-items">
+              <li data-tag="fix"><span class="tag tag--fix">修复</span><span>修复「运行情况」与「异常聚类」侧栏入口在非计划中心页面重复注入的问题：此前按菜单文本与 <code>bizunitpath</code> 全局匹配锚点，后台管理「接入记录」复用同一执行记录路由时两个入口会被插到该分组下；现仅在「计划中心」折叠分组内定位「运行记录」再注入，分组不存在即不注入，并自动清理历史错位残留。</span></li>
+            </ul>
+          </article>
+
+          <article class="release-entry">
+            <div class="release-head">
+              <span class="release-ver">v2.6.0</span>
               <span class="release-date">2026-12-03</span>
             </div>
             <ul class="release-items">

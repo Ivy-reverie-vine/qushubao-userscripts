@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         取数宝后台助手
 // @namespace    https://dep.ai-indeed.com/qushubao-userscripts
-// @version      2.6.0
+// @version      2.6.1
 // @description  任务运行记录日期 Tab 运行中徽章、店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 侧栏「运行情况」与「异常聚类」可视化分析（24h并发执行机器人数、长耗时 TOP 10、绿蓝交替/重试变黄甘特图、仅最新失败 workId 聚类、一键换行复制全部店铺与 IndexedDB 分租户缓存） + 运维系统工单号直达 + 门户顶栏设置中心（按模块实时控制侵入与偏好配置）、信封工单历史、问题反馈与新版本检测更新公告 + 计划管理下载「在用连接器导出」 + 数据中心表字段导出 Excel 与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
 // @author       青藤 / 临夏
 // @icon         http://dep-cloud-fe-ops.ii-ai.tech/favicon.png
@@ -31,7 +31,7 @@
   // 常量与配置
   // ═══════════════════════════════════════════════════════════════
   const LOG_TAG = '[qushubao-userscripts.user.js]';  // 控制台统一前缀，与脚本文件名一致
-  const VERSION = 'v2.6.0';            // 与头部 @version 保持一致，发版时同步修改
+  const VERSION = 'v2.6.1';            // 与头部 @version 保持一致，发版时同步修改
   const TASK_EXECUTE_ROUTE = /^\/mallQuan\/taskExecuteManagementV2/;  // 任务执行页路由，按此激活对应页面模块
   const TASK_MANAGEMENT_ROUTE = /^\/mallQuan\/taskManagement(?:\/|$)/; // 计划管理页路由
   const DATA_CENTER_ROUTE = /^\/mallQuan\/dataCenter/;                // 数据中心页路由
@@ -12379,6 +12379,19 @@
   /* 每次发版在数组首位追加新版本即可，首项 version 与顶部 VERSION 一致时升版自动弹出一次 */
   const CHANGELOG_RELEASES = [
     {
+      version: 'v2.6.1',
+      date: '2026-12-04',
+      summary: '修复「运行情况」与「异常聚类」侧栏入口在非计划中心页面重复注入的问题，现仅在「计划中心 → 运行记录」下方出现。',
+      items: [
+        {
+          tag: 'fix',
+          title: '修复侧栏入口在接入记录等页面重复注入',
+          desc: '此前按菜单文本与 bizunitpath 全局匹配锚点，后台管理的「接入记录」复用同一执行记录路由，导致两个入口被插到该分组下；现仅在「计划中心」折叠分组内定位「运行记录」再注入，分组不存在即不注入，并自动清理历史错位残留。',
+          anchor: '#feat-run-analysis',
+        },
+      ],
+    },
+    {
       version: 'v2.6.0',
       date: '2026-12-03',
       summary: '在「计划中心 → 运行记录」下方新增「运行情况」与「异常聚类」两个可视化分析页面，支持 IndexedDB 分租户缓存与动态绘制。',
@@ -16053,7 +16066,10 @@
     charts: {},                  // chartId -> echarts instance
     resizeObserver: null,
     menuObserver: null,
+    menuObserverTarget: null,
     menuRetryInterval: 0,
+    menuSyncTimer: 0,
+    sidebarRoot: null,
     menuMutating: false,
     navClickBound: false,
     detailDialog: null,
@@ -16217,19 +16233,65 @@
     }
   }
 
-  // ── 侧栏菜单查找与注入（「运行记录」下方注入「运行情况」与「异常聚类」） ──
-  function raFindRunRecordMenuItems() {
-    const items = document.querySelectorAll('li.ant-menu-item');
-    const matched = [];
-    for (const li of items) {
+  // ── 侧栏菜单查找与注入（严格限定在「计划中心」折叠分组内部的「运行记录」之后） ──
+  // 站内其他模块（如后台管理的「接入记录」）会复用同一执行记录路由 bizunitpath，
+  // 若按文本/bizunitpath 全局匹配，会把菜单注入到任意页面的侧栏分组里，因此只认「计划中心」子菜单容器。
+  const RA_PLAN_CENTER_LABEL = '计划中心';
+  const RA_RUN_RECORD_LABEL = '运行记录';
+
+  function raGetSidebarRoot() {
+    const cached = raState.sidebarRoot;
+    if (cached && cached.isConnected && cached.parentElement) return cached;
+    const root = document.querySelector('ul.ant-menu-root') || null;
+    raState.sidebarRoot = root;
+    return root;
+  }
+
+  function raGetOwnMenuItems(ul) {
+    const out = { overview: null, clusters: null };
+    if (!ul || !ul.children) return out;
+    for (const child of ul.children) {
+      if (!child || child.nodeType !== 1) continue;
+      if (!child.classList.contains('qsb-ra-menu-item')) continue;
+      const key = child.getAttribute('data-qsb-ra-menu');
+      if (key === 'overview' || key === 'clusters') out[key] = child;
+    }
+    return out;
+  }
+
+  // 返回「计划中心」分组内的子菜单 ul；分组不存在或折叠未被 antd 渲染时返回 null
+  function raFindPlanCenterMenuUl() {
+    const root = raGetSidebarRoot();
+    if (!root) return null;
+    const subs = root.querySelectorAll('li.ant-menu-submenu');
+    for (const sub of subs) {
+      if (!sub || !sub.children) continue;
+      let titleEl = null;
+      let subUl = null;
+      for (const child of sub.children) {
+        if (!child || child.nodeType !== 1) continue;
+        if (!titleEl && child.classList.contains('ant-menu-submenu-title')) titleEl = child;
+        else if (!subUl && child.classList.contains('ant-menu-sub')) subUl = child;
+      }
+      if (!titleEl || !subUl) continue;
+      const text = (titleEl.textContent || '').replace(/\s+/g, '').trim();
+      if (text !== RA_PLAN_CENTER_LABEL) continue;
+      return subUl;
+    }
+    return null;
+  }
+
+  function raFindRunRecordMenuItem(ul) {
+    if (!ul || !ul.children) return null;
+    for (const li of ul.children) {
+      if (!li || li.nodeType !== 1) continue;
       if (li.classList.contains('qsb-ra-menu-item')) continue;
+      if (!li.classList.contains('ant-menu-item')) continue;
       const text = (li.textContent || '').replace(/\s+/g, '').trim();
       const bizPath = li.getAttribute('bizunitpath') || '';
-      if (text === '运行记录' || bizPath.includes('/mallQuan/taskExecuteManagementV2')) {
-        matched.push(li);
-      }
+      if (text === RA_RUN_RECORD_LABEL || bizPath.includes('/mallQuan/taskExecuteManagementV2')) return li;
     }
-    return matched;
+    return null;
   }
 
   function raBuildSidebarMenuItem(viewKey, label, refLi) {
@@ -16283,25 +16345,29 @@
     });
   }
 
-  function raMountSidebarMenuItems() {
+  function raMountSidebarMenuItems(ulArg) {
     if (!isModuleEnabled('runAnalysis')) return false;
-    const targets = raFindRunRecordMenuItems();
-    if (!targets.length) return false;
+    const ul = ulArg || raFindPlanCenterMenuUl();
+    if (!ul) return false;
+    const anchor = raFindRunRecordMenuItem(ul);
     raState.menuMutating = true;
     try {
-      for (const refLi of targets) {
-        const parentUl = refLi.parentElement;
-        if (!parentUl) continue;
-        let overviewLi = parentUl.querySelector(':scope > .qsb-ra-menu-item[data-qsb-ra-menu="overview"]');
-        let clustersLi = parentUl.querySelector(':scope > .qsb-ra-menu-item[data-qsb-ra-menu="clusters"]');
-        if (!overviewLi) {
-          overviewLi = raBuildSidebarMenuItem('overview', '运行情况', refLi);
-          refLi.insertAdjacentElement('afterend', overviewLi);
-        }
-        if (!clustersLi) {
-          clustersLi = raBuildSidebarMenuItem('clusters', '异常聚类', refLi);
-          overviewLi.insertAdjacentElement('afterend', clustersLi);
-        }
+      let { overview: overviewLi, clusters: clustersLi } = raGetOwnMenuItems(ul);
+      if (!overviewLi) {
+        overviewLi = raBuildSidebarMenuItem('overview', '运行情况', anchor);
+        if (anchor) anchor.insertAdjacentElement('afterend', overviewLi);
+        else ul.appendChild(overviewLi);
+      } else if (anchor && typeof overviewLi.previousElementSibling !== 'undefined'
+        && overviewLi.previousElementSibling !== anchor) {
+        // 侧栏重排后校正位置：始终紧跟在「运行记录」之后
+        anchor.insertAdjacentElement('afterend', overviewLi);
+      }
+      if (!clustersLi) {
+        clustersLi = raBuildSidebarMenuItem('clusters', '异常聚类', anchor);
+        overviewLi.insertAdjacentElement('afterend', clustersLi);
+      } else if (typeof clustersLi.previousElementSibling !== 'undefined'
+        && clustersLi.previousElementSibling !== overviewLi) {
+        overviewLi.insertAdjacentElement('afterend', clustersLi);
       }
       raSyncMenuHighlight();
       return true;
@@ -16313,6 +16379,52 @@
   function raRemoveSidebarMenuItems() {
     document.querySelectorAll('.qsb-ra-menu-item').forEach(el => el.remove());
     document.querySelectorAll('.qsb-ra-nav-active').forEach(el => el.classList.remove('qsb-ra-nav-active'));
+  }
+
+  // 清掉不在「计划中心」分组里的注入项：模块切换/旧版本注入后会残留到别的侧栏分组
+  function raPruneForeignMenuItems(keepUl) {
+    let removed = false;
+    for (const el of document.querySelectorAll('.qsb-ra-menu-item')) {
+      if (keepUl && el.parentElement === keepUl) continue;
+      el.remove();
+      removed = true;
+    }
+    return removed;
+  }
+
+  function raHasAllMenuItems(ul) {
+    const { overview, clusters } = raGetOwnMenuItems(ul);
+    return Boolean(overview && clusters);
+  }
+
+  function raSyncSidebarMenuItems() {
+    if (!isModuleEnabled('runAnalysis')) {
+      raRemoveSidebarMenuItems();
+      return false;
+    }
+    const ul = raFindPlanCenterMenuUl();
+    if (raState.menuMutating) return Boolean(ul && raHasAllMenuItems(ul));
+    raPruneForeignMenuItems(ul);
+    // 侧栏根被整体替换后需要重新绑定观察目标
+    attachRunAnalysisMenuObserver();
+    if (!ul) return false;
+    if (raHasAllMenuItems(ul)) return true;
+    return raMountSidebarMenuItems(ul);
+  }
+
+  function raClearMenuRetry() {
+    if (raState.menuRetryInterval) {
+      clearInterval(raState.menuRetryInterval);
+      raState.menuRetryInterval = 0;
+    }
+  }
+
+  // 侧栏可能晚于脚本渲染、也可能因模块切换整体重建：低频探测到「计划中心」可挂载为止
+  function raScheduleMenuRetry() {
+    if (raState.menuRetryInterval) return;
+    raState.menuRetryInterval = setInterval(() => {
+      if (!isModuleEnabled('runAnalysis') || raSyncSidebarMenuItems()) raClearMenuRetry();
+    }, 1000);
   }
 
   function raFindHostContainer() {
@@ -17485,23 +17597,37 @@
     ensureRunAnalysis();
   }
 
+  function raScheduleSidebarSync() {
+    if (raState.menuSyncTimer) return;
+    raState.menuSyncTimer = setTimeout(() => {
+      raState.menuSyncTimer = 0;
+      raSyncSidebarMenuItems();
+    }, 120);
+  }
+
+  // 观察侧栏容器（而非 document.body）：既能捕获计划中心展开/侧栏重渲染，也不会抢走页面级 observer 的位置
+  function raGetSidebarWatchTarget() {
+    const root = raGetSidebarRoot();
+    if (!root) return null;
+    return root.parentElement || root;
+  }
+
   function attachRunAnalysisMenuObserver() {
-    if (raState.menuObserver || !document.body) return;
+    if (!document.body) return false;
+    const target = raGetSidebarWatchTarget();
+    if (!target) return false;
+    if (raState.menuObserver && raState.menuObserverTarget === target) return true;
+    if (raState.menuObserver) {
+      try { raState.menuObserver.disconnect(); } catch (_) { }
+      raState.menuObserver = null;
+    }
+    raState.menuObserverTarget = target;
     raState.menuObserver = new MutationObserver(() => {
       if (raState.menuMutating || !isModuleEnabled('runAnalysis')) return;
-      const targets = raFindRunRecordMenuItems();
-      let missing = false;
-      for (const li of targets) {
-        const ul = li.parentElement;
-        if (ul && (!ul.querySelector(':scope > .qsb-ra-menu-item[data-qsb-ra-menu="overview"]')
-          || !ul.querySelector(':scope > .qsb-ra-menu-item[data-qsb-ra-menu="clusters"]'))) {
-          missing = true;
-          break;
-        }
-      }
-      if (missing) raMountSidebarMenuItems();
+      raScheduleSidebarSync();
     });
-    raState.menuObserver.observe(document.body, { childList: true, subtree: true });
+    raState.menuObserver.observe(target, { childList: true, subtree: true });
+    return true;
   }
 
   function ensureRunAnalysis() {
@@ -17512,28 +17638,13 @@
       raState.navClickBound = true;
       document.addEventListener('click', raOnGlobalNavClick, true);
     }
-    if (raMountSidebarMenuItems()) {
-      if (raState.menuRetryInterval) {
-        clearInterval(raState.menuRetryInterval);
-        raState.menuRetryInterval = 0;
-      }
-      attachRunAnalysisMenuObserver();
+    attachRunAnalysisMenuObserver();
+    if (raSyncSidebarMenuItems()) {
+      raClearMenuRetry();
       return;
     }
-    if (!raState.menuRetryInterval) {
-      raState.menuRetryInterval = setInterval(() => {
-        if (!isModuleEnabled('runAnalysis')) {
-          clearInterval(raState.menuRetryInterval);
-          raState.menuRetryInterval = 0;
-          return;
-        }
-        if (raMountSidebarMenuItems()) {
-          clearInterval(raState.menuRetryInterval);
-          raState.menuRetryInterval = 0;
-          attachRunAnalysisMenuObserver();
-        }
-      }, 1000);
-    }
+    // 计划中心可能尚未渲染；antd 折叠分组不渲染子菜单，展开后由 MutationObserver / 轮询补挂
+    raScheduleMenuRetry();
   }
 
   function cleanupRunAnalysis() {
@@ -17543,10 +17654,13 @@
       try { raState.menuObserver.disconnect(); } catch (_) { }
       raState.menuObserver = null;
     }
-    if (raState.menuRetryInterval) {
-      clearInterval(raState.menuRetryInterval);
-      raState.menuRetryInterval = 0;
+    raClearMenuRetry();
+    if (raState.menuSyncTimer) {
+      clearTimeout(raState.menuSyncTimer);
+      raState.menuSyncTimer = 0;
     }
+    raState.sidebarRoot = null;
+    raState.menuObserverTarget = null;
     if (raState.navClickBound) {
       raState.navClickBound = false;
       try { document.removeEventListener('click', raOnGlobalNavClick, true); } catch (_) { }
@@ -17569,6 +17683,8 @@
     classifyErrorSide: raClassifyErrorSide,
     parseFailedBlocksFromL4: raParseFailedBlocksFromL4,
     mountMenu: raMountSidebarMenuItems,
+    syncMenu: raSyncSidebarMenuItems,
+    findPlanCenterMenuUl: raFindPlanCenterMenuUl,
     cache: raCache,
     getState: () => ({
       activeView: raState.activeView,
