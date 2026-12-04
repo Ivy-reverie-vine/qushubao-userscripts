@@ -7881,3 +7881,229 @@ test('侧栏菜单注入：计划中心折叠（antd 未渲染子菜单）时不
   assert.equal(injected.length, 2, '展开后应补挂「运行情况」与「异常聚类」');
   assert.deepEqual(injected.map(c => c.getAttribute('data-qsb-ra-menu')), ['overview', 'clusters']);
 });
+
+test('店铺账号管理：操作列挂载关联计划数胶囊（启停/回溯/零绑定/19位ID保真/间隔节流/失败重试）', async () => {
+  const doc = createRichDom();
+  makeStoreCompactForm(doc);
+  const tbl = buildPlanTableInDoc(doc, {
+    headers: ['店铺名称', '平台', '操作'],
+    rows: [
+      { key: '1900000000000000501', cells: ['启停混合店', '阿里妈妈', '查看 编辑 删除'] },
+      { key: '1900000000000000502', cells: ['全停店', '支付宝', '查看 编辑 删除'] },
+      { key: '1900000000000000503', cells: ['仅回溯店', '京准通', '查看 编辑 删除'] },
+      { key: '1900000000000000504', cells: ['闲置零绑定店', '抖店', '查看 编辑 删除'] },
+      { key: '1900000000000000505', cells: ['异常重试店', '快手', '查看 编辑 删除'] },
+    ],
+  });
+
+  // 给操作列包一层 .ant-space 以还原线上结构
+  tbl.tbody.querySelectorAll('tr.ant-table-row').forEach(tr => {
+    const opTd = tr.children[tr.children.length - 1];
+    const sp = doc.createElement('div');
+    sp.className = 'ant-space ant-space-horizontal';
+    const item = doc.createElement('div');
+    item.className = 'ant-space-item';
+    item.textContent = opTd.textContent;
+    opTd.textContent = '';
+    sp.appendChild(item);
+    opTd.appendChild(sp);
+  });
+
+  let failOnce = true;
+  const env = createEnv({
+    pathname: STORE_ROUTE,
+    customDocument: doc,
+    onFetch(url, body) {
+      if (!url.includes('/schedule/page')) return null;
+      if (body.storeId === '1900000000000000501') {
+        return {
+          code: '10000',
+          bizData: {
+            total: '4', pages: '1',
+            records: [
+              { id: '11', jobName: '日常启用A', jobType: 1, planStatus: true, botName: 'bot1' },
+              { id: '12', jobName: '实时启用B', jobType: 3, planStatus: true, botName: 'bot2' },
+              { id: '13', jobName: '日常停用C', jobType: 1, planStatus: false, botName: 'bot1' },
+              { id: '14', jobName: '回溯任务D', jobType: 2, planStatus: true, botName: 'bot3' },
+            ],
+          },
+        };
+      }
+      if (body.storeId === '1900000000000000502') {
+        return {
+          code: '10000',
+          bizData: {
+            total: '1', pages: '1',
+            records: [{ id: '21', jobName: '已停用日常', jobType: 1, planStatus: false, botName: 'bot2' }],
+          },
+        };
+      }
+      if (body.storeId === '1900000000000000503') {
+        return {
+          code: '10000',
+          bizData: {
+            total: '2', pages: '1',
+            records: [
+              { id: '31', jobName: '回溯1', jobType: 2, planStatus: true, botName: 'bot3' },
+              { id: '32', jobName: '回溯2', jobType: 2, planStatus: false, botName: 'bot3' },
+            ],
+          },
+        };
+      }
+      if (body.storeId === '1900000000000000504') {
+        return { code: '10000', bizData: { total: '0', pages: '0', records: [] } };
+      }
+      if (body.storeId === '1900000000000000505') {
+        if (failOnce) {
+          failOnce = false;
+          return { code: '50000', msg: '上游限流' };
+        }
+        return {
+          code: '10000',
+          bizData: {
+            total: '1', pages: '1',
+            records: [{ id: '51', jobName: '恢复后日常', jobType: 1, planStatus: true, botName: 'bot5' }],
+          },
+        };
+      }
+      return null;
+    },
+  });
+  env.ctx.location.search = '?code=menu-abc&tenantId=1968260425308483586&industryProducts=2';
+  env.boot();
+  await env.flushAsync();
+
+  const planCalls = env.fetchCalls.filter(c => c.url.includes('/schedule/page'));
+  assert.equal(planCalls.length, 5, '当前页 5 个店铺应各自发起 1 次 /schedule/page 查询');
+  assert.equal(typeof planCalls[0].body.storeId, 'string');
+  assert.equal(planCalls[0].body.storeId, '1900000000000000501', '19位雪花ID必须保持字符串');
+  assert.deepEqual(planCalls[0].body.industryProducts, ['2'], 'industryProducts 应从 URL 参数提取');
+  assert.equal(planCalls[0][1].headers.menucode, 'menu-abc', '应附带 menucode 请求头');
+  for (let i = 1; i < planCalls.length; i++) {
+    assert.ok(planCalls[i].at - planCalls[i - 1].at >= 200, `请求 ${i} 与前次间隔必须 >= 200ms`);
+  }
+
+  const pills = doc.querySelectorAll('.qsb-store-plan-pill');
+  assert.equal(pills.length, 5);
+  assert.equal(pills[0].textContent, '启2 停1');
+  assert.ok(pills[0].classList.contains('qsb-store-plan-pill--active'));
+  assert.equal(pills[1].textContent, '全停 1');
+  assert.ok(pills[1].classList.contains('qsb-store-plan-pill--paused'));
+  assert.equal(pills[2].textContent, '回溯 2');
+  assert.ok(pills[2].classList.contains('qsb-store-plan-pill--backfill'));
+  assert.equal(pills[3].textContent, '0 计划');
+  assert.ok(pills[3].classList.contains('qsb-store-plan-pill--zero'));
+  assert.equal(pills[4].textContent, '重试');
+  assert.ok(pills[4].classList.contains('qsb-store-plan-pill--error'));
+
+  // 点击失败项徽章弹出浮层并自动触发重试加载
+  pills[4].click();
+  await env.flushAsync();
+  assert.equal(pills[4].textContent, '1 计划');
+  assert.ok(pills[4].classList.contains('qsb-store-plan-pill--active'));
+});
+
+test('店铺账号管理：点击计划数胶囊弹出明细浮层（切换日常/回溯、复制与刷新、Esc关闭与teardown清理）', async () => {
+  const doc = createRichDom();
+  makeStoreCompactForm(doc);
+  const tbl = buildPlanTableInDoc(doc, {
+    headers: ['店铺名称', '平台', '操作'],
+    rows: [
+      { key: '1900000000000000601', cells: ['同名旗舰店', '阿里妈妈', '查看'] },
+    ],
+  });
+  tbl.tbody.querySelector('tr.ant-table-row').__reactFiber$test = {
+    return: {
+      memoizedProps: {
+        record: { id: '1900000000000000601', storeName: '同名旗舰店', channel: 'tx', platform: 'almm' },
+      },
+    },
+  };
+
+  let callSeq = 0;
+  const copied = [];
+  const env = createEnv({
+    pathname: STORE_ROUTE,
+    customDocument: doc,
+    onFetch(url, body) {
+      if (!url.includes('/schedule/page') || body.storeId !== '1900000000000000601') return null;
+      callSeq++;
+      if (callSeq === 1) {
+        return {
+          code: '10000',
+          bizData: {
+            total: '3', pages: '1',
+            records: [
+              { id: '1', jobName: '日常采集A', jobType: 1, planStatus: true, botName: '机器人01', jobDescription: '每天09:00' },
+              { id: '2', jobName: '日常采集B', jobType: 1, planStatus: false, botName: '机器人02', cronExpression: '0 0 8 * * ?' },
+              { id: '3', jobName: '回溯任务C', jobType: 2, planStatus: true, botName: '机器人03' },
+            ],
+          },
+        };
+      }
+      return {
+        code: '10000',
+        bizData: {
+          total: '1', pages: '1',
+          records: [
+            { id: '1', jobName: '刷新后日常A', jobType: 1, planStatus: true, botName: '机器人01' },
+          ],
+        },
+      };
+    },
+  });
+  env.ctx.isSecureContext = true;
+  env.ctx.navigator = { clipboard: { writeText: async txt => { copied.push(String(txt)); } } };
+  env.boot();
+  await env.flushAsync();
+
+  const pill = doc.querySelector('.qsb-store-plan-pill');
+  assert.equal(pill.textContent, '启1 停1');
+
+  // 点击弹出明细浮层，默认停在「日常/实时」tab
+  pill.click();
+  await env.flushAsync();
+  const pop = doc.querySelector('.qsb-store-plan-popover');
+  assert.ok(pop, '点击徽章应弹出明细浮层');
+  assert.equal(pop.querySelector('.qsb-sp-title').textContent, '同名旗舰店');
+  const items = pop.querySelectorAll('.qsb-sp-item');
+  assert.equal(items.length, 2, '默认应展示 2 个日常/实时计划');
+  assert.equal(items[0].querySelector('.qsb-sp-name').textContent, '日常采集A', '启用计划应排在停用计划之前');
+
+  // 复制单条与复制全部
+  items[0].querySelector('.qsb-sp-copy-one').click();
+  await env.flushAsync();
+  pop.querySelector('.qsb-sp-copy-all').click();
+  await env.flushAsync();
+  assert.deepEqual(copied, ['日常采集A', '日常采集A\n日常采集B']);
+
+  // 切换到「回溯 (1)」tab
+  const tabs = pop.querySelectorAll('.qsb-sp-tab');
+  assert.equal(tabs.length, 3);
+  tabs[1].click();
+  await env.flushAsync();
+  const bfItems = pop.querySelectorAll('.qsb-sp-item');
+  assert.equal(bfItems.length, 1);
+  assert.equal(bfItems[0].querySelector('.qsb-sp-name').textContent, '回溯任务C');
+
+  // 点击「刷新」强刷该店铺计划，徽章和浮层同步更新
+  pop.querySelector('.qsb-sp-icon-btn').click();
+  await env.flushAsync();
+  assert.equal(pill.textContent, '1 计划');
+  pop.querySelectorAll('.qsb-sp-tab')[0].click();
+  await env.flushAsync();
+  assert.equal(pop.querySelectorAll('.qsb-sp-item')[0].querySelector('.qsb-sp-name').textContent, '刷新后日常A');
+
+  // Esc 关闭浮层
+  doc.dispatchDocEvent({ type: 'keydown', key: 'Escape' });
+  await env.flushAsync();
+  assert.equal(doc.querySelector('.qsb-store-plan-popover'), null, '按 Esc 应关闭明细浮层');
+
+  // 再次打开后离开路由：teardown 必须清理徽章与浮层
+  pill.click();
+  await env.flushAsync();
+  assert.ok(doc.querySelector('.qsb-store-plan-popover'));
+  env.push('/mallQuan/other');
+  assert.equal(doc.querySelector('.qsb-store-plan-popover'), null);
+  assert.equal(doc.querySelectorAll('.qsb-store-plan-wrap').length, 0);
+});

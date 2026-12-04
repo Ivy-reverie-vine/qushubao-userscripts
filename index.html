@@ -1044,7 +1044,7 @@
         </span>
         <span>取数宝后台助手</span>
       </a>
-      <a class="ver-pill" href="#changelog" title="查看版本更新日志">v2.6.1</a>
+      <a class="ver-pill" href="#changelog" title="查看版本更新日志">v2.7.0</a>
 
       <div class="search-box">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
@@ -1111,7 +1111,7 @@
         <div class="hero-bar">
           <a class="btn btn-primary" href="./qushubao-userscripts.user.js">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-            一键安装 / 更新（v2.6.1）
+            一键安装 / 更新（v2.7.0）
           </a>
           <button type="button" class="btn btn-ghost" id="copyInstallBtn">复制脚本安装链接</button>
           <span class="copy-feedback" id="copyFeedback" role="status" aria-live="polite"></span>
@@ -1959,6 +1959,14 @@
               <td>19 位雪花 ID 外显保真</td>
               <td>在主表格「店铺名称」列后自动插入「店铺ID」「企业ID」两列，19 位雪花 ID 全程以字符串处理，绝不发生精度截断；单元格悬停可查看完整值，翻页与首屏列位置也会保持一致。</td>
             </tr>
+            <tr>
+              <td>操作列「关联计划数」外显</td>
+              <td>在每行「操作」列右侧紧凑展示关联计划数徽章，按精确 <code>storeId</code> 节流查询并自动缓存 5 分钟（绝不因同名店铺误判）；颜色自动区分启用计划（蓝色）、仅停用计划（橙色）、仅回溯计划（灰蓝）与零绑定闲置店铺（浅灰）。</td>
+            </tr>
+            <tr>
+              <td>计划明细浮层与一键复制</td>
+              <td>点击徽章弹出关联计划明细浮层，支持「日常/实时」「回溯」「全部」标签切换，查看启用/停用状态、所属机器人与调度周期，支持单条复制或一键按换行符批量复制计划名，以及单行手动刷新。</td>
+            </tr>
           </tbody>
         </table>
 
@@ -2010,7 +2018,7 @@
             <rect x="16" y="36" width="360" height="252" rx="10" fill="#FFFFFF" stroke="#DCE2EC"/>
             <text x="30" y="58" fill="#14181F" font-size="11.4" font-weight="700" font-family="sans-serif">取数宝后台助手 · 设置</text>
             <rect x="252" y="46" width="40" height="15" rx="7.5" fill="#EDF5FF" stroke="#BAE0FF"/>
-            <text x="272" y="57" text-anchor="middle" fill="#0958D9" font-size="8.4" font-family="sans-serif">v2.6.1</text>
+            <text x="272" y="57" text-anchor="middle" fill="#0958D9" font-size="8.4" font-family="sans-serif">v2.7.0</text>
             <rect x="24" y="66" width="104" height="24" rx="6" fill="#EDF5FF"/>
             <text x="76" y="82" text-anchor="middle" fill="#0958D9" font-size="9.4" font-weight="600" font-family="sans-serif">模块侵入控制</text>
             <text x="140" y="82" fill="#5C6676" font-size="9.4" font-family="sans-serif">顶栏与偏好配置</text>
@@ -2226,7 +2234,7 @@
       <section class="doc-section" id="changelog" data-searchable>
         <div class="sec-head">
           <h2>版本更新日志</h2>
-          <span class="route-chip tabular">最新 v2.6.1</span>
+          <span class="route-chip tabular">最新 v2.7.0</span>
         </div>
         <p class="sec-intro">以下记录与脚本内置更新弹窗保持同步，可按类型筛选查看。</p>
 
@@ -2240,8 +2248,18 @@
         <div class="release-list" id="releaseList">
           <article class="release-entry">
             <div class="release-head">
-              <span class="release-ver">v2.6.1</span>
+              <span class="release-ver">v2.7.0</span>
               <span class="release-latest">当前版本</span>
+              <span class="release-date">2026-12-04</span>
+            </div>
+            <ul class="release-items">
+              <li data-tag="feat"><span class="tag tag--feat">新功能</span><span>店铺账号管理页「操作」列新增「关联计划数」胶囊徽章：按精确 <code>storeId</code> 节流查询 <code>/schedule/page</code> 并缓存，自动区分启用、全停、仅回溯与 0 绑定店铺，点击可弹出明细浮层切换日常/回溯计划、查看机器人与调度周期、复制计划名或单行刷新。</span></li>
+            </ul>
+          </article>
+
+          <article class="release-entry">
+            <div class="release-head">
+              <span class="release-ver">v2.6.1</span>
               <span class="release-date">2026-12-04</span>
             </div>
             <ul class="release-items">

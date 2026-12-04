@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         取数宝后台助手
 // @namespace    https://dep.ai-indeed.com/qushubao-userscripts
-// @version      2.6.1
-// @description  任务运行记录日期 Tab 运行中徽章、店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 侧栏「运行情况」与「异常聚类」可视化分析（24h并发执行机器人数、长耗时 TOP 10、绿蓝交替/重试变黄甘特图、仅最新失败 workId 聚类、一键换行复制全部店铺与 IndexedDB 分租户缓存） + 运维系统工单号直达 + 门户顶栏设置中心（按模块实时控制侵入与偏好配置）、信封工单历史、问题反馈与新版本检测更新公告 + 计划管理下载「在用连接器导出」 + 数据中心表字段导出 Excel 与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索与列外显
+// @version      2.7.0
+// @description  任务运行记录日期 Tab 运行中徽章、店铺筛选、异常外显、「机器人」自定义列与一键提工单 + 侧栏「运行情况」与「异常聚类」可视化分析（24h并发执行机器人数、长耗时 TOP 10、绿蓝交替/重试变黄甘特图、仅最新失败 workId 聚类、一键换行复制全部店铺与 IndexedDB 分租户缓存） + 运维系统工单号直达 + 门户顶栏设置中心（按模块实时控制侵入与偏好配置）、信封工单历史、问题反馈与新版本检测更新公告 + 计划管理下载「在用连接器导出」 + 数据中心表字段导出 Excel 与启用表名复制 + 店铺账号管理按店铺ID/企业ID搜索、列外显与关联计划数明细浮层
 // @author       青藤 / 临夏
 // @icon         http://dep-cloud-fe-ops.ii-ai.tech/favicon.png
 // @match        https://dep.ai-indeed.com/*
@@ -31,7 +31,7 @@
   // 常量与配置
   // ═══════════════════════════════════════════════════════════════
   const LOG_TAG = '[qushubao-userscripts.user.js]';  // 控制台统一前缀，与脚本文件名一致
-  const VERSION = 'v2.6.1';            // 与头部 @version 保持一致，发版时同步修改
+  const VERSION = 'v2.7.0';            // 与头部 @version 保持一致，发版时同步修改
   const TASK_EXECUTE_ROUTE = /^\/mallQuan\/taskExecuteManagementV2/;  // 任务执行页路由，按此激活对应页面模块
   const TASK_MANAGEMENT_ROUTE = /^\/mallQuan\/taskManagement(?:\/|$)/; // 计划管理页路由
   const DATA_CENTER_ROUTE = /^\/mallQuan\/dataCenter/;                // 数据中心页路由
@@ -661,6 +661,317 @@
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+      }
+      /* 店铺账号管理：操作列关联计划数徽章与明细浮层 */
+      .qsb-store-plan-wrap {
+        display: inline-flex;
+        align-items: center;
+        margin-left: 4px;
+        vertical-align: middle;
+      }
+      .qsb-store-plan-pill {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 48px;
+        height: 22px;
+        padding: 0 7px;
+        border-radius: 11px;
+        border: 1px solid #d9d9d9;
+        background: #fafafa;
+        color: #8c8c8c;
+        font-size: 12px;
+        line-height: 20px;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        cursor: pointer;
+        user-select: none;
+        transition: background 0.15s, border-color 0.15s, color 0.15s, box-shadow 0.15s;
+      }
+      .qsb-store-plan-pill--loading {
+        background: #f5f5f5;
+        border-color: #ececec;
+        color: #bfbfbf;
+        cursor: default;
+      }
+      .qsb-store-plan-pill--active {
+        background: #e6f4ff;
+        border-color: #91caff;
+        color: #0958d9;
+        font-weight: 500;
+      }
+      .qsb-store-plan-pill--active:hover {
+        background: #bae0ff;
+        border-color: #69b1ff;
+      }
+      .qsb-store-plan-pill--paused {
+        background: #fff7e6;
+        border-color: #ffd591;
+        color: #d46b08;
+        font-weight: 500;
+      }
+      .qsb-store-plan-pill--paused:hover {
+        background: #ffe7ba;
+        border-color: #ffc069;
+      }
+      .qsb-store-plan-pill--backfill {
+        background: #f5f7fa;
+        border-color: #d0d7e2;
+        color: #596579;
+      }
+      .qsb-store-plan-pill--backfill:hover {
+        background: #e8edf5;
+        border-color: #b4c0d3;
+        color: #262626;
+      }
+      .qsb-store-plan-pill--zero {
+        background: #fafafa;
+        border-color: #ebebeb;
+        color: #b0b5bd;
+      }
+      .qsb-store-plan-pill--zero:hover {
+        border-color: #d9d9d9;
+        color: #595959;
+      }
+      .qsb-store-plan-pill--error {
+        background: #fff1f0;
+        border-color: #ffa39e;
+        color: #cf1322;
+      }
+      .qsb-store-plan-pill--error:hover {
+        background: #ffccc7;
+      }
+      .qsb-store-plan-pill.is-open {
+        box-shadow: 0 0 0 2px rgba(22, 119, 255, 0.25);
+      }
+      .qsb-store-plan-popover {
+        position: fixed;
+        z-index: 100020;
+        width: 440px;
+        max-width: calc(100vw - 24px);
+        background: #fff;
+        border: 1px solid #e5e7eb;
+        border-radius: 10px;
+        box-shadow: 0 10px 30px rgba(15, 23, 42, 0.16), 0 2px 8px rgba(15, 23, 42, 0.08);
+        color: #1f2937;
+        font-size: 13px;
+        line-height: 1.5;
+        overflow: hidden;
+      }
+      .qsb-sp-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 12px 14px 10px;
+        border-bottom: 1px solid #f0f0f0;
+        background: #fafbfc;
+      }
+      .qsb-sp-title-wrap {
+        min-width: 0;
+        flex: 1;
+      }
+      .qsb-sp-title {
+        font-size: 14px;
+        font-weight: 600;
+        color: #111827;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .qsb-sp-sub {
+        margin-top: 2px;
+        font-size: 12px;
+        color: #6b7280;
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .qsb-sp-head-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        flex-shrink: 0;
+      }
+      .qsb-sp-icon-btn {
+        border: 1px solid #e5e7eb;
+        background: #fff;
+        color: #4b5563;
+        font-size: 12px;
+        height: 24px;
+        padding: 0 8px;
+        border-radius: 5px;
+        cursor: pointer;
+        line-height: 22px;
+      }
+      .qsb-sp-icon-btn:hover {
+        border-color: #1677ff;
+        color: #1677ff;
+      }
+      .qsb-sp-close-btn {
+        border: none;
+        background: transparent;
+        color: #8c8c8c;
+        font-size: 18px;
+        line-height: 1;
+        width: 24px;
+        height: 24px;
+        border-radius: 5px;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .qsb-sp-close-btn:hover {
+        background: #f3f4f6;
+        color: #111827;
+      }
+      .qsb-sp-tabs {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 14px;
+        border-bottom: 1px solid #f0f0f0;
+        background: #fff;
+      }
+      .qsb-sp-tab {
+        border: 1px solid #e5e7eb;
+        background: #fff;
+        color: #4b5563;
+        font-size: 12px;
+        padding: 2px 9px;
+        border-radius: 12px;
+        cursor: pointer;
+        transition: all 0.15s;
+      }
+      .qsb-sp-tab:hover {
+        border-color: #91caff;
+        color: #0958d9;
+      }
+      .qsb-sp-tab.is-active {
+        background: #e6f4ff;
+        border-color: #91caff;
+        color: #0958d9;
+        font-weight: 500;
+      }
+      .qsb-sp-list {
+        max-height: 310px;
+        overflow-y: auto;
+        padding: 6px 0;
+      }
+      .qsb-sp-empty {
+        padding: 24px 16px;
+        text-align: center;
+        color: #8c8c8c;
+        font-size: 12px;
+      }
+      .qsb-sp-item {
+        padding: 8px 14px;
+        border-bottom: 1px solid #f5f5f5;
+      }
+      .qsb-sp-item:last-child {
+        border-bottom: none;
+      }
+      .qsb-sp-item:hover {
+        background: #fafcff;
+      }
+      .qsb-sp-item-top {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .qsb-sp-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        flex-shrink: 0;
+      }
+      .qsb-sp-dot--on { background: #52c41a; }
+      .qsb-sp-dot--off { background: #bfbfbf; }
+      .qsb-sp-type-tag {
+        flex-shrink: 0;
+        font-size: 11px;
+        padding: 0 5px;
+        border-radius: 4px;
+        line-height: 18px;
+        border: 1px solid #d9d9d9;
+        color: #595959;
+        background: #fafafa;
+      }
+      .qsb-sp-type-tag--daily {
+        background: #e6f4ff;
+        border-color: #91caff;
+        color: #0958d9;
+      }
+      .qsb-sp-type-tag--realtime {
+        background: #f6ffed;
+        border-color: #b7eb8f;
+        color: #389e0d;
+      }
+      .qsb-sp-type-tag--backfill {
+        background: #f5f5f5;
+        border-color: #d9d9d9;
+        color: #595959;
+      }
+      .qsb-sp-name {
+        flex: 1;
+        min-width: 0;
+        font-weight: 500;
+        color: #1f2937;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .qsb-sp-copy-one {
+        flex-shrink: 0;
+        border: 1px solid transparent;
+        background: transparent;
+        color: #1677ff;
+        font-size: 11px;
+        padding: 0 5px;
+        height: 20px;
+        line-height: 18px;
+        border-radius: 4px;
+        cursor: pointer;
+      }
+      .qsb-sp-copy-one:hover {
+        background: #e6f4ff;
+        border-color: #bae0ff;
+      }
+      .qsb-sp-meta {
+        margin-top: 3px;
+        padding-left: 13px;
+        font-size: 11.5px;
+        color: #6b7280;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .qsb-sp-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 8px 14px;
+        border-top: 1px solid #f0f0f0;
+        background: #fafbfc;
+        font-size: 12px;
+        color: #6b7280;
+      }
+      .qsb-sp-copy-all {
+        border: 1px solid #91caff;
+        background: #e6f4ff;
+        color: #0958d9;
+        font-size: 12px;
+        padding: 2px 10px;
+        height: 24px;
+        line-height: 18px;
+        border-radius: 5px;
+        cursor: pointer;
+      }
+      .qsb-sp-copy-all:hover {
+        background: #bae0ff;
       }
 
       /* 计划管理：下载方式询问框、自定义字段设置与实时进度 */
@@ -2688,7 +2999,7 @@
     {
       key: 'accountStore',
       label: '店铺账号管理',
-      desc: '扩展原生搜索下拉（店铺/企业 ID 检索）与表格 ID 列外显',
+      desc: '扩展原生搜索下拉（店铺/企业 ID 检索）、表格 ID 列与关联计划数外显',
       route: ACCOUNT_STORE_ROUTE,
       scope: 'portal',
     },
@@ -9326,7 +9637,22 @@
     '企业ID': 'enterpriseId'
   };
 
+  const STORE_PLAN_PAGE_SIZE = 100;
+  const STORE_PLAN_CACHE_TTL_MS = 5 * 60 * 1000;
+  const STORE_PLAN_CONCURRENCY = 2;
+  const STORE_JOB_TYPE_LABELS = { 1: '日常', 2: '回溯', 3: '实时' };
+
   const storeAccountById = new Map();
+  const storePlanCache = new Map(); // cacheKey -> { status, promise, signal, fetchedAt, plans, errorMsg }
+  let storePlanAbort = null;
+  let storePlanQueueRunId = 0;
+  let storePlanActiveQueueKey = '';
+  let storePlanLastReqAt = 0;
+  let storePlanPaceChain = Promise.resolve();
+  let storePlanPopoverEl = null;
+  let storePlanPopoverTrigger = null;
+  let storePlanPopoverStoreId = '';
+  let storePlanPopoverTab = 'routine';
   let storeCountBadge = null;
   let storeSearchField = null;
   let activeStoreCustomTokens = [];
@@ -9347,6 +9673,7 @@
   let storeClickBound = false;
   let storeFormBound = false;
   let storeResizeBound = false;
+  let storeKeyBound = false;
   let capturedStoreOptionsArray = null;
   let origArrayMap = null;
   let hookedArrayMap = null;
@@ -9361,6 +9688,206 @@
       storeSearchAbort = null;
     }
     storeAllCache = { key: '', promise: null, records: null, total: 0 };
+  }
+
+  function getStoreIndustryProduct() {
+    try {
+      const val = new URLSearchParams(location.search || '').get('industryProducts');
+      if (val && String(val).trim()) return String(val).trim();
+    } catch (_) { }
+    if (lastStoreReqQuery?.accountType != null && lastStoreReqQuery.accountType !== '') {
+      return String(lastStoreReqQuery.accountType);
+    }
+    return '1';
+  }
+
+  function makeStorePlanCacheKey(storeId) {
+    const tenantId = (typeof getPortalTenantId === 'function' ? getPortalTenantId() : '') || 'default';
+    return `${tenantId}|${getStoreIndustryProduct()}|${String(storeId)}`;
+  }
+
+  function clearStorePlanQueue() {
+    storePlanQueueRunId++;
+    storePlanActiveQueueKey = '';
+    if (storePlanAbort) {
+      storePlanAbort.abort();
+      storePlanAbort = null;
+    }
+    for (const [k, entry] of storePlanCache.entries()) {
+      if (entry?.status === 'loading' && entry.signal?.aborted) {
+        storePlanCache.delete(k);
+      }
+    }
+  }
+
+  function clearStorePlanState() {
+    clearStorePlanQueue();
+    storePlanCache.clear();
+    storePlanLastReqAt = 0;
+    storePlanPaceChain = Promise.resolve();
+  }
+
+  function waitStorePlanPace(signal) {
+    const next = storePlanPaceChain.then(async () => {
+      if (signal?.aborted) return;
+      if (storePlanLastReqAt > 0) {
+        const elapsed = Date.now() - storePlanLastReqAt;
+        if (elapsed < REQUEST_INTERVAL_MS) {
+          const waitMs = elapsed < 20 ? REQUEST_INTERVAL_MS : (REQUEST_INTERVAL_MS - elapsed + 5);
+          await sleep(waitMs);
+        }
+      }
+      if (!signal?.aborted) storePlanLastReqAt = Date.now();
+    });
+    storePlanPaceChain = next.catch(() => { });
+    return next;
+  }
+
+  function normalizeStorePlanRecord(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const jobTypeNum = raw.jobType != null ? Number(raw.jobType) : 1;
+    return {
+      id: raw.id != null ? String(raw.id) : '',
+      jobUuid: raw.jobUuid ? String(raw.jobUuid) : '',
+      jobName: String(raw.jobName || ''),
+      jobType: Number.isFinite(jobTypeNum) ? jobTypeNum : 1,
+      planStatus: raw.planStatus === true,
+      botName: String(raw.botName || ''),
+      platform: String(raw.platform || ''),
+      channel: String(raw.channel || ''),
+      cronExpression: String(raw.cronExpression || ''),
+      jobDescription: String(raw.jobDescription || ''),
+      nextExecuteTime: String(raw.nextExecuteTime || ''),
+      creatorRealName: String(raw.creatorRealName || ''),
+      storeName: String(raw.storeName || ''),
+    };
+  }
+
+  function summarizeStorePlans(plans) {
+    const list = Array.isArray(plans) ? plans : [];
+    const routine = [];
+    const backfill = [];
+    let routineActive = 0;
+    let routinePaused = 0;
+    for (const p of list) {
+      if (p.jobType === 2) {
+        backfill.push(p);
+      } else {
+        routine.push(p);
+        if (p.planStatus) routineActive++;
+        else routinePaused++;
+      }
+    }
+    return {
+      total: list.length,
+      routine,
+      backfill,
+      routineTotal: routine.length,
+      routineActive,
+      routinePaused,
+      backfillTotal: backfill.length,
+    };
+  }
+
+  /** 按精确 storeId 查询关联计划列表（全量类型：日常/实时/回溯），遵循 >=200ms 发起间隔 */
+  function fetchStorePlansById(storeId, { force = false, signal } = {}) {
+    const idStr = String(storeId || '').trim();
+    if (!idStr) return Promise.resolve([]);
+    const cacheKey = makeStorePlanCacheKey(idStr);
+    const cached = storePlanCache.get(cacheKey);
+    if (!force && cached) {
+      if (cached.status === 'loading' && cached.promise) return cached.promise;
+      if (cached.status === 'ready' && (Date.now() - cached.fetchedAt) < STORE_PLAN_CACHE_TTL_MS) {
+        return Promise.resolve(cached.plans);
+      }
+    }
+
+    const industryProduct = getStoreIndustryProduct();
+    const promise = (async () => {
+      const plans = [];
+      const seen = new Set();
+      let pageNo = 1;
+      let totalPages = 1;
+
+      while (pageNo <= totalPages) {
+        if (signal?.aborted) {
+          const abortErr = new Error('Aborted');
+          abortErr.name = 'AbortError';
+          throw abortErr;
+        }
+        await waitStorePlanPace(signal);
+        if (signal?.aborted) {
+          const abortErr = new Error('Aborted');
+          abortErr.name = 'AbortError';
+          throw abortErr;
+        }
+
+        const res = await portalPost('/schedule/page', {
+          pageNo,
+          pageSize: STORE_PLAN_PAGE_SIZE,
+          industryProducts: [industryProduct],
+          storeId: idStr,
+        }, { signal, withMenuCode: true });
+
+        if (!res || String(res.code) !== '10000') {
+          throw new Error((res && (res.msg || res.message)) || 'schedule/page 请求失败');
+        }
+        const biz = res.bizData || {};
+        const records = Array.isArray(biz.records) ? biz.records : (Array.isArray(biz.list) ? biz.list : []);
+        for (const item of records) {
+          const norm = normalizeStorePlanRecord(item);
+          if (!norm) continue;
+          const dedupKey = norm.id || norm.jobUuid || `${norm.jobType}:${norm.jobName}`;
+          if (seen.has(dedupKey)) continue;
+          seen.add(dedupKey);
+          plans.push(norm);
+        }
+
+        const pagesNum = parseInt(biz.pages, 10);
+        const totalNum = parseInt(biz.total ?? biz.totalCount, 10);
+        if (Number.isFinite(pagesNum) && pagesNum >= 1) {
+          totalPages = pagesNum;
+        } else if (Number.isFinite(totalNum) && totalNum >= 0) {
+          totalPages = Math.max(1, Math.ceil(totalNum / STORE_PLAN_PAGE_SIZE));
+        }
+        if (!records.length) break;
+        pageNo++;
+      }
+
+      storePlanCache.set(cacheKey, {
+        status: 'ready',
+        promise: null,
+        fetchedAt: Date.now(),
+        plans,
+        errorMsg: '',
+      });
+      return plans;
+    })().catch(err => {
+      if (err?.name === 'AbortError') {
+        if (storePlanCache.get(cacheKey)?.promise === promise) {
+          storePlanCache.delete(cacheKey);
+        }
+        throw err;
+      }
+      storePlanCache.set(cacheKey, {
+        status: 'error',
+        promise: null,
+        fetchedAt: Date.now(),
+        plans: [],
+        errorMsg: err?.message || String(err || '查询失败'),
+      });
+      throw err;
+    });
+
+    storePlanCache.set(cacheKey, {
+      status: 'loading',
+      promise,
+      signal: signal || null,
+      fetchedAt: cached?.fetchedAt || 0,
+      plans: cached?.plans || [],
+      errorMsg: '',
+    });
+    return promise;
   }
 
   function uninstallStoreOptionsMapHook() {
@@ -9697,6 +10224,448 @@
     }
   }
 
+  function closeStorePlanPopover() {
+    if (storePlanPopoverTrigger) {
+      storePlanPopoverTrigger.classList?.remove('is-open');
+      storePlanPopoverTrigger = null;
+    }
+    if (storePlanPopoverEl) {
+      storePlanPopoverEl.remove();
+      storePlanPopoverEl = null;
+    }
+    storePlanPopoverStoreId = '';
+  }
+
+  function getStorePlanPillDescriptor(entry) {
+    if (!entry || entry.status === 'loading') {
+      return {
+        text: '...',
+        cls: 'qsb-store-plan-pill qsb-store-plan-pill--loading',
+        title: '正在查询关联计划...',
+      };
+    }
+    if (entry.status === 'error') {
+      return {
+        text: '重试',
+        cls: 'qsb-store-plan-pill qsb-store-plan-pill--error',
+        title: `关联计划查询失败（${entry.errorMsg || '网络异常'}），点击重试`,
+      };
+    }
+    const s = summarizeStorePlans(entry.plans);
+    if (s.routineTotal > 0) {
+      let text;
+      let modifier = 'active';
+      if (s.routineActive > 0 && s.routinePaused > 0) {
+        text = `启${s.routineActive} 停${s.routinePaused}`;
+      } else if (s.routineActive > 0) {
+        text = `${s.routineActive} 计划`;
+      } else {
+        text = `全停 ${s.routinePaused}`;
+        modifier = 'paused';
+      }
+      const parts = [];
+      if (s.routineActive > 0) parts.push(`启用 ${s.routineActive}`);
+      if (s.routinePaused > 0) parts.push(`停用 ${s.routinePaused}`);
+      const bfNote = s.backfillTotal > 0 ? `；回溯：${s.backfillTotal}` : '';
+      return {
+        text,
+        cls: `qsb-store-plan-pill qsb-store-plan-pill--${modifier}`,
+        title: `日常/实时计划：${parts.join('、')}${bfNote}（点击查看明细）`,
+      };
+    }
+    if (s.backfillTotal > 0) {
+      return {
+        text: `回溯 ${s.backfillTotal}`,
+        cls: 'qsb-store-plan-pill qsb-store-plan-pill--backfill',
+        title: `无日常/实时计划，关联 ${s.backfillTotal} 个回溯计划（点击查看明细）`,
+      };
+    }
+    return {
+      text: '0 计划',
+      cls: 'qsb-store-plan-pill qsb-store-plan-pill--zero',
+      title: '未关联任何计划（点击查看/刷新）',
+    };
+  }
+
+  function updateStorePlanPillElement(btn, storeId) {
+    if (!btn) return;
+    const entry = storePlanCache.get(makeStorePlanCacheKey(storeId));
+    const desc = getStorePlanPillDescriptor(entry);
+    const isOpen = storePlanPopoverEl && storePlanPopoverStoreId === storeId;
+    const nextCls = isOpen ? `${desc.cls} is-open` : desc.cls;
+    if (btn.className !== nextCls) btn.className = nextCls;
+    if (btn.textContent !== desc.text) btn.textContent = desc.text;
+    if (btn.title !== desc.title) btn.title = desc.title;
+    btn.setAttribute('data-qsb-store-id', storeId);
+  }
+
+  function refreshStorePlanPillsForId(storeId) {
+    if (!isAccountStoreActive()) return;
+    const mainTable = getMainTable();
+    if (!mainTable) return;
+    withStoreSelfMutation(() => {
+      mainTable.querySelectorAll('.ant-table-tbody tr.ant-table-row').forEach(row => {
+        if (row.getAttribute('data-row-key') !== storeId) return;
+        const btn = row.querySelector('.qsb-store-plan-pill');
+        if (btn) updateStorePlanPillElement(btn, storeId);
+      });
+    });
+    if (storePlanPopoverEl && storePlanPopoverStoreId === storeId) {
+      renderStorePlanPopoverContent(storePlanPopoverEl, storeId);
+    }
+  }
+
+  function mountStorePlanPill(opTd, storeId) {
+    if (!opTd || !storeId) return;
+    const mountHost = opTd.querySelector?.('.ant-space') || opTd;
+    let wrap = opTd.querySelector?.('.qsb-store-plan-wrap') || null;
+    if (wrap && wrap.parentElement !== mountHost) {
+      wrap.remove();
+      wrap = null;
+    }
+    let btn = wrap?.querySelector?.('.qsb-store-plan-pill') || null;
+    if (!wrap) {
+      wrap = document.createElement('div');
+      wrap.className = mountHost !== opTd ? 'ant-space-item qsb-store-plan-wrap' : 'qsb-store-plan-wrap';
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'qsb-store-plan-pill qsb-store-plan-pill--loading';
+      wrap.appendChild(btn);
+      mountHost.appendChild(wrap);
+    } else if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      wrap.appendChild(btn);
+    }
+    updateStorePlanPillElement(btn, storeId);
+  }
+
+  function positionStorePlanPopover(pop, triggerEl) {
+    if (!pop || !triggerEl || typeof triggerEl.getBoundingClientRect !== 'function') return;
+    const rect = triggerEl.getBoundingClientRect();
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const popRect = typeof pop.getBoundingClientRect === 'function'
+      ? pop.getBoundingClientRect()
+      : { width: 440, height: 360 };
+    const popW = Math.min(popRect.width || 440, vw - 24);
+    const popH = Math.min(popRect.height || 360, vh - 24);
+
+    let left = (rect.right || 200) - popW;
+    if (left < 12) left = 12;
+    if (left + popW > vw - 12) left = Math.max(12, vw - popW - 12);
+
+    let top = (rect.bottom || 100) + 6;
+    if (top + popH > vh - 12 && (rect.top || 0) - popH - 6 >= 12) {
+      top = Math.max(12, (rect.top || 0) - popH - 6);
+    } else if (top + popH > vh - 12) {
+      top = Math.max(12, vh - popH - 12);
+    }
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+  }
+
+  function renderStorePlanPopoverContent(pop, storeId) {
+    if (!pop) return;
+    pop.textContent = '';
+
+    const rec = storeAccountById.get(storeId) || null;
+    const storeName = rec?.storeName ? String(rec.storeName) : `店铺 ${storeId}`;
+    const platformLabel = [rec?.channel, rec?.platform].filter(Boolean).join(' / ');
+    const cacheKey = makeStorePlanCacheKey(storeId);
+    const entry = storePlanCache.get(cacheKey);
+    const plans = Array.isArray(entry?.plans) ? entry.plans : [];
+    const summary = summarizeStorePlans(plans);
+
+    // Header
+    const head = document.createElement('div');
+    head.className = 'qsb-sp-head';
+
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'qsb-sp-title-wrap';
+    const titleEl = document.createElement('div');
+    titleEl.className = 'qsb-sp-title';
+    titleEl.textContent = storeName;
+    titleEl.title = storeName;
+    titleWrap.appendChild(titleEl);
+
+    const subEl = document.createElement('div');
+    subEl.className = 'qsb-sp-sub';
+    const idSpan = document.createElement('span');
+    idSpan.textContent = `ID: ${storeId}`;
+    subEl.appendChild(idSpan);
+    if (platformLabel) {
+      const platSpan = document.createElement('span');
+      platSpan.textContent = `· ${platformLabel}`;
+      subEl.appendChild(platSpan);
+    }
+    titleWrap.appendChild(subEl);
+    head.appendChild(titleWrap);
+
+    const actions = document.createElement('div');
+    actions.className = 'qsb-sp-head-actions';
+    const refreshBtn = document.createElement('button');
+    refreshBtn.type = 'button';
+    refreshBtn.className = 'qsb-sp-icon-btn';
+    refreshBtn.textContent = entry?.status === 'loading' ? '刷新中' : '刷新';
+    refreshBtn.disabled = entry?.status === 'loading';
+    refreshBtn.addEventListener('click', ev => {
+      ev.stopPropagation();
+      refreshSingleStorePlans(storeId);
+    });
+    actions.appendChild(refreshBtn);
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'qsb-sp-close-btn';
+    closeBtn.textContent = '×';
+    closeBtn.title = '关闭';
+    closeBtn.addEventListener('click', ev => {
+      ev.stopPropagation();
+      closeStorePlanPopover();
+    });
+    actions.appendChild(closeBtn);
+    head.appendChild(actions);
+    pop.appendChild(head);
+
+    // Tabs
+    const tabs = document.createElement('div');
+    tabs.className = 'qsb-sp-tabs';
+    const tabDefs = [
+      { key: 'routine', label: `日常/实时 (${summary.routineTotal})` },
+      { key: 'backfill', label: `回溯 (${summary.backfillTotal})` },
+      { key: 'all', label: `全部 (${summary.total})` },
+    ];
+    for (const def of tabDefs) {
+      const tabBtn = document.createElement('button');
+      tabBtn.type = 'button';
+      tabBtn.className = `qsb-sp-tab${storePlanPopoverTab === def.key ? ' is-active' : ''}`;
+      tabBtn.textContent = def.label;
+      tabBtn.addEventListener('click', ev => {
+        ev.stopPropagation();
+        storePlanPopoverTab = def.key;
+        renderStorePlanPopoverContent(pop, storeId);
+      });
+      tabs.appendChild(tabBtn);
+    }
+    pop.appendChild(tabs);
+
+    // Body list
+    const listEl = document.createElement('div');
+    listEl.className = 'qsb-sp-list';
+
+    if (!entry || entry.status === 'loading') {
+      const empty = document.createElement('div');
+      empty.className = 'qsb-sp-empty';
+      empty.textContent = '正在加载关联计划...';
+      listEl.appendChild(empty);
+      pop.appendChild(listEl);
+      return;
+    }
+
+    if (entry.status === 'error') {
+      const empty = document.createElement('div');
+      empty.className = 'qsb-sp-empty';
+      empty.textContent = `加载失败：${entry.errorMsg || '请点击右上角刷新重试'}`;
+      listEl.appendChild(empty);
+      pop.appendChild(listEl);
+      return;
+    }
+
+    let filtered = plans;
+    if (storePlanPopoverTab === 'routine') filtered = summary.routine;
+    else if (storePlanPopoverTab === 'backfill') filtered = summary.backfill;
+
+    // 启用优先，其次按计划名称排序
+    const sorted = filtered.slice().sort((a, b) => {
+      if (a.planStatus !== b.planStatus) return a.planStatus ? -1 : 1;
+      return a.jobName.localeCompare(b.jobName, 'zh-CN');
+    });
+
+    if (!sorted.length) {
+      const empty = document.createElement('div');
+      empty.className = 'qsb-sp-empty';
+      empty.textContent = storePlanPopoverTab === 'routine'
+        ? '该店铺暂未绑定日常或实时计划'
+        : (storePlanPopoverTab === 'backfill' ? '该店铺暂无关联回溯计划' : '该店铺暂未绑定任何计划');
+      listEl.appendChild(empty);
+    } else {
+      for (const p of sorted) {
+        const item = document.createElement('div');
+        item.className = 'qsb-sp-item';
+
+        const top = document.createElement('div');
+        top.className = 'qsb-sp-item-top';
+
+        const dot = document.createElement('span');
+        dot.className = `qsb-sp-dot ${p.planStatus ? 'qsb-sp-dot--on' : 'qsb-sp-dot--off'}`;
+        dot.title = p.planStatus ? '已启用' : '已停用';
+        top.appendChild(dot);
+
+        const typeTag = document.createElement('span');
+        const typeKey = p.jobType === 2 ? 'backfill' : (p.jobType === 3 ? 'realtime' : 'daily');
+        typeTag.className = `qsb-sp-type-tag qsb-sp-type-tag--${typeKey}`;
+        typeTag.textContent = STORE_JOB_TYPE_LABELS[p.jobType] || '计划';
+        top.appendChild(typeTag);
+
+        const nameEl = document.createElement('span');
+        nameEl.className = 'qsb-sp-name';
+        nameEl.textContent = p.jobName || '(未命名计划)';
+        nameEl.title = p.jobName || '';
+        top.appendChild(nameEl);
+
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'qsb-sp-copy-one';
+        copyBtn.textContent = '复制';
+        copyBtn.addEventListener('click', ev => {
+          ev.stopPropagation();
+          if (!p.jobName) return;
+          copyText(p.jobName).then(ok => {
+            copyBtn.textContent = ok ? '已复制' : '失败';
+            setTimeout(() => { copyBtn.textContent = '复制'; }, 1200);
+          });
+        });
+        top.appendChild(copyBtn);
+        item.appendChild(top);
+
+        const metaParts = [];
+        metaParts.push(p.planStatus ? '启用' : '停用');
+        if (p.botName) metaParts.push(`机器人: ${p.botName}`);
+        if (p.jobDescription) metaParts.push(p.jobDescription);
+        else if (p.cronExpression) metaParts.push(`Cron: ${p.cronExpression}`);
+        if (p.creatorRealName) metaParts.push(`创建人: ${p.creatorRealName}`);
+        const metaEl = document.createElement('div');
+        metaEl.className = 'qsb-sp-meta';
+        metaEl.textContent = metaParts.join(' · ');
+        metaEl.title = metaEl.textContent;
+        item.appendChild(metaEl);
+
+        listEl.appendChild(item);
+      }
+    }
+    pop.appendChild(listEl);
+
+    // Footer
+    if (sorted.length > 0) {
+      const foot = document.createElement('div');
+      foot.className = 'qsb-sp-foot';
+      const activeCnt = sorted.filter(p => p.planStatus).length;
+      const pausedCnt = sorted.length - activeCnt;
+      const footInfo = document.createElement('span');
+      footInfo.textContent = `当前 ${sorted.length} 个（启用 ${activeCnt} / 停用 ${pausedCnt}）`;
+      foot.appendChild(footInfo);
+
+      const copyAllBtn = document.createElement('button');
+      copyAllBtn.type = 'button';
+      copyAllBtn.className = 'qsb-sp-copy-all';
+      copyAllBtn.textContent = '复制全部计划名';
+      copyAllBtn.addEventListener('click', ev => {
+        ev.stopPropagation();
+        const text = sorted.map(p => p.jobName).filter(Boolean).join('\n');
+        if (!text) return;
+        copyText(text).then(ok => {
+          copyAllBtn.textContent = ok ? `已复制 ${sorted.length} 条` : '复制失败';
+          setTimeout(() => { copyAllBtn.textContent = '复制全部计划名'; }, 1500);
+        });
+      });
+      foot.appendChild(copyAllBtn);
+      pop.appendChild(foot);
+    }
+  }
+
+  function refreshSingleStorePlans(storeId) {
+    const ctrl = new AbortController();
+    fetchStorePlansById(storeId, { force: true, signal: ctrl.signal })
+      .catch(() => { })
+      .finally(() => {
+        refreshStorePlanPillsForId(storeId);
+      });
+    refreshStorePlanPillsForId(storeId);
+  }
+
+  function openStorePlanPopover(storeId, triggerEl) {
+    if (!storeId || !triggerEl) return;
+    if (storePlanPopoverEl && storePlanPopoverStoreId === storeId) {
+      closeStorePlanPopover();
+      return;
+    }
+    closeStorePlanPopover();
+
+    const entry = storePlanCache.get(makeStorePlanCacheKey(storeId));
+    if (entry?.status === 'ready') {
+      const s = summarizeStorePlans(entry.plans);
+      storePlanPopoverTab = s.routineTotal > 0 ? 'routine' : (s.backfillTotal > 0 ? 'backfill' : 'all');
+    } else {
+      storePlanPopoverTab = 'routine';
+    }
+
+    const pop = document.createElement('div');
+    pop.className = 'qsb-store-plan-popover';
+    pop.setAttribute('data-qsb-store-plan-popover', storeId);
+    document.body.appendChild(pop);
+
+    storePlanPopoverEl = pop;
+    storePlanPopoverStoreId = storeId;
+    storePlanPopoverTrigger = triggerEl;
+    triggerEl.classList?.add('is-open');
+
+    renderStorePlanPopoverContent(pop, storeId);
+    positionStorePlanPopover(pop, triggerEl);
+
+    if (!entry || entry.status === 'error'
+      || (entry.status === 'ready' && (Date.now() - entry.fetchedAt) >= STORE_PLAN_CACHE_TTL_MS)) {
+      refreshSingleStorePlans(storeId);
+    }
+  }
+
+  function scheduleVisibleStorePlansFetch(storeIds) {
+    const uniqueIds = Array.from(new Set((storeIds || []).map(id => String(id || '').trim()).filter(Boolean)));
+    if (!uniqueIds.length) {
+      clearStorePlanQueue();
+      return;
+    }
+    const queueKey = `${getStoreIndustryProduct()}|${uniqueIds.join(',')}`;
+    if (storePlanAbort && !storePlanAbort.signal.aborted && storePlanActiveQueueKey === queueKey) {
+      return;
+    }
+
+    clearStorePlanQueue();
+
+    const now = Date.now();
+    const pending = uniqueIds.filter(id => {
+      const entry = storePlanCache.get(makeStorePlanCacheKey(id));
+      if (!entry) return true;
+      if (entry.status === 'loading') return Boolean(entry.signal?.aborted);
+      if (entry.status === 'error') return false;
+      return (now - entry.fetchedAt) >= STORE_PLAN_CACHE_TTL_MS;
+    });
+    if (!pending.length) return;
+
+    const runId = storePlanQueueRunId;
+    storePlanActiveQueueKey = queueKey;
+    storePlanAbort = new AbortController();
+    const signal = storePlanAbort.signal;
+
+    let cursor = 0;
+    const workerCount = Math.min(STORE_PLAN_CONCURRENCY, pending.length);
+    for (let i = 0; i < workerCount; i++) {
+      (async () => {
+        while (cursor < pending.length) {
+          if (signal.aborted || runId !== storePlanQueueRunId || !isAccountStoreActive()) return;
+          const id = pending[cursor++];
+          try {
+            await fetchStorePlansById(id, { signal });
+          } catch (err) {
+            if (err?.name === 'AbortError') return;
+          }
+          if (runId !== storePlanQueueRunId || !isAccountStoreActive()) return;
+          refreshStorePlanPillsForId(id);
+        }
+      })();
+    }
+  }
+
   function withStoreSelfMutation(fn) {
     const prev = isSelfModifyingDOM;
     isSelfModifyingDOM = true;
@@ -9815,6 +10784,19 @@
           }
         });
       });
+
+      const opNativeIdx = nativeThs.findIndex(th => normalizeColText(th.textContent) === '操作');
+      const visibleStoreIds = [];
+      mainTable.querySelectorAll('.ant-table-tbody tr.ant-table-row').forEach(row => {
+        const rowKey = row.getAttribute('data-row-key');
+        const storeId = rowKey ? String(rowKey).trim() : '';
+        if (!storeId) return;
+        visibleStoreIds.push(storeId);
+        const nativeTds = Array.from(row.children || []).filter(td => !isStoreColNode(td));
+        const opTd = opNativeIdx >= 0 ? nativeTds[opNativeIdx] : nativeTds[nativeTds.length - 1];
+        if (opTd) mountStorePlanPill(opTd, storeId);
+      });
+      scheduleVisibleStorePlansFetch(visibleStoreIds);
 
       mainTable.querySelectorAll('.ant-table-tbody tr.ant-table-placeholder td').forEach(td => {
         if (!(td.colSpan > 0)) return;
@@ -10131,6 +11113,18 @@
 
   function onStoreDocumentClick(e) {
     if (!isAccountStoreActive()) return;
+    const planPill = e.target?.closest?.('.qsb-store-plan-pill');
+    if (planPill) {
+      e.stopPropagation();
+      const sid = planPill.getAttribute('data-qsb-store-id')
+        || planPill.closest?.('tr.ant-table-row')?.getAttribute('data-row-key')
+        || '';
+      if (sid) openStorePlanPopover(sid, planPill);
+      return;
+    }
+    if (storePlanPopoverEl && !e.target?.closest?.('.qsb-store-plan-popover')) {
+      closeStorePlanPopover();
+    }
     if (e.target?.closest?.('.ant-select-dropdown .ant-select-item-option')) {
       setTimeout(() => {
         if (isAccountStoreActive()) syncStoreSelectModeChange();
@@ -10140,6 +11134,8 @@
     const btn = e.target?.closest?.('button');
     if (!btn) return;
     if (btn.textContent.trim().replace(/\s+/g, '') !== '重置') return;
+    closeStorePlanPopover();
+    clearStorePlanQueue();
     clearTimeout(storeSearchInputTimer);
     clearTimeout(storeGuardTimer);
     if (storeCountBadge) storeCountBadge.textContent = '';
@@ -10182,18 +11178,30 @@
   }
 
   function onStoreWindowResize() {
-    if (isAccountStoreActive()) syncSplitTableColWidths(getMainTable());
+    if (!isAccountStoreActive()) return;
+    syncSplitTableColWidths(getMainTable());
+    if (storePlanPopoverEl && storePlanPopoverTrigger) {
+      positionStorePlanPopover(storePlanPopoverEl, storePlanPopoverTrigger);
+    }
+  }
+
+  function onStoreDocumentKeydown(e) {
+    if (e.key === 'Escape' && storePlanPopoverEl) {
+      closeStorePlanPopover();
+    }
   }
 
   function ensureStoreObserver() {
     if (storeObserver) return;
     const isRelevantMutation = m => {
       const t = m.target;
-      if (t?.closest?.('.qsb-store-count-badge, [data-qsb-store-col]')) return false;
-      if (t?.classList?.contains('qsb-highlight') || t?.classList?.contains('qsb-store-count-badge')) return false;
+      if (t?.closest?.('.qsb-store-count-badge, [data-qsb-store-col], .qsb-store-plan-wrap, .qsb-store-plan-popover')) return false;
+      if (t?.classList?.contains('qsb-highlight') || t?.classList?.contains('qsb-store-count-badge')
+        || t?.classList?.contains('qsb-store-plan-pill')) return false;
       if (t?.closest?.('.ant-table')) return true;
       for (const n of m.addedNodes || []) {
-        if (n.nodeType !== 1 || isStoreColNode(n) || n.classList?.contains('qsb-highlight')) continue;
+        if (n.nodeType !== 1 || isStoreColNode(n) || n.classList?.contains('qsb-highlight')
+          || n.classList?.contains('qsb-store-plan-wrap') || n.classList?.contains('qsb-store-plan-popover')) continue;
         if (n.classList?.contains('ant-table-row') || n.classList?.contains('ant-table')
           || n.querySelector?.('.ant-table-row') || n.tagName === 'TR' || n.tagName === 'TH') {
           return true;
@@ -10252,6 +11260,7 @@
     if (!url.includes('/store-account/page')) {
       if (/\/store-account\/(add|update|delete|import)/.test(url)) {
         clearStoreAllCache();
+        clearStorePlanState();
       }
       return;
     }
@@ -10319,6 +11328,10 @@
         window.addEventListener('resize', onStoreWindowResize, { passive: true });
         storeResizeBound = true;
       }
+      if (!storeKeyBound) {
+        document.addEventListener('keydown', onStoreDocumentKeydown, true);
+        storeKeyBound = true;
+      }
 
       const ctrl = findStoreTableStateControl();
       if (ctrl?.tableData && Array.isArray(ctrl.tableData.records)) {
@@ -10351,6 +11364,8 @@
       storeSearchRunId++;
       uninstallStoreOptionsMapHook();
       clearStoreAllCache();
+      closeStorePlanPopover();
+      clearStorePlanState();
       clearTimeout(storeSearchInputTimer);
       storeSearchInputTimer = null;
       clearTimeout(storeSyncTimer);
@@ -10374,6 +11389,10 @@
       if (storeResizeBound) {
         window.removeEventListener('resize', onStoreWindowResize);
         storeResizeBound = false;
+      }
+      if (storeKeyBound) {
+        document.removeEventListener('keydown', onStoreDocumentKeydown, true);
+        storeKeyBound = false;
       }
 
       const hadInjectedStoreData = Boolean(injectedStoreBizData && lastNativeStoreBizData);
@@ -10399,6 +11418,8 @@
 
       document.querySelectorAll('option[data-qsb-store-opt]').forEach(el => el.remove());
       document.querySelectorAll('.qsb-store-count-badge').forEach(el => el.remove());
+      document.querySelectorAll('.qsb-store-plan-wrap').forEach(el => el.remove());
+      document.querySelectorAll('.qsb-store-plan-popover').forEach(el => el.remove());
       document.querySelectorAll('.qsb-store-compact-wrap').forEach(el => el.classList?.remove('qsb-store-compact-wrap'));
       document.querySelectorAll('.qsb-store-compact-parent').forEach(el => el.classList?.remove('qsb-store-compact-parent'));
 
@@ -12669,6 +13690,19 @@
 
   /* 每次发版在数组首位追加新版本即可，首项 version 与顶部 VERSION 一致时升版自动弹出一次 */
   const CHANGELOG_RELEASES = [
+    {
+      version: 'v2.7.0',
+      date: '2026-12-04',
+      summary: '店铺账号管理页操作列新增「关联计划数」胶囊徽章与明细浮层，一目了然查看每个店铺被哪些计划使用。',
+      items: [
+        {
+          tag: 'feat',
+          title: '店铺账号管理新增「关联计划数」外显与明细浮层',
+          desc: '在每行「操作」列右侧紧凑展示当前店铺关联的日常/实时计划数量（含启用/全部停用/仅回溯/零绑定状态区分），按精确 storeId 节流查询并自动缓存，避免同名店铺误判；点击徽章弹出浮层，支持日常/回溯切换、查看机器人与调度周期、单条及一键换行批量复制计划名与单行手动刷新。',
+          anchor: '#feat-account-store',
+        },
+      ],
+    },
     {
       version: 'v2.6.1',
       date: '2026-12-04',
