@@ -5078,6 +5078,143 @@ test('四档优先级进度条：吸附边界、档位插值与缓动采样', ()
   assert.equal(ps.ease(1), 1);
   assert.ok(ps.ease(0.5) > 0.7 && ps.ease(0.5) < 1, 'ease(0.5) 应接近但不越过 1');
   assert.ok(ps.ease(0.25) < ps.ease(0.5) && ps.ease(0.5) < ps.ease(0.75), 'ease 应单调递增');
+
+  // 紧急档外置环绕弓形跃弧 + 3D 斜向跨面缠绕弧几何校验：零自由分叉、起止点锚定 n=0、外扩 2~5px、炽金热芯 #FDE047/#FFE066
+  const endX = 285;
+  const r = 6;
+  let seed = 42;
+  const prng = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  let sawGoldA = false, sawGoldB = false;
+  for (let i = 0; i < 30; i++) {
+    const zone = ['top', 'bottom', 'cap', 'any'][i % 4];
+    const arc = ps.buildArc(endX, { zone, rng: prng });
+    assert.equal(arc.startN, 0, '外缘跃弧起点必须锚定在胶囊外轮廓 n=0');
+    assert.equal(arc.endN, 0, '外缘跃弧终点必须锚定在胶囊外轮廓 n=0');
+    assert.equal(arc.forks, undefined, '不得生成向白底伸出的自由分叉');
+    assert.ok(arc.minN >= 0, `贴壁跃弧不得向轨道内侧塌陷（minN=${arc.minN}）`);
+    assert.ok(arc.maxN >= 2 && arc.maxN <= 5 + 1e-9, `外扩峰值必须严格控制在 2~5px，实际 ${arc.maxN}`);
+    assert.ok(arc.coreWidth >= 0.85 && arc.coreWidth <= 1.0, `炽金热芯线宽应在 0.85~1.0px，实际 ${arc.coreWidth}`);
+    if (arc.coreRgb[0] === 253 && arc.coreRgb[1] === 224 && arc.coreRgb[2] === 71) sawGoldA = true;
+    if (arc.coreRgb[0] === 255 && arc.coreRgb[1] === 224 && arc.coreRgb[2] === 102) sawGoldB = true;
+    if (zone === 'cap') {
+      assert.ok(arc.pts.some(pt => pt[0] < 16 + r), 'cap 槽位必须 100% 绕行左端半圆弧');
+    }
+  }
+  assert.ok(sawGoldA && sawGoldB, '顶层电芯应覆盖 #FDE047 与 #FFE066 炽金热芯');
+
+  // 3D 斜向跨面缠绕弧：起止分别位于上缘外侧 1~3px（y∈[13,15]）与下缘外侧 1~3px（y∈[29,31]）
+  for (let i = 0; i < 10; i++) {
+    const wrap = ps.buildWrapArc(endX, { rng: prng });
+    assert.ok(wrap.topOut >= 1 && wrap.topOut <= 3, `上缘外扩应在 1~3px，实际 ${wrap.topOut}`);
+    assert.ok(wrap.botOut >= 1 && wrap.botOut <= 3, `下缘外扩应在 1~3px，实际 ${wrap.botOut}`);
+    const ys = [wrap.pts[0][1], wrap.pts[wrap.pts.length - 1][1]].sort((a, b) => a - b);
+    assert.ok(ys[0] >= 13 && ys[0] <= 15, `斜跨缠绕弧上端点应在上缘外侧 1~3px，实际 y=${ys[0]}`);
+    assert.ok(ys[1] >= 29 && ys[1] <= 31, `斜跨缠绕弧下端点应在下缘外侧 1~3px，实际 y=${ys[1]}`);
+  }
+
+  // 紧急档绘制契约：无内部 clip、正常 source-over 三层炽金电浆（4.5+blur7 → 2.0 #FF1744 → 0.85~1.0 #FDE047/#FFE066）、端点渐隐 + 满档对齐
+  const strokeLog = [];
+  const fillWidths = [];
+  let clipCount = 0;
+  const makeMockCtx = isTrack => ({
+    globalCompositeOperation: 'source-over',
+    lineWidth: 1,
+    shadowBlur: 0,
+    shadowColor: '',
+    strokeStyle: '',
+    fillStyle: '',
+    globalAlpha: 1,
+    lineJoin: 'miter',
+    miterLimit: 10,
+    lineCap: 'butt',
+    save() { this._saved = this.globalCompositeOperation; },
+    restore() { if (this._saved) this.globalCompositeOperation = this._saved; },
+    setTransform() { },
+    clearRect() { },
+    beginPath() { this._pts = 0; },
+    moveTo() { this._pts++; },
+    lineTo() { this._pts++; },
+    closePath() { },
+    rect() { },
+    clip() { if (!isTrack) clipCount++; },
+    arc() { },
+    fill() { },
+    fillRect(_x, _y, w) { if (isTrack) fillWidths.push(w); },
+    createLinearGradient() { return { addColorStop() { } }; },
+    stroke() {
+      if (isTrack) return;
+      strokeLog.push({
+        op: this.globalCompositeOperation,
+        lw: this.lineWidth,
+        blur: this.shadowBlur,
+        style: this.strokeStyle,
+        pts: this._pts
+      });
+    }
+  });
+  const rafQueue = [];
+  const origRaf = env.ctx.requestAnimationFrame;
+  const origCreateEl = env.ctx.document.createElement;
+  env.ctx.requestAnimationFrame = fn => { rafQueue.push(fn); return rafQueue.length; };
+  const trackCtx = makeMockCtx(true);
+  const arcCtxMock = makeMockCtx(false);
+  const mount = { appendChild() { } };
+  let thumbNode = null;
+  env.ctx.document.createElement = () => {
+    /* 模拟 qsbtRise 入场 scale(.985)：offsetWidth=300 而 getBoundingClientRect().width=295.5 */
+    const trk = { offsetWidth: 300, clientWidth: 300, getBoundingClientRect: () => ({ left: 0, width: 295.5, height: 12 }) };
+    const c1 = { width: 0, height: 0, getContext: () => trackCtx };
+    const c2 = { width: 0, height: 0, getContext: () => arcCtxMock };
+    thumbNode = { style: {}, setAttribute() { }, addEventListener() { }, removeEventListener() { } };
+    const map = { '.qsbt-ps-track': trk, '.qsbt-ps-canvas': c1, '.qsbt-ps-arc-canvas': c2, '.qsbt-ps-thumb': thumbNode };
+    return {
+      className: '',
+      innerHTML: '',
+      style: {},
+      setAttribute() { },
+      addEventListener() { },
+      removeEventListener() { },
+      remove() { },
+      querySelector: sel => map[sel] || null
+    };
+  };
+  try {
+    const inst = ps.create({ mount, value: 'high' });
+    inst.setValue('urgent', { animate: false });
+    assert.equal(thumbNode.style.transform, 'translateX(287px)', '满档滑块右缘应与 300px 轨道严丝合缝（不受 scale(.985) 缩窄 4px 影响）');
+    assert.equal(fillWidths[fillWidths.length - 1], 300, '满档 p=1 填充应延伸至 300px 右端消除任何灰底尾巴');
+    // 手动推进 25 帧（每帧 30ms，总计 750ms），确认外置无裁切、三层炽金电浆、端点渐隐与常驻 3~5 条电弧（含机动斜跨槽）
+    let now = 100;
+    let renderedFrames = 0;
+    let sawWrapFrame = false;
+    for (let f = 0; f < 25 && rafQueue.length; f++) {
+      strokeLog.length = 0;
+      const fn = rafQueue.shift();
+      fn(now);
+      now += 30;
+      if (strokeLog.length) {
+        renderedFrames++;
+        assert.ok(strokeLog.every(s => s.op === 'source-over'), '外置电弧应采用正常 source-over 合成');
+        assert.ok(strokeLog.every(s => !s.style.startsWith('rgba(255,255,255,') && !s.style.startsWith('rgba(255,245,247,')), '不得使用纯白芯导致白底空心管');
+        /* 每条电弧的中段连续折线（pts >= 5）对应 3 层各 1 次主描边 */
+        const bodyL1 = strokeLog.filter(s => s.pts >= 5 && s.lw === 4.5 && s.blur === 7 && s.style.startsWith('rgba(255,23,68,'));
+        const bodyL2 = strokeLog.filter(s => s.pts >= 5 && s.lw === 2 && s.blur === 0 && s.style.startsWith('rgba(255,23,68,'));
+        const bodyL3 = strokeLog.filter(s => s.pts >= 5 && s.lw >= 0.85 && s.lw <= 1.0 && s.blur === 0 && (s.style.startsWith('rgba(253,224,71,') || s.style.startsWith('rgba(255,224,102,')));
+        assert.ok(bodyL1.length >= 3 && bodyL1.length <= 5, `每帧应常驻 3~4 段外缘跃弧（含机动斜跨槽最多 5 段），第 ${f} 帧为 ${bodyL1.length}`);
+        assert.equal(bodyL2.length, bodyL1.length, '中层 #FF1744 主干数应与底层红晕一致');
+        assert.equal(bodyL3.length, bodyL1.length, '顶层炽金热芯数应与底层红晕一致');
+        /* 斜跨缠绕弧（depth=3 → 中段 5 顶点）出现检验 */
+        if (bodyL1.some(s => s.pts === 5)) sawWrapFrame = true;
+      }
+    }
+    assert.ok(renderedFrames >= 23, `应持续连续渲染无空窗（有效帧 ${renderedFrames}）`);
+    assert.equal(clipCount, 0, '外置环绕电弧不应被内部胶囊 clip 裁切');
+    assert.ok(sawWrapFrame, '机动槽位应偶发生成斜向跨面缠绕弧营造 3D 环绕立体感');
+    inst.destroy();
+  } finally {
+    env.ctx.requestAnimationFrame = origRaf;
+    env.ctx.document.createElement = origCreateEl;
+  }
 });
 
 test('四档优先级进度条：编辑步挂载同步、点击/拖拽提交分离、重绘复用与 teardown 清理', async () => {

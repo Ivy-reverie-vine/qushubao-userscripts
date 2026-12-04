@@ -5671,12 +5671,15 @@
 /* ── 四档优先级进度条 ── */
 .qsbt-ps-mount{min-height:44px}
 .qsbt-ps{position:relative;height:44px;width:100%;max-width:300px;touch-action:none;cursor:pointer;user-select:none;-webkit-user-select:none}
+/* 紧急档独立赤红外发光底晕层：位于轨道下方且不受 track overflow:hidden 裁切，紧贴胶囊轮廓高频微颤（opacity 0.65~1.0），视觉压迫感稳定强于高档 */
+.qsbt-ps::before{content:"";position:absolute;left:0;right:0;top:16px;height:12px;border-radius:999px;pointer-events:none;opacity:0;transition:opacity .32s;box-shadow:0 0 4px 1px rgba(225,29,72,.88),0 0 12px 2px rgba(255,23,68,.68),0 0 24px 4px rgba(255,30,66,.42)}
+.qsbt-ps[data-level="urgent"]::before{opacity:.92;animation:qsbtUrgentIn .32s ease-out both,qsbtUrgentFlicker .92s linear .32s infinite}
 .qsbt-ps-track{position:absolute;left:0;right:0;top:16px;height:12px;border-radius:999px;background:#98a6b8;overflow:hidden;box-shadow:inset 0 1px 2px rgba(23,37,60,.18),inset 0 -1px 1px rgba(255,255,255,.22);transition:box-shadow .4s}
 /* 高/紧急档：紧贴轨道向外柔和弥散的多层暖金/赤红外发光（无外扩边框，无黑缝） */
 .qsbt-ps[data-level="high"] .qsbt-ps-track{box-shadow:inset 0 1px 2px rgba(23,37,60,.18),inset 0 -1px 1px rgba(255,255,255,.22),0 0 5px rgba(245,158,11,.6),0 0 14px rgba(253,224,71,.42),0 0 26px 3px rgba(245,158,11,.22)}
-.qsbt-ps[data-level="urgent"] .qsbt-ps-track{box-shadow:inset 0 1px 2px rgba(23,37,60,.18),inset 0 -1px 1px rgba(255,255,255,.22),0 0 5px rgba(255,42,85,.5),0 0 14px rgba(255,42,85,.28)}
+.qsbt-ps[data-level="urgent"] .qsbt-ps-track{box-shadow:inset 0 1px 2px rgba(23,37,60,.18),inset 0 -1px 1px rgba(255,255,255,.22),0 0 4px 1px rgba(255,30,66,.68)}
 .qsbt-ps-canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
-.qsbt-ps-arc-canvas{position:absolute;left:-10px;right:-10px;top:0;height:42px;pointer-events:none}
+.qsbt-ps-arc-canvas{position:absolute;left:-16px;top:0;width:calc(100% + 32px);height:44px;pointer-events:none}
 .qsbt-ps-thumb{position:absolute;top:9px;left:0;width:26px;height:26px;margin-left:-13px;border-radius:50%;background:#fff;box-shadow:0 1px 5px rgba(15,30,60,.3),0 4px 10px rgba(15,30,60,.14),0 0 0 .5px rgba(20,35,60,.06);transform:translateX(0);will-change:transform;pointer-events:none}
 .qsbt-ps-thumb:focus-visible{box-shadow:0 0 0 3px rgba(58,111,224,.4),0 1px 5px rgba(15,30,60,.3)}
 .qsbt-ps[data-level="urgent"] .qsbt-ps-thumb{box-shadow:0 1px 5px rgba(190,24,50,.45),0 4px 12px rgba(255,42,85,.28),0 0 0 .5px rgba(255,42,85,.3)}
@@ -5730,6 +5733,9 @@
 @keyframes qsbtSpin{to{transform:rotate(360deg)}}
 @keyframes qsbtFade{from{opacity:0}to{opacity:1}}
 @keyframes qsbtRise{from{opacity:0;transform:translateY(12px) scale(.985)}to{opacity:1;transform:none}}
+@keyframes qsbtUrgentIn{from{opacity:0}to{opacity:.92}}
+@keyframes qsbtUrgentFlicker{0%{opacity:.92}7%{opacity:.68}13%{opacity:1}21%{opacity:.78}27%{opacity:.96}34%{opacity:.66}41%{opacity:.88}48%{opacity:1}55%{opacity:.72}61%{opacity:.94}69%{opacity:.65}75%{opacity:.98}83%{opacity:.76}91%{opacity:1}100%{opacity:.92}}
+@media (prefers-reduced-motion:reduce){.qsbt-ps[data-level="urgent"]::before{animation:none;opacity:.92}}
 @media (max-width:700px){.qsbt-overlay{padding:10px}.qsbt-sheet{max-height:calc(100vh - 20px);border-radius:17px}.qsbt-head,.qsbt-body,.qsbt-foot{padding-left:16px;padding-right:16px}.qsbt-grid{grid-template-columns:1fr}.qsbt-preview-meta{grid-template-columns:1fr 1fr}.qsbt-assoc-grid{grid-template-columns:1fr}.qsbt-step span:not(.n){font-size:11px}}
   `;
 
@@ -5786,10 +5792,16 @@
   const PRIORITY_REDUCED_MS = 120;      // prefers-reduced-motion 下的过渡时长
   const PRIORITY_DRAG_THRESHOLD = 4;    // 位移超过该 px 才由「点击意图」切换为实时拖拽
   const PRIORITY_ARC_DELAY = 0.55;      // 电弧随填充推进点亮：p 越过该比例后渐显
-  const PRIORITY_ARC_H = 42;            // 电弧画布高度（覆盖 root 上下辉光余量）
-  const PRIORITY_ARC_MARGIN = 10;       // 电弧画布左右超出轨道的辉光余量
-  const PRIORITY_ARC_MIN_MS = 60;       // 电弧折线刷新间隔下限
-  const PRIORITY_ARC_MAX_MS = 110;      // 电弧折线刷新间隔上限
+  const PRIORITY_ARC_PAD = 16;          // 电弧画布紧贴轨道四周的 16px 外缘跃弧与光晕余量
+  const PRIORITY_ARC_H = PRIORITY_TRACK_H + PRIORITY_ARC_PAD * 2; // 44px（与 .qsbt-ps 等高，轨道居中于 y∈[16,28]）
+  const PRIORITY_ARC_MARGIN = PRIORITY_ARC_PAD;
+  const PRIORITY_ARC_OUT_MIN = 2;       // 贴壁弓形跃弧外扩峰值下限（px）
+  const PRIORITY_ARC_OUT_MAX = 5;       // 贴壁弓形跃弧外扩峰值上限（px，紧凑贴肉不散乱）
+  const PRIORITY_ARC_MIN_OUTER = 3;     // 外缘跃弧最少常驻段数（同屏常驻 3~4 段覆盖上/下缘与左端圆弧）
+  const PRIORITY_ARC_LIFE_MIN = 55;     // 单段电弧最短刷新时长（ms）
+  const PRIORITY_ARC_LIFE_MAX = 100;    // 单段电弧最长刷新时长（ms）
+  const PRIORITY_ARC_ZONES = ['top', 'bottom', 'cap', 'any'];
+  const PRIORITY_ARC_GOLD_CORES = [[253, 224, 71], [255, 224, 102]]; // #FDE047 / #FFE066 炽金热芯（白底不翻车）
 
   function clamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 
@@ -5841,6 +5853,174 @@
     return sampleY(Math.max(0, Math.min(1, t)));
   }
 
+  /* ── 紧急档外置环绕电弧几何：沿胶囊外周长（下缘 → 左端半圆弧 → 上缘）连续参数化 ──
+     s ∈ [0, totalLen] 为外轮廓弧长，n ≥ 0 为向外法向距离；轨道在 44px 画布中居中于 y∈[16,28]。 */
+  function capsuleContourPoint(s, n, endX) {
+    const r = PRIORITY_TRACK_H / 2;           // 6
+    const edgeL = Math.max(16, endX - r);
+    const capLen = Math.PI * r;
+    const totalLen = edgeL * 2 + capLen;
+    const cs = s < 0 ? 0 : s > totalLen ? totalLen : s;
+    const ox = PRIORITY_ARC_MARGIN;           // 16
+    const cy = PRIORITY_ARC_PAD + r;          // 22
+    let x, y, nx, ny;
+    if (cs < edgeL) {
+      x = endX - cs; y = cy + r; nx = 0; ny = 1;
+    } else if (cs <= edgeL + capLen) {
+      const ang = Math.PI * 0.5 + (cs - edgeL) / r;
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      x = r + r * ca; y = cy + r * sa; nx = ca; ny = sa;
+    } else {
+      x = r + (cs - edgeL - capLen); y = cy - r; nx = 0; ny = -1;
+    }
+    return { x: ox + x + nx * n, y: y + ny * n, nx, ny };
+  }
+
+  /* 贴壁“弓形跃弧”生成（严禁任何向外自由伸出的分叉/尖刺）：
+     - 起止点严格锚定在胶囊外轮廓边缘 n = 0，覆盖上缘、下缘与左端圆弧；
+     - 中间以高频锯齿向外跃起，外扩峰值严格控制在 2~5px（紧凑贴肉、不散乱）。 */
+  function buildUrgentArc(endX, opts) {
+    const o = opts || {};
+    const rng = typeof o.rng === 'function' ? o.rng : Math.random;
+    const zone = o.zone || 'any';
+    const r = PRIORITY_TRACK_H / 2;
+    const edgeL = Math.max(16, endX - r);
+    const capLen = Math.PI * r;
+    const totalLen = edgeL * 2 + capLen;
+
+    const minSpan = Math.min(62, totalLen * 0.18);
+    const maxSpan = Math.min(108, totalLen * 0.34);
+    const span = minSpan + rng() * Math.max(6, maxSpan - minSpan);
+    const maxS0 = Math.max(0, totalLen - span);
+    let s0;
+    if (zone === 'cap') {
+      /* 100% 跨越左端半圆弧 [edgeL, edgeL + capLen] */
+      const target = edgeL - span * (0.26 + 0.32 * rng());
+      s0 = Math.max(0, Math.min(maxS0, target));
+    } else if (zone === 'top') {
+      const lo = Math.min(maxS0, edgeL + capLen + 4);
+      s0 = lo + rng() * Math.max(0, maxS0 - lo);
+    } else if (zone === 'bottom') {
+      const hi = Math.max(0, Math.min(maxS0, edgeL - 4 - span));
+      s0 = rng() * hi;
+    } else {
+      s0 = rng() * maxS0;
+    }
+    const s1 = Math.min(totalLen, s0 + span);
+
+    const depth = span < 50 ? 3 : 4;          // 16 段高频锯齿（~4~6.8px/折点）
+    const segCount = 1 << depth;
+    const roughness = 0.72 + rng() * 0.08;
+    const peakCap = 2.6 + rng() * (PRIORITY_ARC_OUT_MAX - 2.6); // 2.6~5px 紧凑贴肉跃起
+    const nodes = new Array(segCount + 1);
+    nodes[0] = { s: s0, n: 0 };               // 起点严格锚定 n = 0
+    nodes[segCount] = { s: s1, n: 0 };        // 终点严格锚定 n = 0
+
+    const baseAmp = 1.9 + rng() * 1.1;
+    const subdivide = (lo, hi, level, amp, prefSign) => {
+      if (hi - lo <= 1) return;
+      const mid = (lo + hi) >> 1;
+      const sA = nodes[lo].s, sB = nodes[hi].s, ds = sB - sA;
+      const nA = nodes[lo].n, nB = nodes[hi].n;
+      const midS = Math.max(
+        sA + ds * 0.22,
+        Math.min(sB - ds * 0.22, (sA + sB) * 0.5 + (rng() - 0.5) * ds * 0.3)
+      );
+      let nVal;
+      if (level === 0) {
+        /* 顶层抬至紧凑外侧平台（1.7~3.1px），避免形成大拱三角 */
+        nVal = 1.7 + rng() * 1.4;
+      } else {
+        const sign = rng() < 0.74 ? prefSign : -prefSign;
+        const mag = (0.5 + 0.5 * rng()) * amp;
+        const shelf = level === 1 ? 0.55 : 0.18;
+        nVal = (nA + nB) * 0.5 + sign * mag + shelf;
+      }
+      nodes[mid] = { s: midS, n: nVal };
+      const nextAmp = amp * roughness;
+      const nextSign = level === 0 ? (rng() < 0.5 ? 1 : -1) : -prefSign;
+      subdivide(lo, mid, level + 1, nextAmp, nextSign);
+      subdivide(mid, hi, level + 1, nextAmp, -nextSign);
+    };
+    subdivide(0, segCount, 0, baseAmp, rng() < 0.5 ? 1 : -1);
+
+    let minN = 0, maxN = 0, peakIdx = segCount >> 1;
+    for (let i = 1; i < segCount; i++) {
+      /* 紧邻端点的第 1 / 倒数第 1 折点略作过渡，其余严格落在外侧 [0.15, peakCap] 紧贴轮廓 */
+      const localCap = (i === 1 || i === segCount - 1) ? Math.min(peakCap, 2.3) : peakCap;
+      const clamped = Math.max(0.15, Math.min(localCap, nodes[i].n));
+      nodes[i].n = clamped;
+      if (clamped < minN) minN = clamped;
+      if (clamped > maxN) { maxN = clamped; peakIdx = i; }
+    }
+    if (maxN < PRIORITY_ARC_OUT_MIN) {
+      const ti = Math.max(2, Math.min(segCount - 2, peakIdx));
+      nodes[ti].n = 2.4 + rng() * (peakCap - 2.4);
+      maxN = nodes[ti].n;
+    }
+
+    const pts = nodes.map(nd => {
+      const pt = capsuleContourPoint(nd.s, nd.n, endX);
+      return [pt.x, pt.y];
+    });
+    const coreRgb = PRIORITY_ARC_GOLD_CORES[rng() < 0.55 ? 0 : 1]; // #FDE047 / #FFE066
+    const coreWidth = Number((0.85 + rng() * 0.15).toFixed(2));
+    return { kind: 'outer', zone, pts, depth, segCount, span, startN: nodes[0].n, endN: nodes[segCount].n, minN, maxN, endX, coreRgb, coreWidth };
+  }
+
+  /* 3D 斜向跨面缠绕弧：起点在上缘外侧 1~3px，斜跨红色胶囊正面连接至下缘外侧 1~3px，
+     营造电流螺旋缠绕能量条外周的立体错觉（无自由分叉）。 */
+  function buildDiagonalWrapArc(endX, opts) {
+    const o = opts || {};
+    const rng = typeof o.rng === 'function' ? o.rng : Math.random;
+    const ox = PRIORITY_ARC_MARGIN;
+    const topEdgeY = PRIORITY_ARC_PAD;                        // 16
+    const botEdgeY = PRIORITY_ARC_PAD + PRIORITY_TRACK_H;     // 28
+    const minX = 16;
+    const maxX = Math.max(minX + 26, endX - 10);
+    const slant = (rng() < 0.5 ? 1 : -1) * (18 + rng() * 28); // 斜跨 18~46px
+    const loStart = slant > 0 ? minX : Math.min(maxX, minX - slant);
+    const hiStart = slant > 0 ? Math.max(minX, maxX - slant) : maxX;
+    const sx = loStart + rng() * Math.max(1, hiStart - loStart);
+    const ex = Math.max(minX, Math.min(maxX, sx + slant));
+    const topOut = 1 + rng() * 2;                             // 上缘外侧 1~3px
+    const botOut = 1 + rng() * 2;                             // 下缘外侧 1~3px
+    const topFirst = rng() < 0.5;
+    const x0 = ox + (topFirst ? sx : ex);
+    const y0 = topFirst ? (topEdgeY - topOut) : (botEdgeY + botOut);
+    const x1 = ox + (topFirst ? ex : sx);
+    const y1 = topFirst ? (botEdgeY + botOut) : (topEdgeY - topOut);
+
+    const depth = 3;                                          // 8 段尖锐高频斜跨折线
+    const segCount = 1 << depth;
+    const pts = new Array(segCount + 1);
+    pts[0] = [x0, y0];
+    pts[segCount] = [x1, y1];
+    const roughness = 0.72;
+    const sub = (lo, hi, amp, prefSign) => {
+      if (hi - lo <= 1) return;
+      const mid = (lo + hi) >> 1;
+      const ax = pts[lo][0], ay = pts[lo][1];
+      const bx = pts[hi][0], by = pts[hi][1];
+      const dx = bx - ax, dy = by - ay;
+      const len = Math.hypot(dx, dy) || 1;
+      const px = -dy / len, py = dx / len;
+      const sign = rng() < 0.75 ? prefSign : -prefSign;
+      const off = sign * (0.45 + 0.55 * rng()) * amp;
+      pts[mid] = [
+        (ax + bx) * 0.5 + px * off,
+        Math.max(4, Math.min(PRIORITY_ARC_H - 4, (ay + by) * 0.5 + py * off))
+      ];
+      sub(lo, mid, amp * roughness, -sign);
+      sub(mid, hi, amp * roughness, sign);
+    };
+    sub(0, segCount, 2.2 + rng() * 1.1, rng() < 0.5 ? 1 : -1);
+
+    const coreRgb = PRIORITY_ARC_GOLD_CORES[rng() < 0.55 ? 0 : 1];
+    const coreWidth = Number((0.85 + rng() * 0.15).toFixed(2));
+    return { kind: 'wrap', pts, depth, segCount, topOut, botOut, endX, coreRgb, coreWidth };
+  }
+
   /* 创建四档优先级进度条。mount 为挂载容器；value 为初始档位（组件自身默认
      low，业务侧显式传入当前值实现无动画落位）；onChange(level, value) 在逻辑
      档位提交时同步回调；返回 { el, getValue, setValue, refresh, destroy }。 */
@@ -5881,8 +6061,7 @@
     let clockMs = 0;
     let lastRaw = null;
     let arcCtx = null;
-    let lastArcMs = -1e9;
-    let nextArcMs = 80;
+    let arcSlots = null;
     let arcCanvasDirty = false;
     let arcStaticDrawn = false;
     let running = false;
@@ -5912,11 +6091,19 @@
 
     function reducedDur() { return reduced() ? PRIORITY_REDUCED_MS : PRIORITY_TWEEN_MS; }
 
-    function measure() {
+    function measure(overrideW) {
       if (destroyed) return;
-      let w = 0;
-      try { w = track && track.getBoundingClientRect ? track.getBoundingClientRect().width : 0; } catch (e) { w = 0; }
-      W = Math.max(60, Math.round(w) || 240);
+      let w = typeof overrideW === 'number' && overrideW > 0 ? overrideW : 0;
+      if (!w) {
+        try {
+          const layoutW = track ? (track.clientWidth || track.offsetWidth || 0) : 0;
+          const rectW = track && track.getBoundingClientRect ? (track.getBoundingClientRect().width || 0) : 0;
+          /* 弹窗入场动画 qsbtRise 含 transform:scale(.985) 会令 getBoundingClientRect 偏小 3~4px；
+             检测到缩放差时优先采用未缩放布局宽度，消除满档滑块右侧露出灰底尾巴 */
+          w = (layoutW > 0 && (!rectW || Math.abs(rectW - layoutW) > 1)) ? layoutW : (rectW || layoutW);
+        } catch (e) { w = 0; }
+      }
+      W = w > 0 ? Math.max(60, w) : 240;
       const dpr = Math.min((typeof devicePixelRatio === 'number' && devicePixelRatio > 0) ? devicePixelRatio : 1, 2);
       if (canvas) {
         canvas.width = Math.max(1, Math.round(W * dpr));
@@ -5932,7 +6119,9 @@
       if (arcCtx && typeof arcCtx.setTransform === 'function') arcCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
       arcCanvasDirty = false;
       if (arcCtx && arcAlpha > 0.02) {   // 紧急档下重测尺寸后立即重绘，防止电弧丢失
-        drawArcs(reduced() ? 0.75 : arcAlpha * 0.9);
+        const isRed = reduced();
+        initArcSlots(clockMs, isRed);
+        drawArcs(isRed ? 0.92 : arcAlpha, clockMs, isRed);
         arcCanvasDirty = true;
       }
       applyVisual();
@@ -5946,7 +6135,9 @@
 
     function drawFrame(timeSec) {
       if (!ctx || destroyed) return;
-      const fillW = xOf(p);
+      const rawFill = xOf(p);
+      /* 接近满档（p > 0.95）时填充平滑延伸至右端 W，彻底消除白色滑块右缘亚像素灰边 */
+      const fillW = p > 0.95 ? rawFill + (W - rawFill) * ((p - 0.95) / 0.05) : rawFill;
       ctx.clearRect(0, 0, W, PRIORITY_TRACK_H);
       if (fillW < 0.5) return;
       ctx.save();
@@ -6008,72 +6199,166 @@
       }
     }
 
-    /* ── Canvas 随机折线电弧（中点位移法思路）──
-       沿胶囊外缘局部随机游走：每帧在上/下缘取一段随机区间，按 2~4 段尖锐锯齿
-       折线展开（正弦包络控制位移幅度，中段大端点小），偶尔向外甩出短分叉、偶尔
-       对侧缘再补一条短弧；外层霓虹红辉光（shadowBlur）+ 内层 1px 粉白电芯。 */
-    function genArc() {
-      const top = Math.random() < 0.6;
-      const baseY = top ? 14.6 : 29.4;                     // 轨道上/下缘外 1~2px
-      const lo = PRIORITY_ARC_MARGIN + 8, hi = PRIORITY_ARC_MARGIN + W - 8;   // 避开圆角端
-      const spanMin = (hi - lo) * 0.28, spanMax = (hi - lo) * 0.6;
-      let sx = lo + Math.random() * Math.max(1, hi - lo - spanMin);
-      let ex = sx + spanMin + Math.random() * Math.max(1, spanMax - spanMin);
-      if (ex > hi) { ex = hi; sx = Math.max(lo, ex - spanMax); }
-      const n = 2 + Math.floor(Math.random() * 3);         // 2~4 段
-      const maxD = 2.6 + Math.random() * 2.8;              // 尖锐位移幅度
-      const pts = [[sx, baseY]];
-      for (let i = 1; i < n; i++) {
-        const t = i / n;
-        const dir = (i % 2 === 1 ? -1 : 1) * (top ? 1 : -1);   // 交替锯齿
-        pts.push([
-          sx + (ex - sx) * t + (Math.random() * 4 - 2) * 0.6,
-          baseY + dir * maxD * Math.sin(Math.PI * t) * (0.45 + 0.55 * Math.random())
-        ]);
-      }
-      pts.push([ex, baseY]);
-      let fork = null;
-      if (Math.random() < 0.35 && n >= 2) {                // 偶尔短分叉
-        const bi = 1 + Math.floor(Math.random() * (pts.length - 2));
-        const bx = pts[bi][0], by = pts[bi][1];
-        const out = top ? -1 : 1;
-        const f1 = [bx + Math.random() * 8 - 4, by + out * (2.5 + Math.random() * 2.5)];
-        const f2 = [f1[0] + Math.random() * 8 - 4, f1[1] + out * (1.5 + Math.random() * 2)];
-        fork = [[bx, by], f1, f2];
-      }
-      return { pts, fork };
+    /* ── 紧急档外置 3D 环绕电弧池（3~4 段外缘弓形跃弧 + 1 机动斜跨缠绕弧，三层炽金电浆 source-over）── */
+    const arcEndX = () => Math.max(PRIORITY_TRACK_H / 2 + 16, xOf(p) - 2);
+
+    function spawnSlotArc(slot, nowMs, curEndX, staggerMs) {
+      const life = PRIORITY_ARC_LIFE_MIN + Math.random() * (PRIORITY_ARC_LIFE_MAX - PRIORITY_ARC_LIFE_MIN);
+      const offset = staggerMs || 0;
+      slot.active = true;
+      slot.bornMs = nowMs - offset;
+      slot.lifeMs = life;
+      slot.endMs = slot.bornMs + life;
+      slot.peak = 0.9 + Math.random() * 0.1;
+      slot.seed = Math.random() * Math.PI * 2;
+      slot.arc = slot.zone === 'wrap'
+        ? buildDiagonalWrapArc(curEndX)
+        : buildUrgentArc(curEndX, { zone: slot.zone });
     }
 
-    function drawArcs(intensity) {
-      if (!arcCtx || destroyed || intensity <= 0.02) return;
-      arcCtx.clearRect(0, 0, W + PRIORITY_ARC_MARGIN * 2, PRIORITY_ARC_H);
-      const paths = [];
-      const a = genArc();
-      paths.push(a.pts);
-      if (a.fork) paths.push(a.fork);
-      if (Math.random() < 0.4) {                          // 偶尔对侧缘再补一条短弧
-        const b = genArc();
-        paths.push(b.pts);
-        if (b.fork) paths.push(b.fork);
+    function initArcSlots(nowMs, isStatic) {
+      const curEndX = arcEndX();
+      /* 4 个外缘槽（top / bottom / cap / any）常驻 3~4 段 + 第 5 个机动斜向跨面缠绕槽（wrap） */
+      const zones = PRIORITY_ARC_ZONES.concat('wrap');
+      arcSlots = zones.map((zone, i) => {
+        const slot = { zone, active: false, bornMs: nowMs, lifeMs: 80, endMs: nowMs, peak: 0.94, seed: i * 1.9, arc: null };
+        if (isStatic) {
+          if (zone !== 'any') {
+            spawnSlotArc(slot, nowMs, curEndX, 0);
+            slot.peak = 0.92;
+          }
+        } else if (zone === 'wrap') {
+          /* 斜跨缠绕槽偶发显现，初期错峰待命或立即闪现 */
+          if (Math.random() < 0.55) spawnSlotArc(slot, nowMs, curEndX, 12);
+          else { slot.active = false; slot.endMs = nowMs + 45 + Math.random() * 75; }
+        } else {
+          spawnSlotArc(slot, nowMs, curEndX, i * 18);
+        }
+        return slot;
+      });
+    }
+
+    function updateArcSlots(nowMs) {
+      if (!arcSlots) initArcSlots(nowMs, false);
+      const curEndX = arcEndX();
+      for (let i = 0; i < arcSlots.length; i++) {
+        const slot = arcSlots[i];
+        const staleWidth = slot.arc && Math.abs(curEndX - slot.arc.endX) > 10;
+        if (slot.zone === 'wrap') {
+          /* 机动斜跨缠绕槽：偶发生成跨面立体电弧，熄灭后短暂休眠避免画面过密 */
+          if (nowMs >= slot.endMs || (slot.active && staleWidth)) {
+            if (!staleWidth && slot.active) {
+              slot.active = false;
+              slot.endMs = nowMs + 55 + Math.random() * 115;
+            } else {
+              spawnSlotArc(slot, nowMs, curEndX, 0);
+            }
+          }
+          continue;
+        }
+        if (!slot.arc || nowMs >= slot.endMs || staleWidth) {
+          let aliveOuter = 0;
+          for (let j = 0; j < arcSlots.length; j++) {
+            if (j !== i && arcSlots[j].zone !== 'wrap' && arcSlots[j].active && nowMs < arcSlots[j].endMs) aliveOuter++;
+          }
+          /* 仅第 4 外缘槽（any）允许短暂休眠，保证上缘 / 下缘 / 左端圆弧常驻 3~4 段 */
+          if (!staleWidth && slot.zone === 'any' && slot.active && aliveOuter >= PRIORITY_ARC_MIN_OUTER && Math.random() < 0.35) {
+            slot.active = false;
+            slot.endMs = nowMs + 22 + Math.random() * 38;
+          } else {
+            spawnSlotArc(slot, nowMs, curEndX, 0);
+          }
+        }
       }
-      const stroke = pts => {
+      /* 硬守卫：外缘跃弧始终 ≥3 段（3~4 段错峰常驻） */
+      let outerCount = 0;
+      for (let i = 0; i < arcSlots.length; i++) if (arcSlots[i].zone !== 'wrap' && arcSlots[i].active) outerCount++;
+      for (let i = 0; i < arcSlots.length && outerCount < PRIORITY_ARC_MIN_OUTER; i++) {
+        if (arcSlots[i].zone !== 'wrap' && !arcSlots[i].active) {
+          spawnSlotArc(arcSlots[i], nowMs, curEndX, 0);
+          outerCount++;
+        }
+      }
+    }
+
+    /* 端点平滑渐隐描边：两端 2 段按透明度递减融入轨道边缘，中段连续描边保留锐利 miter 折角 */
+    function strokeFadedArc(pts, alpha, lw, blur, shadowCol, rgb, alphaScale) {
+      const n = pts.length;
+      if (n < 2) return;
+      const emit = (fromIdx, toIdx, mul) => {
+        const a = clamp01(alpha * alphaScale * mul);
+        if (a <= 0.015) return;
+        arcCtx.shadowColor = shadowCol;
+        arcCtx.shadowBlur = blur;
+        arcCtx.lineWidth = lw;
+        arcCtx.strokeStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a.toFixed(3)})`;
         arcCtx.beginPath();
-        pts.forEach((pt, i) => (i ? arcCtx.lineTo(pt[0], pt[1]) : arcCtx.moveTo(pt[0], pt[1])));
+        for (let i = fromIdx; i <= toIdx; i++) {
+          if (i === fromIdx) arcCtx.moveTo(pts[i][0], pts[i][1]);
+          else arcCtx.lineTo(pts[i][0], pts[i][1]);
+        }
         arcCtx.stroke();
       };
+      if (n <= 5) {
+        emit(0, n - 1, 1);
+        return;
+      }
+      emit(0, 1, 0.25);
+      emit(1, 2, 0.65);
+      emit(2, n - 3, 1);
+      emit(n - 3, n - 2, 0.65);
+      emit(n - 2, n - 1, 0.25);
+    }
+
+    function drawArcs(baseAlpha, nowMs, isStatic) {
+      if (!arcCtx || destroyed || baseAlpha <= 0.02 || !arcSlots) return;
+      const cw = W + PRIORITY_ARC_MARGIN * 2;
+      arcCtx.clearRect(0, 0, cw, PRIORITY_ARC_H);
+
+      const items = [];
+      for (let i = 0; i < arcSlots.length; i++) {
+        const slot = arcSlots[i];
+        if (!slot.active || !slot.arc) continue;
+        let a;
+        if (isStatic) {
+          a = clamp01(baseAlpha * slot.peak);
+        } else {
+          const age = clamp01((nowMs - slot.bornMs) / Math.max(1, slot.lifeMs));
+          const env = age < 0.08
+            ? 0.88 + 0.12 * (age / 0.08)
+            : (age > 0.86 ? 0.92 - 0.36 * ((age - 0.86) / 0.14) : 0.92 + 0.08 * Math.sin(age * 24 + slot.seed));
+          a = clamp01(baseAlpha * slot.peak * env);
+        }
+        if (a <= 0.02) continue;
+        items.push({ arc: slot.arc, a });
+      }
+      if (!items.length) return;
+
+      /* 三层高温电浆配色（正常 source-over 合成，白底既无血丝感也无白芯空心管） */
+      arcCtx.save();
+      arcCtx.globalCompositeOperation = 'source-over';
       arcCtx.lineJoin = 'miter';
+      arcCtx.miterLimit = 2.4;
       arcCtx.lineCap = 'round';
-      /* 外层霓虹红辉光 */
-      arcCtx.shadowColor = 'rgba(255,42,85,0.9)';
-      arcCtx.shadowBlur = 14;
-      arcCtx.strokeStyle = `rgba(255,42,85,${(0.95 * Math.min(1, intensity)).toFixed(3)})`;
-      arcCtx.lineWidth = 2.4;
-      paths.forEach(stroke);
-      /* 内层 1px 粉白高亮电芯 */
-      arcCtx.shadowBlur = 0;
-      arcCtx.strokeStyle = `rgba(255,241,242,${(0.95 * Math.min(1, intensity)).toFixed(3)})`;
-      arcCtx.lineWidth = 1.3;
-      paths.forEach(stroke);
+
+      /* 第 1 层：底层赤红光晕（rgba(255, 23, 68, 0.5), lineWidth: 4.5, shadowBlur: 7） */
+      for (let i = 0; i < items.length; i++) {
+        const { arc, a } = items[i];
+        strokeFadedArc(arc.pts, a, 4.5, 7, 'rgba(255,23,68,0.75)', [255, 23, 68], 0.5);
+      }
+
+      /* 第 2 层：中层高饱和霓虹红主干（#FF1744, lineWidth: 2.0） */
+      for (let i = 0; i < items.length; i++) {
+        const { arc, a } = items[i];
+        strokeFadedArc(arc.pts, a, 2.0, 0, 'rgba(255,23,68,0)', [255, 23, 68], 0.96);
+      }
+
+      /* 第 3 层：顶层极细炽金热芯（#FDE047 / #FFE066, lineWidth: 0.85~1.0） */
+      for (let i = 0; i < items.length; i++) {
+        const { arc, a } = items[i];
+        strokeFadedArc(arc.pts, a, arc.coreWidth, 0, 'rgba(253,224,71,0)', arc.coreRgb, 0.98);
+      }
+      arcCtx.restore();
     }
 
     function tick(rawNow) {
@@ -6117,28 +6402,27 @@
         if (arcAlpha < 0.005) arcAlpha = 0;
         if (arcAlpha > 0.995) arcAlpha = 1;
         if (reduce) {
-          /* reduced-motion：静态电弧不游走不闪烁 */
+          /* reduced-motion：静态外缘环绕跃弧与斜跨缠绕弧，不游走不闪烁 */
           if (arcTarget > 0.02 && !arcStaticDrawn) {
-            drawArcs(0.75);
+            initArcSlots(clockMs, true);
+            drawArcs(0.9, clockMs, true);
             arcStaticDrawn = true;
             arcCanvasDirty = true;
           } else if (arcTarget <= 0.02 && arcStaticDrawn) {
             arcCtx.clearRect(0, 0, W + PRIORITY_ARC_MARGIN * 2, PRIORITY_ARC_H);
+            arcSlots = null;
             arcStaticDrawn = false;
             arcCanvasDirty = false;
           }
         } else if (arcAlpha > 0.02) {
-          /* 60~110ms 随机刷新：折线形状跳变 + 亮度抖动，偶发近熄帧 */
-          if (clockMs - lastArcMs >= nextArcMs) {
-            lastArcMs = clockMs;
-            nextArcMs = PRIORITY_ARC_MIN_MS + Math.random() * (PRIORITY_ARC_MAX_MS - PRIORITY_ARC_MIN_MS);
-            drawArcs(arcAlpha * (0.65 + 0.35 * Math.random()) * (Math.random() < 0.12 ? 0.3 : 1));
-            arcCanvasDirty = true;
-          }
+          /* 3~4 段外缘跃弧 + 1 机动斜跨缠绕弧错峰刷新（55~100ms），杜绝空窗帧 */
+          updateArcSlots(clockMs);
+          drawArcs(arcAlpha, clockMs, false);
+          arcCanvasDirty = true;
         } else if (arcCanvasDirty && arcTarget <= 0) {
           arcCtx.clearRect(0, 0, W + PRIORITY_ARC_MARGIN * 2, PRIORITY_ARC_H);
+          arcSlots = null;
           arcCanvasDirty = false;
-          lastArcMs = -1e9;
         }
       } else {
         arcAlpha = arcTarget;
@@ -6261,7 +6545,11 @@
 
     if (typeof ResizeObserver === 'function') {
       try {
-        ro = new ResizeObserver(() => { if (!destroyed) measure(); });
+        ro = new ResizeObserver(entries => {
+          if (destroyed) return;
+          const cw = entries && entries[0] && entries[0].contentRect ? entries[0].contentRect.width : 0;
+          measure(cw);
+        });
         ro.observe(track || root);
       } catch (e) { ro = null; }
     }
@@ -8067,6 +8355,9 @@
       snap: snapPriorityLevel,
       mix: levelMixAt,
       ease: priorityEase,
+      contourPoint: capsuleContourPoint,
+      buildArc: buildUrgentArc,
+      buildWrapArc: buildDiagonalWrapArc,
       LEVELS: PRIORITY_LEVELS,
       VALUE_BY_LEVEL: PRIORITY_VALUE_BY_LEVEL
     }
